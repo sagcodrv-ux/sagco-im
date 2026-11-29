@@ -82,7 +82,12 @@
   .fe-record-row .k{color:var(--pdw-text-muted)}
   .fe-record-row .v{font-weight:600; text-align:right}
   .fe-history-section{margin-top:12px; padding-top:10px; border-top:1px solid var(--pdw-border)}
-  .fe-history-title{font-size:12px; font-weight:700; color:var(--pdw-gold-lt); margin-bottom:6px}
+  .fe-history-title{font-size:12px; font-weight:700; color:var(--pdw-gold-lt); margin-bottom:6px; display:flex; justify-content:space-between; align-items:center}
+  .fe-history-title span{font-size:10px; font-weight:400; color:var(--pdw-text-dim)}
+  .fe-history-list{max-height:165px; overflow-y:auto; padding-right:4px}
+  .fe-history-list::-webkit-scrollbar{width:4px}
+  .fe-history-list::-webkit-scrollbar-track{background:rgba(255,255,255,.03); border-radius:4px}
+  .fe-history-list::-webkit-scrollbar-thumb{background:rgba(201,168,76,.35); border-radius:4px}
   .fe-hist-item{padding:7px 0; border-top:1px solid var(--pdw-border); font-size:12px}
   .fe-hist-item:first-child{border-top:none}
   .fe-hist-top{display:flex; justify-content:space-between; gap:8px}
@@ -126,6 +131,7 @@
   var _activityType = '';        // 'Repair' | 'Refill' for the activity subview
   var _savedMsg = '';
   var _scanStream = null, _scanRAF = null;
+  var _scanForReplacementMode = false;
   var _replacementContext = { fromCode: '', activityType: '', oldLocation: '' };
 
   function esc(v){
@@ -308,7 +314,11 @@
 
   /* ── Scan ────────────────────────────────────────────────────────── */
   function renderScan(){
-    var html = '<div class="pm-header"><div><h1>Scan Fire Extinguisher</h1><div class="pm-sub">Point the camera at the QR label</div></div></div>';
+    var titleText = _scanForReplacementMode ? 'Scan Replacement Unit' : 'Scan Fire Extinguisher';
+    var subText = _scanForReplacementMode
+      ? 'Scan a spare extinguisher (excluding ' + _replacementContext.fromCode + ')'
+      : 'Point the camera at the QR label';
+    var html = '<div class="pm-header"><div><h1>' + esc(titleText) + '</h1><div class="pm-sub">' + esc(subText) + '</div></div></div>';
     html += '<div class="fe-scan-wrap">';
     if (typeof jsQR === 'undefined'){
       html += '<div class="pm-err" style="display:block">QR scanning library failed to load — use search instead.</div>';
@@ -318,11 +328,13 @@
         + '<canvas style="display:none" id="fe-scan-canvas"></canvas>';
     }
     html += '</div>'
-      + '<div class="pm-step-nav" style="margin-top:16px"><button type="button" class="pm-btn-back" onclick="FEM.cancelScan()">Cancel — search instead</button></div>';
+      + '<div class="pm-step-nav" style="margin-top:16px"><button type="button" class="pm-btn-back" onclick="FEM.cancelScan()">'
+      + (_scanForReplacementMode ? 'Cancel — back to replacement options' : 'Cancel — search instead')
+      + '</button></div>';
     root.innerHTML = html;
     if (typeof jsQR === 'undefined') return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-      document.getElementById('fe-scan-status').textContent = 'Camera not available on this device — use search instead.';
+      document.getElementById('fe-scan-status').textContent = 'Camera not available on this device.';
       return;
     }
     navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(function(stream){
@@ -334,7 +346,7 @@
       tickScan();
     }).catch(function(){
       var s = document.getElementById('fe-scan-status');
-      if (s) s.textContent = 'Could not access the camera — use search instead.';
+      if (s) s.textContent = 'Could not access the camera.';
     });
   }
   function tickScan(){
@@ -351,9 +363,20 @@
       var code = jsQR(imageData.data, imageData.width, imageData.height);
       if (code && code.data){
         var statusEl = document.getElementById('fe-scan-status');
-        if (statusEl){ statusEl.textContent = 'QR code found'; statusEl.classList.add('found'); }
         var m = /^SAGCO-FE:(.+)$/.exec(code.data);
-        onScanResult(m ? m[1] : code.data);
+        var scannedCode = (m ? m[1] : code.data).trim();
+
+        if (_scanForReplacementMode && scannedCode === _replacementContext.fromCode){
+          if (statusEl){
+            statusEl.textContent = 'Cannot replace ' + scannedCode + ' with the same unit. Scan a different spare unit.';
+            statusEl.style.color = 'var(--pdw-red)';
+          }
+          _scanRAF = requestAnimationFrame(tickScan);
+          return;
+        }
+
+        if (statusEl){ statusEl.textContent = 'QR code found'; statusEl.classList.add('found'); }
+        onScanResult(scannedCode);
         return;
       }
     }
@@ -365,6 +388,18 @@
   }
   function onScanResult(code){
     stopScan();
+    if (_scanForReplacementMode){
+      _scanForReplacementMode = false;
+      var repUnit = masterRowByCode(code);
+      if (!repUnit){
+        alert('Unit "' + code + '" was not found in inventory.');
+        _view = 'replace_prompt';
+        render();
+        return;
+      }
+      assignReplacementUnit(code);
+      return;
+    }
     var u = masterRowByCode(code);
     if (u){ openRecord(code); return; }
     _searchText = code;
@@ -372,7 +407,7 @@
     renderSearch();
   }
 
-  /* ── Record view: Last Refill + Newest-First History ───────────── */
+  /* ── Record view: Last Refill + Newest-First History (3 visible + scroll) ── */
   function getLastRefillDate(code){
     var svc = _cache.service;
     var codeIdx = colIdx(svc.headers, 'FE Code');
@@ -386,12 +421,21 @@
       if (String(r[codeIdx] || '').trim() !== code) return;
       if (stIdx > -1 && String(r[stIdx] || '').trim().toLowerCase() === 'removed') return;
       var act = typeIdx > -1 ? String(r[typeIdx] || '').trim().toLowerCase() : '';
-      if (act !== 'refill') return;
+      if (act !== 'refill' && act !== 'refilling') return;
       var dStr = (retIdx > -1 && String(r[retIdx] || '').trim()) || (delIdx > -1 ? String(r[delIdx] || '').trim() : '');
       var ts = parseDateVal(dStr);
       if (dStr && ts >= bestTs){ bestTs = ts; bestStr = dStr; }
     });
     return bestStr || '—';
+  }
+
+  function formatHistoryTitle(rawType){
+    var t = String(rawType || '').trim().toLowerCase();
+    if (t === 'repair' || t === 'repairing') return 'Repairing';
+    if (t === 'refill' || t === 'refilling') return 'Refilling';
+    if (t === 'replacement' || t === 'replace') return 'Replacement';
+    if (t === 'relocation' || t === 'relocate') return 'Relocation';
+    return rawType || 'Activity';
   }
 
   function buildHistoryHtml(code){
@@ -434,31 +478,37 @@
         if (String(r[sCodeIdx] || '').trim() !== code) return;
         if (sStIdx > -1 && String(r[sStIdx] || '').trim().toLowerCase() === 'removed') return;
         var o = rowObj(svc.headers, r);
-        var actType = String(o['Activity Type'] || 'Service').trim();
-        var actLower = actType.toLowerCase();
+        var rawType = String(o['Activity Type'] || '').trim();
+        var actLower = rawType.toLowerCase();
+        var notes = String(o['Notes'] || '').trim();
         var dStr = (sDateIdx > -1 && String(r[sDateIdx] || '').trim())
           || (sRetIdx > -1 ? String(r[sRetIdx] || '').trim() : '');
-        var notes = String(o['Notes'] || '').trim();
+
+        // Detect replacement records even if legacy row used Relocation
+        var isReplacement = (actLower === 'replacement' || actLower === 'replace' || /^Deployed as replacement for/i.test(notes));
+        var displayTitle = isReplacement ? 'Replacement' : formatHistoryTitle(rawType);
         var detail = notes;
 
-        if (actLower === 'relocation'){
+        if (isReplacement){
+          detail = notes || 'Deployed as replacement unit';
+        } else if (actLower === 'relocation' || actLower === 'relocate'){
           var m = /^Moved from\s+(.+?)\s+to\s+(.+?)(?:\s+—\s+(.+))?$/i.exec(notes);
           if (m){
             detail = 'Old location: ' + m[1] + ' → New location: ' + m[2] + (m[3] ? ' (' + m[3] + ')' : '');
           } else {
             detail = notes || 'Relocated';
           }
-        } else if (actLower === 'refill'){
-          detail = 'Refill date: ' + (dStr || '—') + (notes ? ' — ' + notes : '');
-        } else if (actLower === 'repair'){
-          detail = (notes ? notes : 'Repair completed') + (dStr ? ' (' + dStr + ')' : '');
+        } else if (actLower === 'refill' || actLower === 'refilling'){
+          detail = (notes ? notes + ' · ' : '') + 'Sent to Spare Storage (' + (dStr || '—') + ')';
+        } else if (actLower === 'repair' || actLower === 'repairing'){
+          detail = (notes ? notes + ' · ' : '') + 'Sent to Spare Storage (' + (dStr || '—') + ')';
         }
 
         entries.push({
           ts: parseDateVal(dStr),
           order: 100000 + idx,
           date: dStr || '—',
-          title: actType,
+          title: displayTitle,
           detail: detail || 'Logged',
           isIssue: false
         });
@@ -472,10 +522,13 @@
 
     if (!entries.length){
       return '<div class="fe-history-section"><div class="fe-history-title">History (Newest First)</div>'
-        + '<div class="fe-hist-detail">No inspections, repairs, refills, or relocations recorded yet.</div></div>';
+        + '<div class="fe-hist-detail">No inspections, repairing, refilling, or relocations recorded yet.</div></div>';
     }
 
-    return '<div class="fe-history-section"><div class="fe-history-title">History (Newest First)</div>'
+    var scrollHint = entries.length > 3 ? '<span>Showing 3 of ' + entries.length + ' · scroll for more</span>' : '';
+    return '<div class="fe-history-section">'
+      + '<div class="fe-history-title">History (Newest First)' + scrollHint + '</div>'
+      + '<div class="fe-history-list">'
       + entries.map(function(it){
           return '<div class="fe-hist-item">'
             + '<div class="fe-hist-top">'
@@ -485,7 +538,7 @@
             + '<div class="' + (it.isIssue ? 'fe-flag-issue' : 'fe-hist-detail') + '">' + esc(it.detail) + '</div>'
             + '</div>';
         }).join('')
-      + '</div>';
+      + '</div></div>';
   }
 
   function openRecord(code){
@@ -505,6 +558,7 @@
     html += '<div class="fe-record-card">'
       + '<div class="fe-record-code">' + esc(u['FE Code']) + '</div>'
       + '<div class="fe-refill-highlight"><span class="k">Last Refill Date</span><span class="v">' + esc(lastRefill) + '</span></div>'
+      + '<div class="fe-record-row"><span class="k">Status</span><span class="v">' + esc(u[STATUS_COL] || 'Active') + '</span></div>'
       + '<div class="fe-record-row"><span class="k">Location</span><span class="v">' + esc(u['Current Location'] || '—') + '</span></div>'
       + '<div class="fe-record-row"><span class="k">Location Code</span><span class="v">' + esc(u['Location Code'] || '—') + '</span></div>'
       + '<div class="fe-record-row"><span class="k">Agent</span><span class="v">' + esc(u['Agent'] || '—') + '</span></div>'
@@ -514,8 +568,8 @@
       + '</div>';
     html += '<div class="fe-action-grid">'
       + '<button type="button" class="fe-action-btn" onclick="FEM.goInspect()"><span class="ic">📋</span><span class="lb">Monthly Inspection</span></button>'
-      + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Repair')) + ')"><span class="ic">🔧</span><span class="lb">Repair</span></button>'
-      + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Refill')) + ')"><span class="ic">🧯</span><span class="lb">Refill</span></button>'
+      + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Repairing')) + ')"><span class="ic">🔧</span><span class="lb">Repair</span></button>'
+      + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Refilling')) + ')"><span class="ic">🧯</span><span class="lb">Refill</span></button>'
       + '<button type="button" class="fe-action-btn" onclick="FEM.goRelocate()"><span class="ic">📍</span><span class="lb">Relocate</span></button>'
       + '</div>';
     root.innerHTML = html;
@@ -594,16 +648,16 @@
     });
   }
 
-  /* ── Repair / Refill subview ─────────────────────────────────────── */
+  /* ── Repairing / Refilling subview ───────────────────────────────── */
   function renderActivity(){
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">' + esc(_activityType) + '</h2>';
-    html += '<div class="pm-mini-note">Removing unit for ' + esc(_activityType.toLowerCase()) + '. It will be moved to Spare Storage.</div>';
+    html += '<div class="pm-mini-note">Removing unit for ' + esc(_activityType.toLowerCase()) + '. Its status will be set to Spare Storage.</div>';
     html += '<div class="pm-field"><label>Date</label><input type="date" id="fe-act-date" value="' + esc(todayStr()) + '"></div>';
-    html += '<div class="pm-field"><label>Notes</label><textarea id="fe-act-notes" rows="3" placeholder="Reason for ' + esc(_activityType.toLowerCase()) + '…"></textarea></div>';
+    html += '<div class="pm-field"><label>Notes</label><textarea id="fe-act-notes" rows="3" placeholder="Details for ' + esc(_activityType.toLowerCase()) + '…"></textarea></div>';
     html += '<div class="pm-err" id="fe-act-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
-      + '<button type="button" class="pm-btn-next" id="fe-act-save-btn" onclick="FEM.saveActivity(this)">Save & Prompt Replacement</button></div>';
+      + '<button type="button" class="pm-btn-next" id="fe-act-save-btn" onclick="FEM.saveActivity(this)">Save & Assign Replacement</button></div>';
     root.innerHTML = html;
   }
   function saveActivity(btnEl){
@@ -620,42 +674,48 @@
 
     var u = masterRowByCode(_selectedCode) || {};
     var oldLoc = u['Current Location'] || 'Unknown Location';
+    var oldPlant = u['Plant'] || '';
+    var oldUnit = u['Unit'] || '';
 
     var rec = {
       'Service ID': genId('SVC'), 'Batch ID': '', 'FE Code': _selectedCode,
       'Activity Type': _activityType, 'Notes': notes,
       'Delivery Date': date, 'Return Date': date, 'Record Status': 'Active'
     };
-    if (btn){ btn.disabled = true; btn.textContent = 'Updating Unit & Logging Activity…'; }
+    if (btn){ btn.disabled = true; btn.textContent = 'Updating Unit & Logging…'; }
 
-    // Update master status to Spare Storage
     postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
       'Record Status': 'Spare Storage',
-      'Current Location': 'Spare Store'
+      'Current Location': 'Spare Store',
+      'Plant': 'Spare',
+      'Unit': ''
     }).then(function(res){
       if (res && res.status === 'error'){
         errEl.textContent = 'Master update failed: ' + (res.message || 'unknown error');
         errEl.style.display = 'block';
-        if (btn){ btn.disabled = false; btn.textContent = 'Save & Prompt Replacement'; }
+        if (btn){ btn.disabled = false; btn.textContent = 'Save & Assign Replacement'; }
         return;
       }
-      // Update local cache
       var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'),
-          stIdx = colIdx(m.headers, STATUS_COL), locIdx = colIdx(m.headers, 'Current Location');
+          stIdx = colIdx(m.headers, STATUS_COL), locIdx = colIdx(m.headers, 'Current Location'),
+          plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
       var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
       if (row){
         if (stIdx > -1) row[stIdx] = 'Spare Storage';
         if (locIdx > -1) row[locIdx] = 'Spare Store';
+        if (plantIdx > -1) row[plantIdx] = 'Spare';
+        if (unitIdx > -1) row[unitIdx] = '';
       }
 
       return postJSON('write', { tab: 'fe_service_log' }, [rec]).then(function(){
         _cache.service.rows.push(buildRowFromRec(_cache.service.headers, rec));
 
-        // Setup replacement flow context
         _replacementContext = {
           fromCode: _selectedCode,
           activityType: _activityType,
-          oldLocation: oldLoc
+          oldLocation: oldLoc,
+          oldPlant: oldPlant,
+          oldUnit: oldUnit
         };
         _view = 'replace_prompt';
         render();
@@ -663,17 +723,17 @@
     }).catch(function(){
       errEl.textContent = 'Could not save — check your connection.';
       errEl.style.display = 'block';
-      if (btn){ btn.disabled = false; btn.textContent = 'Save & Prompt Replacement'; }
+      if (btn){ btn.disabled = false; btn.textContent = 'Save & Assign Replacement'; }
     });
   }
 
   /* ── Replacement Prompt Subview ───────────────────────────────────── */
   function renderReplacePrompt(){
-    var html = '<div class="pm-header"><div><h1>Maintain Site Coverage</h1><div class="pm-sub">Unit ' + esc(_replacementContext.fromCode) + ' sent to Spare Storage</div></div></div>';
+    var html = '<div class="pm-header"><div><h1>Maintain Site Coverage</h1><div class="pm-sub">Unit ' + esc(_replacementContext.fromCode) + ' moved to Spare Storage</div></div></div>';
     html += '<div class="fe-scan-wrap">';
     html += '<div class="pm-result-banner" style="background:rgba(201,168,76,.15); color:var(--pdw-gold); border:1px solid var(--pdw-border-gold); text-align:left; font-size:13px; font-weight:normal;">'
-      + '<strong>Action Taken:</strong> Unit ' + esc(_replacementContext.fromCode) + ' has been logged for ' + esc(_replacementContext.activityType) + ' and its status updated to Spare Storage.<br><br>'
-      + '<strong>Coverage Required:</strong> Location &ldquo;<strong>' + esc(_replacementContext.oldLocation) + '</strong>&rdquo; is now unprotected. Please scan or select a replacement unit from the spare inventory to assign immediately.'
+      + '<strong>Status Updated:</strong> Unit ' + esc(_replacementContext.fromCode) + ' is logged under <strong>' + esc(_replacementContext.activityType) + '</strong> and moved to Spare Storage.<br><br>'
+      + '<strong>Replacement Required:</strong> Location &ldquo;<strong>' + esc(_replacementContext.oldLocation) + '</strong>&rdquo; needs another extinguisher. Scan or pick a different unit from Spare Storage.'
       + '</div>';
     html += '</div>';
     html += '<div class="pm-step-nav" style="margin-top:16px">';
@@ -684,6 +744,7 @@
   }
 
   function goScanForReplacement(){
+    _scanForReplacementMode = true;
     _view = 'scan';
     render();
   }
@@ -692,7 +753,12 @@
     var m = _cache.master;
     var statusIdx = colIdx(m.headers, STATUS_COL);
     var codeIdx = colIdx(m.headers, 'FE Code');
+    var removedCode = String(_replacementContext.fromCode || '').trim();
+
     var candidates = m.rows.filter(function(r){
+      var code = codeIdx > -1 ? String(r[codeIdx] || '').trim() : '';
+      // Strictly exclude the unit just sent for Repairing/Refilling
+      if (!code || code === removedCode) return false;
       if (statusIdx > -1){
         var st = String(r[statusIdx] || '').trim().toLowerCase();
         if (st !== 'spare storage' && st !== 'spare') return false;
@@ -700,17 +766,17 @@
       return true;
     }).map(function(r){ return rowObj(m.headers, r); });
 
-    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.abortReplacement()">← Cancel</a>';
-    html += '<div class="pm-header"><div><h1>Assign Replacement Unit</h1><div class="pm-sub">Available spare units</div></div></div>';
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToReplacePrompt()">← Back</a>';
+    html += '<div class="pm-header"><div><h1>Assign Replacement Unit</h1><div class="pm-sub">Available spare units (excluding ' + esc(removedCode) + ')</div></div></div>';
     if (!candidates.length){
-      html += '<div class="fe-hint">No spare units currently found in inventory. Please add a unit or assign manually later.</div>';
+      html += '<div class="fe-hint">No other spare units are currently available in Spare Storage.</div>';
       html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.abortReplacement()">Finish without replacing</button></div>';
     } else {
       candidates.forEach(function(u){
         html += '<button type="button" class="fe-unit-card" onclick="FEM.assignReplacementUnit(' + esc(jsStr(u['FE Code'])) + ')">'
           + '<div style="flex:1; min-width:0">'
           + '<div class="fe-unit-code">' + esc(u['FE Code']) + '</div>'
-          + '<div class="fe-unit-loc">Current: ' + esc(u['Current Location'] || 'Spare Store') + '</div>'
+          + '<div class="fe-unit-loc">' + esc(u['Agent'] || 'Extinguisher') + (u['Capacity'] ? ' · ' + esc(u['Capacity']) : '') + '</div>'
           + '</div>'
           + '<div class="fe-unit-chip" style="background:rgba(79,203,158,.15); color:var(--pdw-grn);">Assign Here</div>'
           + '</button>';
@@ -721,30 +787,40 @@
   }
 
   function assignReplacementUnit(spareCode){
+    if (String(spareCode).trim() === String(_replacementContext.fromCode).trim()){
+      alert('You cannot replace ' + _replacementContext.fromCode + ' with the same fire extinguisher.');
+      return;
+    }
+
     var targetLoc = _replacementContext.oldLocation;
-    var u = masterRowByCode(spareCode) || {};
-    var oldSpareLoc = u['Current Location'] || 'Spare Store';
+    var targetPlant = _replacementContext.oldPlant;
+    var targetUnit = _replacementContext.oldUnit;
 
     postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: spareCode }, {
       'Record Status': 'Active',
-      'Current Location': targetLoc
+      'Current Location': targetLoc,
+      'Plant': targetPlant,
+      'Unit': targetUnit
     }).then(function(res){
       if (res && res.status === 'error'){
         alert('Failed to update replacement unit status: ' + (res.message || 'Error'));
         return;
       }
       var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'),
-          stIdx = colIdx(m.headers, STATUS_COL), locIdx = colIdx(m.headers, 'Current Location');
+          stIdx = colIdx(m.headers, STATUS_COL), locIdx = colIdx(m.headers, 'Current Location'),
+          plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
       var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === spareCode; });
       if (row){
         if (stIdx > -1) row[stIdx] = 'Active';
         if (locIdx > -1) row[locIdx] = targetLoc;
+        if (plantIdx > -1) row[plantIdx] = targetPlant;
+        if (unitIdx > -1) row[unitIdx] = targetUnit;
       }
 
       var svcRec = {
         'Service ID': genId('SVC'), 'Batch ID': '', 'FE Code': spareCode,
-        'Activity Type': 'Relocation',
-        'Notes': 'Deployed as replacement for ' + _replacementContext.fromCode + ' at ' + targetLoc,
+        'Activity Type': 'Replacement',
+        'Notes': 'Deployed at ' + targetLoc + ' to replace ' + _replacementContext.fromCode,
         'Delivery Date': todayStr(), 'Return Date': todayStr(), 'Record Status': 'Active'
       };
       postJSON('write', { tab: 'fe_service_log' }, [svcRec]).then(function(){
@@ -756,6 +832,11 @@
     }).catch(function(){
       alert('Network error while assigning replacement unit.');
     });
+  }
+
+  function backToReplacePrompt(){
+    _view = 'replace_prompt';
+    render();
   }
 
   function abortReplacement(){
@@ -859,10 +940,19 @@
   }
 
   /* ── Nav / state ─────────────────────────────────── */
-  function backToSearch(){ _view = 'search'; _selectedCode = ''; render(); }
+  function backToSearch(){ _scanForReplacementMode = false; _view = 'search'; _selectedCode = ''; render(); }
   function backToRecord(){ _view = 'record'; render(); }
-  function goScan(){ _view = 'scan'; render(); }
-  function cancelScan(){ stopScan(); _view = 'search'; render(); }
+  function goScan(){ _scanForReplacementMode = false; _view = 'scan'; render(); }
+  function cancelScan(){
+    stopScan();
+    if (_scanForReplacementMode){
+      _scanForReplacementMode = false;
+      _view = 'replace_prompt';
+    } else {
+      _view = 'search';
+    }
+    render();
+  }
   function goInspect(){ _insp = {}; _view = 'inspect'; render(); }
   function goActivity(type){ _activityType = type; _view = 'repair'; render(); }
   function goRelocate(){ _view = 'relocate'; render(); }
@@ -903,6 +993,7 @@
     goScanForReplacement: goScanForReplacement,
     goSelectReplacement: goSelectReplacement,
     assignReplacementUnit: assignReplacementUnit,
+    backToReplacePrompt: backToReplacePrompt,
     abortReplacement: abortReplacement
   };
 
