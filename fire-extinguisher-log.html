@@ -144,6 +144,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     <select class="fe-month-picker" id="fe-svc-year" onchange="FE.onSvcYearChange(this.value)"></select>
   </div>
   <div class="fe-progress-board" id="fe-svc-progress-board"></div>
+  <div id="fe-not-serviced-panel"></div>
   <div id="live-table-service" class="fe-open"></div>
 </div>
 
@@ -528,13 +529,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         ' <span class="fe-special-pill-x" onclick="FE.clearFilters(\''+tKeyName+'\')">✕</span></span>';
     }
 
-    // Plant + Unit filter (Issam, voice, 2026-11-08) — offered on both
-    // Inventory and Monthly Inspection. On Inventory it filters the
-    // unit's own Plant/Unit columns; on Inspection it joins each
-    // inspection row back to its FE Code's Plant/Unit in Master, since
-    // the inspection log itself doesn't repeat that column.
+    // Plant + Unit filter (Issam, voice, 2026-11-08; extended to
+    // Annual Service, Issam, voice, 2026-11-24) — offered on
+    // Inventory, Monthly Inspection and Annual Service. On Inventory
+    // it filters the unit's own Plant/Unit columns; on Inspection and
+    // Service it joins each row back to its FE Code's Plant/Unit in
+    // Master, since neither log repeats that column itself.
     var plantFilterHtml = '';
-    if (tKeyName === 'master' || tKeyName === 'inspection'){
+    if (tKeyName === 'master' || tKeyName === 'inspection' || tKeyName === 'service'){
       var unitOptsHtml = '';
       if (f.plant && PLANT_UNITS[f.plant]){
         unitOptsHtml = '<option value="">All Units</option>' + PLANT_UNITS[f.plant].map(function(u){
@@ -592,11 +594,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (f.category && filterFieldIdx > -1){
       visibleRows = visibleRows.filter(function(r){ return String(r[filterFieldIdx]||'').trim() === f.category; });
     }
-    // 2b. Plant/Unit filter (Issam, voice, 2026-11-08). Inventory
-    // filters its own Plant/Unit columns directly; Inspection has no
-    // Plant column of its own, so each row is joined back to Master
+    // 2b. Plant/Unit filter (Issam, voice, 2026-11-08; extended to
+    // Annual Service, Issam, voice, 2026-11-24). Inventory filters its
+    // own Plant/Unit columns directly; Inspection and Service have no
+    // Plant column of their own, so each row is joined back to Master
     // by FE Code first.
-    if (f.plant && (tKeyName === 'master' || tKeyName === 'inspection')){
+    if (f.plant && (tKeyName === 'master' || tKeyName === 'inspection' || tKeyName === 'service')){
       if (tKeyName === 'master'){
         var plantIdx = colIdx(data.headers, 'Plant');
         var unitIdx = colIdx(data.headers, 'Unit');
@@ -898,6 +901,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      opens the "not yet inspected" list for exactly that group+month,
      so the inspector knows which units are still outstanding. */
   var _progressSelectedPlant = null;
+  // Same idea, kept separate (Issam, voice, 2026-11-24): the Annual
+  // Service board's own "which plant card is picked" state, so
+  // selecting a card there doesn't fight with the Monthly Inspection
+  // board's own selection.
+  var _progressSelectedPlantSvc = null;
   function getSelectedProgressMonth(){
     var el = document.getElementById('fe-progress-month');
     if (el && el.value) return el.value; // 'YYYY-MM'
@@ -1573,7 +1581,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var pending = Math.max(0, total - svc - o);
       var svcPct = total ? (svc/total*100) : 0;
       var outPct = total ? (o/total*100) : 0;
-      return '<div class="fe-progress-card">' +
+      // Clickable + selectable, same behaviour as the Monthly
+      // Inspection board's cards (Issam, voice, 2026-11-24): selects
+      // the card, filters the register below to that plant, and
+      // opens the pending-units list underneath.
+      var sel = (_progressSelectedPlantSvc === p) ? ' selected' : '';
+      return '<div class="fe-progress-card'+sel+'" onclick="FE.onSvcProgressCardClick(\''+p+'\')">' +
         '<div class="fe-progress-name">' + p + '</div>' +
         '<div class="fe-progress-count">' + svc + ' serviced · ' + o + ' out · ' + pending + ' pending (of ' + total + ')</div>' +
         '<div class="fe-progress-bar-track stacked">' +
@@ -1582,6 +1595,75 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         '</div>' +
       '</div>';
     }).join('') + '<div class="fe-progress-legend" style="grid-column:1/-1"><span><i style="background:var(--fdw-grn)"></i>Serviced</span><span><i style="background:var(--fdw-amb)"></i>Out for service</span><span><i style="background:rgba(255,255,255,.15)"></i>Not yet sent</span></div>';
+    renderNotServicedPanel(year);
+  }
+
+  // Companion to renderNotInspectedPanel, for the Annual Service board
+  // (Issam, voice, 2026-11-24): for the selected plant, lists exactly
+  // which units are still pending for the selected year, split into
+  // Out for service (already sent, not back yet) and Not yet sent —
+  // the board's own two "not green" states, so the list matches the
+  // bar it was opened from.
+  function renderNotServicedPanel(year){
+    var panelEl = document.getElementById('fe-not-serviced-panel');
+    if (!panelEl) return;
+    if (!_progressSelectedPlantSvc){ panelEl.innerHTML = ''; return; }
+    var m = _cache['master'];
+    if (!m || !m.headers || !m.rows){ panelEl.innerHTML = ''; return; }
+    var statusIdx = colIdx(m.headers, STATUS_COL);
+    var plantIdx = colIdx(m.headers, 'Plant');
+    var codeIdxM = colIdx(m.headers, 'FE Code');
+    var locIdxM = colIdx(m.headers, 'Current Location');
+
+    var s = _cache['service'];
+    var servicedThisYear = {};
+    if (s && s.headers && s.rows){
+      var sStatusIdx = colIdx(s.headers, STATUS_COL);
+      var sCodeIdx = colIdx(s.headers, 'FE Code');
+      var sRetIdx = colIdx(s.headers, 'Return Date');
+      s.rows.forEach(function(r){
+        if (sStatusIdx>-1 && String(r[sStatusIdx]||'').trim().toLowerCase()==='removed') return;
+        var ret = sRetIdx>-1 ? String(r[sRetIdx]||'').trim() : '';
+        if (ret.indexOf(year) === 0){
+          var code = sCodeIdx>-1 ? String(r[sCodeIdx]||'').trim() : '';
+          if (code) servicedThisYear[code] = true;
+        }
+      });
+    }
+    var outNow = getUnitsOutForService();
+
+    var outForServiceList = [], notYetSentList = [];
+    m.rows.forEach(function(r){
+      if (statusIdx>-1 && String(r[statusIdx]||'').trim().toLowerCase()==='removed') return;
+      var plant = plantIdx>-1 ? String(r[plantIdx]||'').trim() : '';
+      if (!plant) plant = 'Unassigned';
+      if (plant !== _progressSelectedPlantSvc) return;
+      var code = codeIdxM>-1 ? String(r[codeIdxM]||'').trim() : '';
+      if (!code || servicedThisYear[code]) return; // already serviced this year — not pending
+      var loc = locIdxM>-1 ? String(r[locIdxM]||'').trim() : '';
+      if (outNow[code]) outForServiceList.push({ code: code, loc: loc });
+      else notYetSentList.push({ code: code, loc: loc });
+    });
+
+    if (!outForServiceList.length && !notYetSentList.length){
+      panelEl.innerHTML = '<div class="fe-not-inspected-panel"><strong style="color:var(--fdw-grn);font-size:11px">✓ ' +
+        _progressSelectedPlantSvc + ' — every unit serviced for ' + year + '.</strong></div>';
+      return;
+    }
+    var html = '<div class="fe-not-inspected-panel"><strong style="font-size:11px;color:var(--fdw-gold-lt)">' +
+      _progressSelectedPlantSvc + ' — pending for ' + year + ':</strong>';
+    if (outForServiceList.length){
+      html += '<div style="margin-top:6px;font-size:10.5px;color:var(--fdw-amb);font-weight:600">Out for service (' + outForServiceList.length + '):</div>' +
+        '<div style="font-size:10.5px;color:var(--fdw-text-muted);max-height:100px;overflow:auto">' +
+        outForServiceList.map(function(x){ return x.code + (x.loc ? ' — ' + x.loc : ''); }).join('<br>') + '</div>';
+    }
+    if (notYetSentList.length){
+      html += '<div style="margin-top:6px;font-size:10.5px;color:var(--fdw-red);font-weight:600">Not yet sent (' + notYetSentList.length + '):</div>' +
+        '<div style="font-size:10.5px;color:var(--fdw-text-muted);max-height:120px;overflow:auto">' +
+        notYetSentList.map(function(x){ return x.code + (x.loc ? ' — ' + x.loc : ''); }).join('<br>') + '</div>';
+    }
+    html += '</div>';
+    panelEl.innerHTML = html;
   }
 
   function loadAll(){
@@ -2016,6 +2098,16 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       if (_progressSelectedPlant){
         _filters['inspection'] = {search:'', category:'', special:null, plant: _progressSelectedPlant, unit:''};
         renderShell('inspection', _cache['inspection']);
+      }
+    },
+    // Same concept as onProgressCardClick above, for the Annual
+    // Service board (Issam, voice, 2026-11-24).
+    onSvcProgressCardClick: function(plant){
+      _progressSelectedPlantSvc = (_progressSelectedPlantSvc === plant) ? null : plant;
+      renderServiceProgressBoard();
+      if (_progressSelectedPlantSvc){
+        _filters['service'] = {search:'', category:'', special:null, plant: _progressSelectedPlantSvc, unit:''};
+        renderShell('service', _cache['service']);
       }
     },
     openAdd: function(tKeyName){
