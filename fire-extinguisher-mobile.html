@@ -128,7 +128,7 @@
   var _searchText = '';
   var _selectedCode = '';        // FE Code of the currently open unit
   var _insp = {};                // working values for the inspection subview
-  var _activityType = '';        // 'Repair' | 'Refill' for the activity subview
+  var _activityType = '';        // 'Repairing' | 'Refilling' for the activity subview
   var _savedMsg = '';
   var _scanStream = null, _scanRAF = null;
   var _scanForReplacementMode = false;
@@ -429,13 +429,24 @@
     return bestStr || '—';
   }
 
-  function formatHistoryTitle(rawType){
+  function resolveExplicitHistoryTitle(rawType, notes){
     var t = String(rawType || '').trim().toLowerCase();
-    if (t === 'repair' || t === 'repairing') return 'Repairing';
-    if (t === 'refill' || t === 'refilling') return 'Refilling';
-    if (t === 'replacement' || t === 'replace') return 'Replacement';
-    if (t === 'relocation' || t === 'relocate') return 'Relocation';
-    return rawType || 'Activity';
+    var n = String(notes || '').trim().toLowerCase();
+
+    if (t === 'replacement' || t === 'replace' || /^deployed\s+(?:at\s+.+?\s+to\s+replace|as\s+replacement\s+for)/i.test(notes)){
+      return 'Replacement';
+    }
+    if (t === 'repair' || t === 'repairing' || /\brepair(?:ing|ed)?\b/.test(n)){
+      return 'Repairing';
+    }
+    if (t === 'refill' || t === 'refilling' || /\brefill(?:ing|ed)?\b/.test(n)){
+      return 'Refilling';
+    }
+    if (t === 'relocation' || t === 'relocate' || /^moved\s+from\s+/i.test(notes)){
+      return 'Relocation';
+    }
+    // Never fall back to generic "Service" or "Activity"
+    return 'Relocation';
   }
 
   function buildHistoryHtml(code){
@@ -479,29 +490,26 @@
         if (sStIdx > -1 && String(r[sStIdx] || '').trim().toLowerCase() === 'removed') return;
         var o = rowObj(svc.headers, r);
         var rawType = String(o['Activity Type'] || '').trim();
-        var actLower = rawType.toLowerCase();
         var notes = String(o['Notes'] || '').trim();
         var dStr = (sDateIdx > -1 && String(r[sDateIdx] || '').trim())
           || (sRetIdx > -1 ? String(r[sRetIdx] || '').trim() : '');
 
-        // Detect replacement records even if legacy row used Relocation
-        var isReplacement = (actLower === 'replacement' || actLower === 'replace' || /^Deployed as replacement for/i.test(notes));
-        var displayTitle = isReplacement ? 'Replacement' : formatHistoryTitle(rawType);
+        var displayTitle = resolveExplicitHistoryTitle(rawType, notes);
         var detail = notes;
 
-        if (isReplacement){
+        if (displayTitle === 'Replacement'){
           detail = notes || 'Deployed as replacement unit';
-        } else if (actLower === 'relocation' || actLower === 'relocate'){
+        } else if (displayTitle === 'Relocation'){
           var m = /^Moved from\s+(.+?)\s+to\s+(.+?)(?:\s+—\s+(.+))?$/i.exec(notes);
           if (m){
             detail = 'Old location: ' + m[1] + ' → New location: ' + m[2] + (m[3] ? ' (' + m[3] + ')' : '');
           } else {
             detail = notes || 'Relocated';
           }
-        } else if (actLower === 'refill' || actLower === 'refilling'){
-          detail = (notes ? notes + ' · ' : '') + 'Sent to Spare Storage (' + (dStr || '—') + ')';
-        } else if (actLower === 'repair' || actLower === 'repairing'){
-          detail = (notes ? notes + ' · ' : '') + 'Sent to Spare Storage (' + (dStr || '—') + ')';
+        } else if (displayTitle === 'Refilling'){
+          detail = (notes ? notes + ' · ' : '') + 'Sent for refilling / Spare Storage (' + (dStr || '—') + ')';
+        } else if (displayTitle === 'Repairing'){
+          detail = (notes ? notes + ' · ' : '') + 'Sent for repairing / Spare Storage (' + (dStr || '—') + ')';
         }
 
         entries.push({
@@ -509,7 +517,7 @@
           order: 100000 + idx,
           date: dStr || '—',
           title: displayTitle,
-          detail: detail || 'Logged',
+          detail: detail || displayTitle,
           isIssue: false
         });
       });
