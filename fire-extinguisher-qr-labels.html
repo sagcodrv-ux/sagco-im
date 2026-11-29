@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Fire Extinguisher QR Labels — SAGCO IMS</title>
+<script src="auth.js"></script>
+<script src="data.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+  :root{
+    --pdw-bg:#0D1B35; --pdw-bg2:#142140; --pdw-bg3:#1a2a50;
+    --pdw-gold:#C9A84C; --pdw-gold-lt:#E8C97A;
+    --pdw-text:rgba(255,255,255,.92); --pdw-text-muted:rgba(255,255,255,.55);
+    --pdw-border:rgba(255,255,255,.08); --pdw-border-gold:rgba(201,168,76,.35);
+  }
+  *{box-sizing:border-box}
+  body{background:var(--pdw-bg); color:var(--pdw-text); margin:0; min-height:100vh;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;}
+  .ql-wrap{max-width:900px; margin:0 auto; padding:18px 18px 50px}
+  .ql-header{display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:16px}
+  .ql-header h1{font-size:17px; margin:0; color:var(--pdw-gold-lt)}
+  .ql-header .sub{font-size:11.5px; color:var(--pdw-text-muted); margin-top:3px}
+  .ql-back{font-size:11.5px; color:var(--pdw-gold-lt); text-decoration:none; border:1px solid var(--pdw-border-gold); padding:5px 10px; border-radius:6px}
+  .ql-toolbar{display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:16px; padding:12px; background:var(--pdw-bg2); border:1px solid var(--pdw-border); border-radius:10px}
+  .ql-toolbar input,.ql-toolbar select{padding:9px 10px; font-size:13px; border-radius:7px; border:1px solid var(--pdw-border); background:var(--pdw-bg3); color:inherit; font-family:inherit}
+  .ql-toolbar input[type="text"]{flex:1; min-width:160px}
+  .ql-btn{padding:9px 16px; border-radius:7px; border:none; background:var(--pdw-gold); color:#15223f; font-size:13px; font-weight:700; cursor:pointer}
+  .ql-btn-ghost{background:var(--pdw-bg3); color:var(--pdw-text); border:1px solid var(--pdw-border)}
+  .ql-count{font-size:11.5px; color:var(--pdw-text-muted)}
+  .ql-loading{text-align:center; padding:60px 10px; color:var(--pdw-text-muted); font-size:13px}
+  .ql-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:12px}
+  .ql-label{background:#fff; color:#15223f; border-radius:8px; padding:10px; text-align:center; border:1px solid #d8d8d8}
+  .ql-label .qr{display:flex; justify-content:center; margin-bottom:6px}
+  .ql-label .code{font-size:15px; font-weight:800}
+  .ql-label .loc{font-size:10.5px; color:#555; margin-top:2px; line-height:1.3}
+  .ql-label .pick{margin-top:6px}
+
+  @media print{
+    body{background:#fff}
+    .ql-header, .ql-toolbar, .ql-count, .ql-no-print{display:none !important}
+    .ql-wrap{max-width:none; padding:0}
+    .ql-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:6mm; padding:6mm}
+    .ql-label{break-inside:avoid; page-break-inside:avoid; border:1px dashed #999}
+  }
+</style>
+</head>
+<body>
+<div class="ql-wrap" id="ql-root"><div class="ql-loading">Loading…</div></div>
+
+<script>
+(function(){
+  var SHEETS_URL = window.SHEETS_URL;
+  var root = document.getElementById('ql-root');
+  var PLANT_GROUPS = ['Plant 1','Plant 2','ACL','SAGCO Acc.','Marbael Acc.','Store','Warehouse','Spare','Unassigned'];
+  var _master = {headers:[],rows:[]};
+  var _filterPlant = '';
+  var _search = '';
+  var _checked = {}; // FE Code -> true (only ones ticked print; default all ticked)
+
+  function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function colIdx(headers, name){
+    var out = -1;
+    (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out = i; });
+    return out;
+  }
+  function fetchTab(tab){
+    return fetch(SHEETS_URL + '?tab=' + tab + '&action=read').then(function(r){ return r.json(); })
+      .then(function(data){ return (data && data.headers && data.rows) ? data : {headers:[],rows:[]}; })
+      .catch(function(){ return {headers:[],rows:[]}; });
+  }
+  function rowObj(headers, row){
+    var o = {}; headers.forEach(function(h,i){ o[h] = row[i]; }); return o;
+  }
+
+  function visibleUnits(){
+    var statusIdx = colIdx(_master.headers, 'Record Status');
+    var searchLower = _search.trim().toLowerCase();
+    return _master.rows.filter(function(r){
+      if (statusIdx > -1 && String(r[statusIdx]||'').trim().toLowerCase() === 'removed') return false;
+      return true;
+    }).map(function(r){ return rowObj(_master.headers, r); })
+      .filter(function(u){
+        if (_filterPlant && String(u['Plant']||'').trim() !== _filterPlant) return false;
+        if (searchLower && !Object.keys(u).some(function(k){ return String(u[k]||'').toLowerCase().indexOf(searchLower) > -1; })) return false;
+        return true;
+      });
+  }
+
+  function render(){
+    var units = visibleUnits();
+    units.forEach(function(u){ if (_checked[u['FE Code']] === undefined) _checked[u['FE Code']] = true; });
+    var checkedCount = units.filter(function(u){ return _checked[u['FE Code']]; }).length;
+
+    var html = '<div class="ql-header"><div><h1>Fire Extinguisher QR Labels</h1><div class="sub">Printable labels — one per unit, scanned by the Fire Extinguisher mobile page</div></div>'
+      + '<a class="ql-back" href="fire-extinguisher-mobile.html">← Fire Extinguisher</a></div>';
+    html += '<div class="ql-toolbar ql-no-print">'
+      + '<input type="text" id="ql-search" placeholder="Search FE Code, location…" value="' + esc(_search) + '">'
+      + '<select id="ql-plant"><option value="">All Plants/Groups</option>' + PLANT_GROUPS.map(function(p){ return '<option value="'+p+'"'+(p===_filterPlant?' selected':'')+'>'+p+'</option>'; }).join('') + '</select>'
+      + '<button type="button" class="ql-btn ql-btn-ghost" id="ql-select-all">Select All Shown</button>'
+      + '<button type="button" class="ql-btn ql-btn-ghost" id="ql-select-none">Select None</button>'
+      + '<button type="button" class="ql-btn" id="ql-print">🖨️ Print ' + checkedCount + ' Label' + (checkedCount===1?'':'s') + '</button>'
+      + '</div>';
+    html += '<div class="ql-count ql-no-print">Showing ' + units.length + ' unit' + (units.length===1?'':'s') + ' — ' + checkedCount + ' selected to print.</div>';
+    if (!units.length){
+      html += '<div class="ql-loading">No matching units.</div>';
+    } else {
+      html += '<div class="ql-grid" id="ql-grid">' + units.map(function(u, i){
+        var checked = _checked[u['FE Code']];
+        return '<div class="ql-label" data-code="' + esc(u['FE Code']) + '" style="' + (checked ? '' : 'display:none') + '">'
+          + '<label class="pick ql-no-print" style="display:block;font-size:10px;margin-bottom:4px"><input type="checkbox" class="ql-cb" data-code="' + esc(u['FE Code']) + '"' + (checked?' checked':'') + '> print this one</label>'
+          + '<div class="qr" id="ql-qr-' + i + '"></div>'
+          + '<div class="code">' + esc(u['FE Code']) + '</div>'
+          + '<div class="loc">' + esc(u['Current Location']||u['Location Code']||'') + '</div>'
+          + '</div>';
+      }).join('') + '</div>';
+    }
+    root.innerHTML = html;
+
+    units.forEach(function(u, i){
+      var el = document.getElementById('ql-qr-' + i);
+      if (el && typeof QRCode !== 'undefined') new QRCode(el, { text: 'SAGCO-FE:' + u['FE Code'], width:110, height:110 });
+    });
+
+    document.getElementById('ql-search').oninput = function(){ _search = this.value; render(); };
+    document.getElementById('ql-plant').onchange = function(){ _filterPlant = this.value; render(); };
+    document.getElementById('ql-select-all').onclick = function(){ units.forEach(function(u){ _checked[u['FE Code']] = true; }); render(); };
+    document.getElementById('ql-select-none').onclick = function(){ units.forEach(function(u){ _checked[u['FE Code']] = false; }); render(); };
+    document.getElementById('ql-print').onclick = function(){ window.print(); };
+    document.querySelectorAll('.ql-cb').forEach(function(cb){
+      cb.onchange = function(){
+        _checked[this.getAttribute('data-code')] = this.checked;
+        var card = this.closest('.ql-label');
+        if (card) card.style.display = this.checked ? '' : 'none';
+        var cnt = Object.keys(_checked).filter(function(k){ return _checked[k]; }).length;
+        var btn = document.getElementById('ql-print');
+        if (btn) btn.textContent = '🖨️ Print ' + cnt + ' Label' + (cnt===1?'':'s');
+      };
+    });
+  }
+
+  function blockPage(){
+    root.innerHTML = '<div style="text-align:center;padding:60px 20px">'
+      + '<div style="font-size:15px;font-weight:600;margin-bottom:8px;color:#E06060">Access Restricted</div>'
+      + '<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:300px;margin:0 auto 18px">Please sign in to use this page.</div>'
+      + '<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div>';
+  }
+  function can(perm){ return (typeof IMS_AUTH !== 'undefined') && IMS_AUTH.can(perm); }
+  if (typeof IMS_AUTH === 'undefined'){ blockPage(); }
+  else {
+    IMS_AUTH.init({ onReady: function(session){
+      if (!session || !can('edit')){ blockPage(); return; }
+      fetchTab('fe_master').then(function(data){ _master = data; render(); });
+    }});
+  }
+})();
+</script>
+</body>
+</html>

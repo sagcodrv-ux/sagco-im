@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Fire Pump Test Log — SAGCO IMS</title>
+<script src="auth.js"></script>
+<script src="data.js"></script>
+<style>
+  :root{
+    --pdw-bg:#0D1B35; --pdw-bg2:#142140; --pdw-bg3:#1a2a50;
+    --pdw-gold:#C9A84C; --pdw-gold-lt:#E8C97A;
+    --pdw-text:rgba(255,255,255,.92); --pdw-text-muted:rgba(255,255,255,.55);
+    --pdw-text-dim:rgba(255,255,255,.35); --pdw-border:rgba(255,255,255,.08);
+    --pdw-border-gold:rgba(201,168,76,.35);
+    --pdw-blue:#5B9BD5; --pdw-red:#F0685C; --pdw-amb:#E8B339; --pdw-grn:#4FCB9E;
+  }
+  *{box-sizing:border-box}
+  body{background:var(--pdw-bg); color:var(--pdw-text); margin:0; min-height:100vh;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;}
+  .pm-wrap{max-width:480px; margin:0 auto; padding:16px 16px 40px}
+  .pm-header{display:flex; align-items:center; justify-content:space-between; padding:6px 2px 16px}
+  .pm-header h1{font-size:15px; margin:0; color:var(--pdw-gold-lt); font-weight:700}
+  .pm-header .pm-sub{font-size:10.5px; color:var(--pdw-text-muted); margin-top:2px}
+  .pm-full-link{font-size:10.5px; color:var(--pdw-gold-lt); text-decoration:none; border:1px solid var(--pdw-border-gold);
+    padding:5px 9px; border-radius:6px; white-space:nowrap}
+  .pm-back{display:inline-flex; align-items:center; gap:5px; color:var(--pdw-gold-lt); font-size:12px; font-weight:600;
+    text-decoration:none; background:none; border:none; padding:6px 0 14px; cursor:pointer; font-family:inherit}
+  .pm-loading{text-align:center; padding:60px 10px; color:var(--pdw-text-muted); font-size:13px}
+  .pm-field{margin-bottom:16px}
+  .pm-field label{display:block; font-size:12.5px; font-weight:600; margin-bottom:6px}
+  .pm-field input,.pm-field select,.pm-field textarea{width:100%; padding:11px 12px; font-size:16px; border-radius:8px;
+    border:1px solid var(--pdw-border); background:var(--pdw-bg3); color:inherit; font-family:inherit}
+  .pm-field input::placeholder,.pm-field textarea::placeholder{color:var(--pdw-text-dim)}
+  .pm-seg{display:flex; gap:7px}
+  .pm-seg button{flex:1; padding:12px 6px; border-radius:8px; border:1px solid var(--pdw-border); background:var(--pdw-bg3);
+    color:var(--pdw-text-muted); font-size:13px; font-weight:700; cursor:pointer; font-family:inherit}
+  .pm-seg button.pm-sel-ok{background:rgba(79,203,158,.22); border-color:var(--pdw-grn); color:var(--pdw-grn)}
+  .pm-seg button.pm-sel-no{background:rgba(240,104,92,.22); border-color:var(--pdw-red); color:var(--pdw-red)}
+  .pm-step-nav{display:flex; gap:10px; margin-top:8px}
+  .pm-step-nav button{flex:1; padding:13px; border-radius:9px; border:none; font-size:14px; font-weight:700; cursor:pointer; font-family:inherit}
+  .pm-btn-next{background:var(--pdw-gold); color:#15223f}
+  .pm-btn-back{background:var(--pdw-bg2); color:var(--pdw-text); border:1px solid var(--pdw-border) !important}
+  .pm-err{font-size:12px; color:var(--pdw-red); margin-top:6px; display:none; white-space:pre-line}
+  .pm-result-banner{text-align:center; padding:12px; border-radius:10px; font-weight:700; font-size:14px; margin-bottom:14px}
+
+  .fpm-scn-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:16px}
+  .fpm-scn-btn{display:flex; flex-direction:column; align-items:center; gap:4px; background:var(--pdw-bg2); border:1px solid var(--pdw-border);
+    border-radius:12px; padding:16px 8px; color:inherit; font-family:inherit; cursor:pointer; text-align:center}
+  .fpm-scn-btn:active{background:var(--pdw-bg3)}
+  .fpm-scn-btn .ic{font-size:22px}
+  .fpm-scn-btn .lb{font-size:12px; font-weight:700}
+  .fpm-scn-btn .sub{font-size:10px; color:var(--pdw-text-muted)}
+  .fpm-item{background:var(--pdw-bg2); border:1px solid var(--pdw-border); border-radius:10px; padding:11px 12px; margin-bottom:9px}
+  .fpm-item .it-name{font-size:12.5px; font-weight:700}
+  .fpm-item .it-crit{font-size:11px; color:var(--pdw-text-muted); margin:2px 0 8px}
+  .fpm-section-break{font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--pdw-gold-lt);
+    margin:18px 2px 8px}
+  .fpm-numeric-input{width:100%; padding:10px 11px; font-size:15px; border-radius:7px; border:1px solid var(--pdw-border);
+    background:var(--pdw-bg3); color:inherit; font-family:inherit}
+</style>
+</head>
+<body>
+<div class="pm-wrap" id="pm-root"><div class="pm-loading">Loading…</div></div>
+
+<script>
+(function(){
+  var SHEETS_URL = window.SHEETS_URL;
+  var root = document.getElementById('pm-root');
+  var RETURN_URL = 'routine-checklist-mobile.html';
+  var RETURN_LABEL = 'Routine Checklists';
+  var _me = '';
+
+  // Rev.1 (Issam, voice, 2026-11-29) — same item sets as the desktop
+  // register's SCENARIOS (fire-pump.html), but each mobile entry is
+  // its OWN single-day (daily) or single-week (monthly) row, not a
+  // whole week/month grid in one row — Issam's advice was that the
+  // 5/7-column sheet is "not that much practical" day to day; specify
+  // one date (or one week) and answer the list for just that one.
+  // Mobile only ever CREATES a new row; editing an existing one stays
+  // a desktop, Safety-Manager-only action (Issam, voice, 2026-11-29).
+  var SCENARIOS = {
+    dieselDaily: {
+      key:'dieselDaily', pumpType:'Diesel', cadence:'Daily', label:'Diesel — Daily', icon:'🛢️', formCode:'HSE-FRM-11', periodType:'date',
+      items:[
+        {id:'1', item:'Priming tank', criteria:'Priming water level', type:'check'},
+        {id:'2', item:'Ventilating Louvers', criteria:'Operating freely', type:'check'},
+        {id:'3', item:'Housekeeping', criteria:'Room free of combustible storage', type:'check'},
+        {id:'4', item:'Valves', criteria:'Pump suction, discharge and bypass valves fully open', type:'check'},
+        {id:'5', item:'Piping', criteria:'Free of leaks', type:'check'},
+        {id:'6', item:'Suction Line', criteria:'Pressure gauge normal', type:'check'},
+        {id:'7', item:'Reservoir/Tanks', criteria:'Suction reservoir or tank full', type:'check'},
+        {id:'8', item:'Controller Pilot Light', criteria:'Pilot light (power on) illuminated', type:'check'},
+        {id:'9', item:'Fuel Tank', criteria:'Fuel tank at least two-thirds full', type:'check'},
+        {id:'10', item:'Controller', criteria:'Selector switch in "AUTO" position', type:'check'},
+        {id:'11.1', item:'Batteries', criteria:'Voltage readings normal', type:'check'},
+        {id:'11.2', item:'Batteries', criteria:'Charging current-readings normal', type:'check'},
+        {id:'11.3', item:'Batteries', criteria:'Pilot lights off terminals free of corrosion', type:'check'},
+        {id:'11.4', item:'Batteries', criteria:'Pilot light on', type:'check'},
+        {id:'12', item:'Engine Oil', criteria:'Engine oil is full', type:'check'},
+        {id:'13', item:'Cooling Water', criteria:'Cooling water is full', type:'check'},
+        {id:'14', item:'Engine Running', criteria:'Pilot lights off terminals free of corrosion', type:'check'},
+        {id:'15', item:'Time meter', criteria:'Meter is reading', type:'check'},
+        {id:'16', item:'Time Meter', criteria:'Engine oil is full', type:'check'},
+        {id:'17.1', item:'Pressure readings', criteria:'Suction readings (Psi)', type:'numeric'},
+        {id:'17.2', item:'Pressure readings', criteria:'Discharge readings (Psi)', type:'numeric'},
+        {id:'18', item:'Fire pipes', criteria:'Is leakage observed from fire pipes.', type:'leak'}
+      ]
+    },
+    dieselMonthly: {
+      key:'dieselMonthly', pumpType:'Diesel', cadence:'Monthly', label:'Diesel — Monthly', icon:'🛢️', formCode:'HSE-FRM-11', periodType:'week',
+      items:[
+        {id:'1', item:'Priming tank', criteria:'Priming water level', type:'check'},
+        {id:'2', item:'Ventilating Louvers', criteria:'Operating freely', type:'check'},
+        {id:'3', item:'Housekeeping', criteria:'Room free of combustible storage', type:'check'},
+        {id:'4', item:'Valves', criteria:'Pump suction, discharge and bypass valves fully open', type:'check'},
+        {id:'5', item:'Piping', criteria:'Free of leaks', type:'check'},
+        {id:'6', item:'Suction Line', criteria:'Pressure gauge normal', type:'check'},
+        {id:'7', item:'Reservoir/Tanks', criteria:'Suction reservoir or tank full', type:'check'},
+        {id:'8', item:'Controller Pilot Light', criteria:'Pilot light (power on) illuminated', type:'check'},
+        {id:'9', item:'Fuel Tank', criteria:'Fuel tank at least two-thirds full', type:'check'},
+        {id:'10', item:'Controller', criteria:'Selector switch in "AUTO" position', type:'check'},
+        {id:'11.1', item:'Batteries', criteria:'Voltage readings normal', type:'check'},
+        {id:'11.2', item:'Batteries', criteria:'Charging current readings normal', type:'check'},
+        {id:'11.3', item:'Batteries', criteria:'Pilot lights on', type:'check'},
+        {id:'11.4', item:'Batteries', criteria:'Pilot lights off terminals free of corrosion', type:'check'},
+        {id:'12', item:'Engine Oil', criteria:'Engine oil is full', type:'check'},
+        {id:'13', item:'Cooling Water', criteria:'Cooling water is full', type:'check'},
+        {id:'14', item:'Engine Running / Time Meter', criteria:'Meter is reading', type:'check'},
+        {id:'15', item:'Jockey Pump', criteria:'Power to jockey pump', type:'check', sectionBreakAfter:'No Flow ("Churn") Test'},
+        {id:'16.1', item:'Pump', criteria:'Start Properly', type:'check'},
+        {id:'16.2', item:'Pump', criteria:'Run for 30 minutes', type:'check'},
+        {id:'17.1', item:'Record pressure readings', criteria:'Suction pressure (psi)', type:'numeric'},
+        {id:'17.2', item:'Record pressure readings', criteria:'Discharge pressure (psi)', type:'numeric'},
+        {id:'18', item:'Pump glands', criteria:'Slight discharge when running', type:'check'},
+        {id:'19', item:'General pump function', criteria:'No unusual noises or vibration', type:'check'},
+        {id:'20', item:'Packing Box, bearings, and pump casings', criteria:'No signs of overheating in packing box, bearings, or pump casings', type:'check'},
+        {id:'21', item:'Heat Exchanger', criteria:'Cooling water flow', type:'check'}
+      ]
+    },
+    electricalMonthly: {
+      key:'electricalMonthly', pumpType:'Electrical', cadence:'Monthly', label:'Electrical — Monthly', icon:'⚡', formCode:'HSE-FRM-12', periodType:'week',
+      items:[
+        {id:'1', item:'Priming tank', criteria:'Priming water level', type:'check'},
+        {id:'2', item:'Housekeeping', criteria:'Room free of combustible storage', type:'check'},
+        {id:'3', item:'Valves', criteria:'Pump suction, discharge and bypass valves fully open', type:'check'},
+        {id:'4', item:'Piping', criteria:'Free of leaks', type:'check'},
+        {id:'5', item:'Suction Line', criteria:'Pressure gauge normal', type:'check'},
+        {id:'6', item:'Reservoir/Tanks', criteria:'Suction reservoir or tank full', type:'check'},
+        {id:'7', item:'Controller Pilot Light', criteria:'Pilot light (power on) illuminated', type:'check'},
+        {id:'8', item:'Controller', criteria:'Selector switch in "AUTO" position', type:'check', sectionBreakAfter:'No Flow ("Churn") Test - Monthly'},
+        {id:'9.1', item:'Pump', criteria:'Start Properly', type:'check'},
+        {id:'9.2', item:'Pump', criteria:'Run for 10 minutes', type:'check'},
+        {id:'10.1', item:'Record pressure readings', criteria:'Suction pressure (psi)', type:'numeric'},
+        {id:'10.2', item:'Record pressure readings', criteria:'Discharge pressure (psi)', type:'numeric'},
+        {id:'11', item:'Pump glands', criteria:'Slight discharge when running', type:'check'},
+        {id:'12', item:'General pump function', criteria:'No unusual noises or vibration', type:'check'},
+        {id:'13', item:'Packing Box, bearings, and pump casings', criteria:'No signs of overheating in packing box, bearings, or pump casings', type:'check'},
+        {id:'14', item:'Heat Exchanger', criteria:'Cooling water flow', type:'check'}
+      ]
+    },
+    electricalDaily: {
+      key:'electricalDaily', pumpType:'Electrical', cadence:'Daily', label:'Electrical — Daily', icon:'⚡', formCode:'HSE-FRM-12 (adapted)', periodType:'date',
+      items:[
+        {id:'1', item:'Priming tank', criteria:'Priming water level', type:'check'},
+        {id:'2', item:'Housekeeping', criteria:'Room free of combustible storage', type:'check'},
+        {id:'3', item:'Valves', criteria:'Pump suction, discharge and bypass valves fully open', type:'check'},
+        {id:'4', item:'Piping', criteria:'Free of leaks', type:'check'},
+        {id:'5', item:'Suction Line', criteria:'Pressure gauge normal', type:'check'},
+        {id:'6', item:'Reservoir/Tanks', criteria:'Suction reservoir or tank full', type:'check'},
+        {id:'7', item:'Controller Pilot Light', criteria:'Pilot light (power on) illuminated', type:'check'},
+        {id:'8', item:'Controller', criteria:'Selector switch in "AUTO" position', type:'check'}
+      ]
+    }
+  };
+  var SCENARIO_ORDER = ['dieselDaily','dieselMonthly','electricalDaily','electricalMonthly'];
+
+  var TABLE = { tabKey:'fire_pump_log', idCol:'Log ID', idPrefix:'FPL-', idPad:3 };
+  var _cache = {headers:[],rows:[]};
+  var _view = 'picker';   // picker | form | saved
+  var _scnKey = '';
+  var _form = {};
+  var _savedMsg = '';
+
+  function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function colIdx(headers, name){
+    var out = -1;
+    (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out = i; });
+    return out;
+  }
+  function fetchTab(tab){
+    return fetch(SHEETS_URL + '?tab=' + tab + '&action=read').then(function(r){ return r.json(); })
+      .then(function(data){ return (data && data.headers && data.rows) ? data : {headers:[],rows:[]}; })
+      .catch(function(){ return {headers:[],rows:[]}; });
+  }
+  function postJSON(action, qparams, body){
+    var qs = Object.keys(qparams).map(function(k){ return k+'='+encodeURIComponent(qparams[k]); }).join('&');
+    return fetch(SHEETS_URL + '?action=' + action + '&' + qs, { method:'POST', body: JSON.stringify(body) }).then(function(r){ return r.json(); });
+  }
+  function todayStr(){ return new Date().toISOString().slice(0,10); }
+  function nextLogId(){
+    var idIdx = colIdx(_cache.headers, TABLE.idCol);
+    if (idIdx < 0) return TABLE.idPrefix + '001';
+    var maxN = 0;
+    _cache.rows.forEach(function(r){
+      var v = String(r[idIdx]||'').trim();
+      if (v.toLowerCase().indexOf(TABLE.idPrefix.toLowerCase()) !== 0) return;
+      var n = parseInt(v.slice(TABLE.idPrefix.length), 10);
+      if (!isNaN(n) && n > maxN) maxN = n;
+    });
+    var numStr = String(maxN + 1);
+    while (numStr.length < TABLE.idPad) numStr = '0' + numStr;
+    return TABLE.idPrefix + numStr;
+  }
+  function getLocationSuggestions(){
+    var idx = colIdx(_cache.headers, 'Location');
+    if (idx < 0) return [];
+    var seen = {}, out = [];
+    _cache.rows.forEach(function(r){ var v = String(r[idx]||'').trim(); if (v && !seen[v]){ seen[v]=true; out.push(v); } });
+    return out;
+  }
+
+  function isDeficient(item, val){
+    val = String(val||'').trim();
+    if (item.type === 'check') return val.toUpperCase() === 'NO';
+    if (item.type === 'leak') return val.toLowerCase() === 'yes';
+    return false;
+  }
+
+  /* ── Scenario picker ─────────────────────────────────────────────── */
+  function renderPicker(){
+    var dlHtml = '';
+    var html = '<div class="pm-header"><div><h1>Fire Pump Test Log</h1><div class="pm-sub">Choose the pump and cadence</div></div>'
+      + '<a class="pm-full-link" href="' + RETURN_URL + '">' + RETURN_LABEL + ' ↗</a></div>';
+    html += '<div class="fpm-scn-grid">' + SCENARIO_ORDER.map(function(k){
+      var s = SCENARIOS[k];
+      return '<button type="button" class="fpm-scn-btn" onclick="FPM.pick(' + "'" + k + "'" + ')">'
+        + '<span class="ic">' + s.icon + '</span><span class="lb">' + esc(s.label) + '</span>'
+        + '<span class="sub">' + (s.periodType==='date' ? 'One date' : 'One week') + '</span></button>';
+    }).join('') + '</div>';
+    html += '<div style="text-align:center"><a class="pm-full-link" href="fire-pump.html">Full Register ↗</a></div>';
+    root.innerHTML = html;
+  }
+
+  /* ── Form ────────────────────────────────────────────────────────── */
+  function initForm(){
+    _form = { location:'', date: todayStr(), month:'', year: new Date().getFullYear(), week:'1', checkedBy:_me, signDate: todayStr(), comments:'' };
+  }
+  function itemRowHtml(item, idx){
+    var val = _form['item_'+idx] || '';
+    var inner;
+    if (item.type === 'numeric'){
+      inner = '<input type="text" class="fpm-numeric-input" id="fpm-item-' + idx + '" value="' + esc(val) + '" placeholder="psi" oninput="FPM.setItemVal(' + idx + ', this.value)">';
+    } else if (item.type === 'leak'){
+      inner = '<div class="pm-seg">'
+        + '<button type="button" class="' + (val==='No'?'pm-sel-ok':'') + '" onclick="FPM.setItemVal(' + idx + ",'No')\">No</button>"
+        + '<button type="button" class="' + (val==='Yes'?'pm-sel-no':'') + '" onclick="FPM.setItemVal(' + idx + ",'Yes')\">Yes</button>"
+        + '</div>';
+    } else {
+      inner = '<div class="pm-seg">'
+        + '<button type="button" class="' + (val==='OK'?'pm-sel-ok':'') + '" onclick="FPM.setItemVal(' + idx + ",'OK')\">OK</button>"
+        + '<button type="button" class="' + (val==='NO'?'pm-sel-no':'') + '" onclick="FPM.setItemVal(' + idx + ",'NO')\">NO</button>"
+        + '</div>';
+    }
+    var sectionHtml = item.sectionBreakAfter ? ('<div class="fpm-section-break">' + esc(item.sectionBreakAfter) + '</div>') : '';
+    return '<div class="fpm-item"><div class="it-name">#' + esc(item.id) + ' — ' + esc(item.item) + '</div>'
+      + '<div class="it-crit">' + esc(item.criteria) + '</div>' + inner + '</div>' + sectionHtml;
+  }
+  function renderForm(){
+    var scn = SCENARIOS[_scnKey];
+    var locSuggestions = getLocationSuggestions();
+    var dlHtml = locSuggestions.length ? ('<datalist id="fpm-loc-dl">' + locSuggestions.map(function(s){ return '<option value="'+esc(s)+'">'; }).join('') + '</datalist>') : '';
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FPM.backToPicker()">← Choose again</a>';
+    html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">' + esc(scn.label) + ' (' + esc(scn.formCode) + ')</h2>';
+    html += '<div class="pm-field"><label>Location / Unit</label><input type="text" id="fpm-location" value="' + esc(_form.location) + '"' + (dlHtml?' list="fpm-loc-dl"':'') + '>' + dlHtml + '</div>';
+    if (scn.periodType === 'date'){
+      html += '<div class="pm-field"><label>Date</label><input type="date" id="fpm-date" value="' + esc(_form.date) + '"></div>';
+    } else {
+      var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+      html += '<div class="pm-field"><label>Month</label><select id="fpm-month">' + months.map(function(m){ return '<option value="'+m+'"' + (m===_form.month?' selected':'') + '>'+m+'</option>'; }).join('') + '</select></div>';
+      html += '<div class="pm-field"><label>Year</label><input type="number" id="fpm-year" value="' + esc(_form.year) + '"></div>';
+      html += '<div class="pm-field"><label>Week</label><select id="fpm-week">' + ['1','2','3','4','5'].map(function(w){ return '<option value="'+w+'"' + (w===_form.week?' selected':'') + '>Week '+w+'</option>'; }).join('') + '</select></div>';
+    }
+    html += scn.items.map(function(item, idx){ return itemRowHtml(item, idx); }).join('');
+    html += '<div class="pm-field"><label>Checked By</label><input type="text" id="fpm-checkedby" value="' + esc(_form.checkedBy) + '"></div>';
+    html += '<div class="pm-field"><label>Sign-off Date</label><input type="date" id="fpm-signdate" value="' + esc(_form.signDate) + '"></div>';
+    html += '<div class="pm-field"><label>Comments (optional)</label><textarea id="fpm-comments" rows="2" placeholder="Any observations…">' + esc(_form.comments) + '</textarea></div>';
+    html += '<div class="pm-err" id="fpm-err"></div>';
+    html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FPM.backToPicker()">Cancel</button>'
+      + '<button type="button" class="pm-btn-next" onclick="FPM.save()">Save</button></div>';
+    root.innerHTML = html;
+    document.getElementById('fpm-location').oninput = function(){ _form.location = this.value; };
+    if (scn.periodType === 'date'){
+      document.getElementById('fpm-date').onchange = function(){ _form.date = this.value; };
+    } else {
+      document.getElementById('fpm-month').onchange = function(){ _form.month = this.value; };
+      document.getElementById('fpm-year').onchange = function(){ _form.year = this.value; };
+      document.getElementById('fpm-week').onchange = function(){ _form.week = this.value; };
+    }
+    document.getElementById('fpm-checkedby').oninput = function(){ _form.checkedBy = this.value; };
+    document.getElementById('fpm-signdate').onchange = function(){ _form.signDate = this.value; };
+    document.getElementById('fpm-comments').oninput = function(){ _form.comments = this.value; };
+  }
+
+  function setItemVal(idx, val){ _form['item_'+idx] = val; renderForm(); }
+
+  function save(){
+    var scn = SCENARIOS[_scnKey];
+    var errEl = document.getElementById('fpm-err');
+    if (!_form.location.trim()){ errEl.textContent = 'Please fill in Location / Unit.'; errEl.style.display = 'block'; return; }
+    if (scn.periodType === 'date' && !_form.date){ errEl.textContent = 'Please fill in Date.'; errEl.style.display = 'block'; return; }
+    if (!_form.checkedBy.trim()){ errEl.textContent = 'Please fill in Checked By.'; errEl.style.display = 'block'; return; }
+
+    var grid = { values: [], signoff: [{ checkedBy: _form.checkedBy.trim(), date: _form.signDate, comments: _form.comments.trim() }] };
+    var defCount = 0, defParts = [];
+    scn.items.forEach(function(item, idx){
+      var v = _form['item_'+idx] || '';
+      grid.values.push([v]);
+      if (isDeficient(item, v)){ defCount++; defParts.push('#'+item.id+' ('+item.item+')'); }
+    });
+
+    var logId = nextLogId();
+    var values = {
+      'Log ID': logId,
+      'Pump Type': scn.pumpType,
+      'Inspection Type': scn.cadence,
+      'Location': _form.location.trim(),
+      'Checklist Data (JSON)': JSON.stringify(grid),
+      'Deficiency Count': defCount,
+      'Has Deficiency': defCount > 0 ? 'Yes' : 'No',
+      'Deficiency Summary': defParts.join('; '),
+      'Status': defCount > 0 ? 'Open' : 'Closed',
+      'Record Status': 'Active'
+    };
+    if (scn.periodType === 'date'){
+      values['Period From'] = _form.date; values['Period To'] = _form.date;
+      values['Month'] = ''; values['Year'] = ''; values['Week Number'] = '';
+    } else {
+      values['Month'] = _form.month; values['Year'] = _form.year; values['Week Number'] = _form.week;
+      values['Period From'] = ''; values['Period To'] = '';
+    }
+
+    var btn = event.target; btn.disabled = true; btn.textContent = 'Saving…';
+    postJSON('write', {tab: TABLE.tabKey}, [values]).then(function(res){
+      if (res && res.status === 'error'){ errEl.textContent = 'Save failed: ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; return; }
+      _cache.rows.push((_cache.headers.length ? _cache.headers : Object.keys(values)).map(function(h){ return values[h]!==undefined?values[h]:''; }));
+      _savedMsg = logId + ' saved' + (defCount>0 ? ' — ' + defCount + ' deficiency flagged.' : ' — clean, no deficiencies.');
+      _view = 'saved';
+      render();
+    }).catch(function(){ errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; });
+  }
+
+  function renderSaved(){
+    var html = '<div class="pm-result-banner" style="background:rgba(79,203,158,.15); color:var(--pdw-grn); border:1px solid var(--pdw-grn)">✓ ' + esc(_savedMsg) + '</div>';
+    html += '<div class="pm-step-nav">'
+      + '<button type="button" class="pm-btn-back" onclick="FPM.pick(' + "'" + _scnKey + "'" + ')">Log another, same type</button>'
+      + '<button type="button" class="pm-btn-next" onclick="FPM.backToPicker()">Choose a different pump</button>'
+      + '</div>';
+    root.innerHTML = html;
+  }
+
+  function pick(key){ _scnKey = key; initForm(); _view = 'form'; render(); }
+  function backToPicker(){ _view = 'picker'; _scnKey = ''; render(); }
+
+  function render(){
+    if (_view === 'picker') return renderPicker();
+    if (_view === 'form') return renderForm();
+    if (_view === 'saved') return renderSaved();
+  }
+
+  window.FPM = { pick: pick, backToPicker: backToPicker, setItemVal: setItemVal, save: save };
+
+  function blockPage(){
+    root.innerHTML = '<div style="text-align:center;padding:60px 20px">'
+      + '<div style="font-size:15px;font-weight:600;margin-bottom:8px;color:#E06060">Access Restricted</div>'
+      + '<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:300px;margin:0 auto 18px">The Fire Pump Test Log is filled in by the Safety Department.</div>'
+      + '<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div>';
+  }
+  // Only the Safety department (any title — officers included) may
+  // submit from the phone, plus superadmin/CEO as a fallback — per
+  // Issam, voice, 2026-11-29: "fire pump... done by the safety
+  // officers... in case of modification, only by the safety manager."
+  // Modification itself isn't offered here at all — mobile only ever
+  // creates a new row; editing stays a desktop, Safety-Manager action.
+  function allowed(s){
+    if (!s) return false;
+    if (s.role === 'superadmin') return true;
+    if (s.username === 'ceo') return true;
+    var u = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUserById) ? IMS_AUTH.getUserById(s.userId) : null;
+    var dept = (u && u.department) || '';
+    return /^(shee|safety)$/i.test(dept);
+  }
+  if (typeof IMS_AUTH === 'undefined'){ blockPage(); }
+  else {
+    IMS_AUTH.init({ onReady: function(session){
+      if (!allowed(session)){ blockPage(); return; }
+      _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
+      fetchTab(TABLE.tabKey).then(function(data){ _cache = data; render(); });
+    }});
+  }
+})();
+</script>
+</body>
+</html>
