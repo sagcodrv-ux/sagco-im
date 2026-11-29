@@ -124,11 +124,11 @@
 
   var _cache = { master:{headers:[],rows:[]}, inspection:{headers:[],rows:[]}, service:{headers:[],rows:[]} };
   var _zoneList = [];
-  var _view = 'search';          // search | scan | record | inspect | repair | relocate | saved | replace_prompt
+  var _view = 'search';
   var _searchText = '';
-  var _selectedCode = '';        // FE Code of the currently open unit
-  var _insp = {};                // working values for the inspection subview
-  var _activityType = '';        // 'Repairing' | 'Refilling' for the activity subview
+  var _selectedCode = '';
+  var _insp = {};
+  var _activityType = '';
   var _savedMsg = '';
   var _scanStream = null, _scanRAF = null;
   var _scanForReplacementMode = false;
@@ -152,7 +152,7 @@
   function colIdx(headers, name){
     var out = -1;
     (headers || []).forEach(function(h, i){
-      if (String(h).trim().toLowerCase() === String(name).trim().toLowerCase()) out = i;
+      if (out === -1 && String(h).trim().toLowerCase() === String(name).trim().toLowerCase()) out = i;
     });
     return out;
   }
@@ -195,7 +195,9 @@
   function todayStr(){ return new Date().toISOString().slice(0, 10); }
   function rowObj(headers, row){
     var o = {};
-    headers.forEach(function(h, i){ o[h] = row[i]; });
+    headers.forEach(function(h, i){
+      if (!(h in o)) o[h] = row[i];
+    });
     return o;
   }
   function masterRowByCode(code){
@@ -221,7 +223,6 @@
     return isNaN(t) ? 0 : t;
   }
 
-  /* ── Signed-in user resolution ───────────────────────────────────── */
   function resolveSignedInUser(){
     var candidates = [
       window.IMS_AUTH && typeof window.IMS_AUTH.getUser === 'function' ? window.IMS_AUTH.getUser() : null,
@@ -259,6 +260,30 @@
     if (!u) return '';
     if (u.name && u.empId) return u.name + ' (' + u.empId + ')';
     return u.name || u.empId || '';
+  }
+
+  function buildServiceRecord(base){
+    return Object.assign({
+      'FE Code': '',
+      'Expire Date': '',
+      'Batch ID': '',
+      'Pre-Service Pin': '',
+      'Pre-Service Hose': '',
+      'Pre-Service Pressure': '',
+      'Pre-Service Body': '',
+      'Notes': '',
+      'Delivery Date': todayStr(),
+      'Return Date': todayStr(),
+      'Service ID': genId('SVC'),
+      'Record Status': 'Active',
+      'Activity Type': ''
+    }, base || {});
+  }
+
+  function buildRowFromRec(headers, rec){
+    return (headers && headers.length ? headers : Object.keys(rec)).map(function(h){
+      return rec[h] !== undefined ? rec[h] : '';
+    });
   }
 
   /* ── Search ──────────────────────────────────────────────────────── */
@@ -407,7 +432,7 @@
     renderSearch();
   }
 
-  /* ── Record view: Last Refill + Newest-First History (3 visible + scroll) ── */
+  /* ── Record view: Last Refill + Newest-First History ─────────────── */
   function getLastRefillDate(code){
     var svc = _cache.service;
     var codeIdx = colIdx(svc.headers, 'FE Code');
@@ -445,7 +470,6 @@
     if (t === 'relocation' || t === 'relocate' || /^moved\s+from\s+/i.test(notes)){
       return 'Relocation';
     }
-    // Never fall back to generic "Service" or "Activity"
     return 'Relocation';
   }
 
@@ -650,11 +674,6 @@
       if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
     });
   }
-  function buildRowFromRec(headers, rec){
-    return (headers && headers.length ? headers : Object.keys(rec)).map(function(h){
-      return rec[h] !== undefined ? rec[h] : '';
-    });
-  }
 
   /* ── Repairing / Refilling subview ───────────────────────────────── */
   function renderActivity(){
@@ -685,11 +704,14 @@
     var oldPlant = u['Plant'] || '';
     var oldUnit = u['Unit'] || '';
 
-    var rec = {
-      'Service ID': genId('SVC'), 'Batch ID': '', 'FE Code': _selectedCode,
-      'Activity Type': _activityType, 'Notes': notes,
-      'Delivery Date': date, 'Return Date': date, 'Record Status': 'Active'
-    };
+    var rec = buildServiceRecord({
+      'FE Code': _selectedCode,
+      'Activity Type': _activityType,
+      'Notes': notes,
+      'Delivery Date': date,
+      'Return Date': date,
+      'Record Status': 'Active'
+    });
     if (btn){ btn.disabled = true; btn.textContent = 'Updating Unit & Logging…'; }
 
     postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
@@ -765,7 +787,6 @@
 
     var candidates = m.rows.filter(function(r){
       var code = codeIdx > -1 ? String(r[codeIdx] || '').trim() : '';
-      // Strictly exclude the unit just sent for Repairing/Refilling
       if (!code || code === removedCode) return false;
       if (statusIdx > -1){
         var st = String(r[statusIdx] || '').trim().toLowerCase();
@@ -825,12 +846,14 @@
         if (unitIdx > -1) row[unitIdx] = targetUnit;
       }
 
-      var svcRec = {
-        'Service ID': genId('SVC'), 'Batch ID': '', 'FE Code': spareCode,
+      var svcRec = buildServiceRecord({
+        'FE Code': spareCode,
         'Activity Type': 'Replacement',
         'Notes': 'Deployed at ' + targetLoc + ' to replace ' + _replacementContext.fromCode,
-        'Delivery Date': todayStr(), 'Return Date': todayStr(), 'Record Status': 'Active'
-      };
+        'Delivery Date': todayStr(),
+        'Return Date': todayStr(),
+        'Record Status': 'Active'
+      });
       postJSON('write', { tab: 'fe_service_log' }, [svcRec]).then(function(){
         _cache.service.rows.push(buildRowFromRec(_cache.service.headers, svcRec));
         _savedMsg = 'Unit ' + spareCode + ' assigned to replace ' + _replacementContext.fromCode + ' at ' + targetLoc + '.';
@@ -918,12 +941,14 @@
         if (plantIdx > -1) row[plantIdx] = plant;
         if (unitIdx > -1) row[unitIdx] = unit;
       }
-      var svcRec = {
-        'Service ID': genId('SVC'), 'Batch ID': '', 'FE Code': _selectedCode,
+      var svcRec = buildServiceRecord({
+        'FE Code': _selectedCode,
         'Activity Type': 'Relocation',
         'Notes': 'Moved from ' + oldLoc + ' to ' + newLoc + (notes ? ' — ' + notes : ''),
-        'Delivery Date': todayStr(), 'Return Date': todayStr(), 'Record Status': 'Active'
-      };
+        'Delivery Date': todayStr(),
+        'Return Date': todayStr(),
+        'Record Status': 'Active'
+      });
       return postJSON('write', { tab: 'fe_service_log' }, [svcRec]).then(function(){
         _cache.service.rows.push(buildRowFromRec(_cache.service.headers, svcRec));
         _savedMsg = _selectedCode + ' relocated to ' + newLoc + '.';
