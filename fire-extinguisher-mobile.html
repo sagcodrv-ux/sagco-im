@@ -73,11 +73,22 @@
   /* Record view */
   .fe-record-card{background:var(--pdw-bg2); border:1px solid var(--pdw-border-gold); border-radius:14px; padding:16px; margin-bottom:16px}
   .fe-record-code{font-size:19px; font-weight:800; color:var(--pdw-gold-lt)}
-  .fe-record-row{display:flex; justify-content:space-between; font-size:12.5px; padding:5px 0; border-top:1px solid var(--pdw-border)}
+  .fe-refill-highlight{display:flex; justify-content:space-between; align-items:center; margin-top:10px; padding:9px 11px;
+    border-radius:9px; background:rgba(201,168,76,.12); border:1px solid var(--pdw-border-gold); font-size:12.5px}
+  .fe-refill-highlight .k{color:var(--pdw-gold-lt); font-weight:700}
+  .fe-refill-highlight .v{color:var(--pdw-text); font-weight:800}
+  .fe-record-row{display:flex; justify-content:space-between; font-size:12.5px; padding:6px 0; border-top:1px solid var(--pdw-border)}
   .fe-record-row:first-of-type{border-top:none; margin-top:8px}
   .fe-record-row .k{color:var(--pdw-text-muted)}
   .fe-record-row .v{font-weight:600; text-align:right}
-  .fe-last-line{font-size:11.5px; color:var(--pdw-text-muted); margin-top:10px; padding-top:10px; border-top:1px solid var(--pdw-border)}
+  .fe-history-section{margin-top:12px; padding-top:10px; border-top:1px solid var(--pdw-border)}
+  .fe-history-title{font-size:12px; font-weight:700; color:var(--pdw-gold-lt); margin-bottom:6px}
+  .fe-hist-item{padding:7px 0; border-top:1px solid var(--pdw-border); font-size:12px}
+  .fe-hist-item:first-child{border-top:none}
+  .fe-hist-top{display:flex; justify-content:space-between; gap:8px}
+  .fe-hist-type{font-weight:700; color:var(--pdw-text)}
+  .fe-hist-date{color:var(--pdw-text-muted); white-space:nowrap; font-size:11px}
+  .fe-hist-detail{color:var(--pdw-text-muted); margin-top:2px; line-height:1.35}
   .fe-flag-ok{color:var(--pdw-grn); font-weight:700}
   .fe-flag-issue{color:var(--pdw-red); font-weight:700}
   .fe-action-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px}
@@ -108,7 +119,7 @@
 
   var _cache = { master:{headers:[],rows:[]}, inspection:{headers:[],rows:[]}, service:{headers:[],rows:[]} };
   var _zoneList = [];
-  var _view = 'search';          // search | scan | record | inspect | repair | refill | relocate | saved
+  var _view = 'search';          // search | scan | record | inspect | repair | relocate | saved
   var _searchText = '';
   var _selectedCode = '';        // FE Code of the currently open unit
   var _insp = {};                // working values for the inspection subview
@@ -116,25 +127,45 @@
   var _savedMsg = '';
   var _scanStream = null, _scanRAF = null;
 
-  function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function esc(v){
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+  function jsStr(v){
+    return "'" + String(v == null ? '' : v)
+      .replace(/\\/g, '\\\\')
+      .replace(/'/g, "\\'")
+      .replace(/\r/g, '\\r')
+      .replace(/\n/g, '\\n') + "'";
+  }
   function colIdx(headers, name){
     var out = -1;
-    (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out = i; });
+    (headers || []).forEach(function(h, i){
+      if (String(h).trim().toLowerCase() === String(name).trim().toLowerCase()) out = i;
+    });
     return out;
   }
   function fetchTab(tab){
-    return fetch(SHEETS_URL + '?tab=' + tab + '&action=read').then(function(r){ return r.json(); })
+    if (!SHEETS_URL) return Promise.resolve({headers:[],rows:[]});
+    return fetch(SHEETS_URL + '?tab=' + encodeURIComponent(tab) + '&action=read')
+      .then(function(r){ return r.json(); })
       .then(function(data){ return (data && data.headers && data.rows) ? data : {headers:[],rows:[]}; })
       .catch(function(){ return {headers:[],rows:[]}; });
   }
   function postJSON(action, qparams, body){
-    var qs = Object.keys(qparams).map(function(k){ return k+'='+encodeURIComponent(qparams[k]); }).join('&');
-    return fetch(SHEETS_URL + '?action=' + action + '&' + qs, { method:'POST', body: JSON.stringify(body) }).then(function(r){ return r.json(); });
+    var qs = Object.keys(qparams).map(function(k){
+      return encodeURIComponent(k) + '=' + encodeURIComponent(qparams[k]);
+    }).join('&');
+    return fetch(SHEETS_URL + '?action=' + encodeURIComponent(action) + (qs ? '&' + qs : ''), {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }).then(function(r){ return r.json(); });
   }
   function genId(prefix){ return prefix + '-' + Date.now().toString().slice(-8); }
-  // Same readable-sequential scheme as the desktop register (Round ID
-  // 'MI-2026-11-001' style) — scans the already-loaded cache for the
-  // highest existing number sharing that prefix+period.
   function genRoundId(prefix, tKeyName, idFieldName, period){
     var full = prefix + '-' + period + '-';
     var maxN = 0;
@@ -143,7 +174,7 @@
       var idIdx = colIdx(data.headers, idFieldName);
       if (idIdx > -1){
         data.rows.forEach(function(r){
-          var v = String(r[idIdx]||'').trim();
+          var v = String(r[idIdx] || '').trim();
           if (v.indexOf(full) !== 0) return;
           var n = parseInt(v.slice(full.length), 10);
           if (!isNaN(n) && n > maxN) maxN = n;
@@ -154,17 +185,73 @@
     while (numStr.length < 3) numStr = '0' + numStr;
     return full + numStr;
   }
-  function todayStr(){ return new Date().toISOString().slice(0,10); }
+  function todayStr(){ return new Date().toISOString().slice(0, 10); }
   function rowObj(headers, row){
     var o = {};
-    headers.forEach(function(h,i){ o[h] = row[i]; });
+    headers.forEach(function(h, i){ o[h] = row[i]; });
     return o;
   }
   function masterRowByCode(code){
-    var m = _cache.master, idx = colIdx(m.headers, 'FE Code');
+    var m = _cache.master;
+    var idx = colIdx(m.headers, 'FE Code');
+    var stIdx = colIdx(m.headers, STATUS_COL);
     if (idx < 0) return null;
-    var found = m.rows.find(function(r){ return String(r[idx]||'').trim() === code; });
+    var found = m.rows.find(function(r){
+      if (String(r[idx] || '').trim() !== code) return false;
+      if (stIdx > -1 && String(r[stIdx] || '').trim().toLowerCase() === 'removed') return false;
+      return true;
+    });
     return found ? rowObj(m.headers, found) : null;
+  }
+  function parseDateVal(d){
+    var s = String(d || '').trim();
+    if (!s) return 0;
+    var iso = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+    if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])).getTime();
+    var dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(s);
+    if (dmy) return new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1])).getTime();
+    var t = Date.parse(s);
+    return isNaN(t) ? 0 : t;
+  }
+
+  /* ── Signed-in user resolution ───────────────────────────────────── */
+  function resolveSignedInUser(){
+    var candidates = [
+      window.IMS_AUTH && typeof window.IMS_AUTH.getUser === 'function' ? window.IMS_AUTH.getUser() : null,
+      window.IMS_AUTH && window.IMS_AUTH.currentUser,
+      window.IMS_AUTH && window.IMS_AUTH.user,
+      window.CURRENT_USER,
+      window.USER
+    ];
+    for (var i = 0; i < candidates.length; i++){
+      var u = candidates[i];
+      if (!u) continue;
+      if (typeof u === 'string' && u.trim()) return { name: u.trim(), empId: '' };
+      if (typeof u === 'object'){
+        var name = String(u.name || u.fullName || u.displayName || u.username || u.email || '').trim();
+        var empId = String(u.empId || u.employeeId || u.empNo || u.employeeNumber || u.badge || '').trim();
+        if (name || empId) return { name: name, empId: empId };
+      }
+    }
+    try {
+      var raw = sessionStorage.getItem('ims_user') || localStorage.getItem('ims_user') || '';
+      if (raw){
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object'){
+          return {
+            name: String(parsed.name || parsed.fullName || parsed.username || '').trim(),
+            empId: String(parsed.empId || parsed.employeeId || parsed.empNo || '').trim()
+          };
+        }
+      }
+    } catch (e){}
+    return { name: '', empId: '' };
+  }
+
+  function formatInspectorLabel(u){
+    if (!u) return '';
+    if (u.name && u.empId) return u.name + ' (' + u.empId + ')';
+    return u.name || u.empId || '';
   }
 
   /* ── Search ──────────────────────────────────────────────────────── */
@@ -173,16 +260,16 @@
     var statusIdx = colIdx(m.headers, STATUS_COL);
     var qLower = q.trim().toLowerCase();
     var rows = m.rows.filter(function(r){
-      if (statusIdx > -1 && String(r[statusIdx]||'').trim().toLowerCase() === 'removed') return false;
+      if (statusIdx > -1 && String(r[statusIdx] || '').trim().toLowerCase() === 'removed') return false;
       if (!qLower) return false;
-      return r.some(function(cell){ return String(cell||'').toLowerCase().indexOf(qLower) > -1; });
+      return r.some(function(cell){ return String(cell || '').toLowerCase().indexOf(qLower) > -1; });
     });
     return rows.map(function(r){ return rowObj(m.headers, r); });
   }
 
   function unitCardHtml(u){
     var plantUnit = [u['Plant'], u['Unit']].filter(Boolean).join(' / ');
-    return '<button type="button" class="fe-unit-card" onclick="FEM.openRecord(' + "'" + esc(u['FE Code']).replace(/'/g,"\\'") + "'" + ')">'
+    return '<button type="button" class="fe-unit-card" onclick="FEM.openRecord(' + esc(jsStr(u['FE Code'])) + ')">'
       + '<div style="flex:1; min-width:0">'
       + '<div class="fe-unit-code">' + esc(u['FE Code']) + '</div>'
       + '<div class="fe-unit-loc">' + esc(u['Current Location'] || u['Location Code'] || '—') + (u['Agent'] ? ' · ' + esc(u['Agent']) : '') + '</div>'
@@ -195,7 +282,7 @@
     var results = _searchText.trim() ? searchMaster(_searchText) : [];
     var shown = results.slice(0, 40);
     var html = '<div class="pm-header"><div><h1>Fire Extinguisher</h1><div class="pm-sub">Search or scan a unit</div></div>'
-      + '<a class="pm-full-link" href="' + RETURN_URL + '">' + RETURN_LABEL + ' ↗</a></div>';
+      + '<a class="pm-full-link" href="' + esc(RETURN_URL) + '">' + esc(RETURN_LABEL) + ' ↗</a></div>';
     html += '<div class="fe-search-box">'
       + '<input type="text" id="fe-search-input" placeholder="FE Code, location, agent…" value="' + esc(_searchText) + '">'
       + '<button type="button" class="fe-scan-btn" onclick="FEM.goScan()">📷 Scan QR</button>'
@@ -237,10 +324,12 @@
       document.getElementById('fe-scan-status').textContent = 'Camera not available on this device — use search instead.';
       return;
     }
-    navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment' } }).then(function(stream){
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(function(stream){
       _scanStream = stream;
       var video = document.getElementById('fe-scan-video');
-      video.srcObject = stream; video.play();
+      if (!video){ stopScan(); return; }
+      video.srcObject = stream;
+      video.play();
       tickScan();
     }).catch(function(){
       var s = document.getElementById('fe-scan-status');
@@ -253,11 +342,11 @@
     if (video.readyState === video.HAVE_ENOUGH_DATA){
       var vw = video.videoWidth, vh = video.videoHeight;
       var side = Math.round(Math.min(vw, vh) * 0.62);
-      var sx = Math.round((vw-side)/2), sy = Math.round((vh-side)/2);
+      var sx = Math.round((vw - side) / 2), sy = Math.round((vh - side) / 2);
       canvas.width = side; canvas.height = side;
       var ctx = canvas.getContext('2d');
       ctx.drawImage(video, sx, sy, side, side, 0, 0, side, side);
-      var imageData = ctx.getImageData(0,0,side,side);
+      var imageData = ctx.getImageData(0, 0, side, side);
       var code = jsQR(imageData.data, imageData.width, imageData.height);
       if (code && code.data){
         var statusEl = document.getElementById('fe-scan-status');
@@ -282,30 +371,122 @@
     renderSearch();
   }
 
-  /* ── Record view ─────────────────────────────────────────────────── */
-  function lastInspectionLine(code){
-    var insp = _cache.inspection;
-    var codeIdx = colIdx(insp.headers, 'FE Code'), dateIdx = colIdx(insp.headers, 'Inspection Date');
-    if (codeIdx < 0) return '';
-    var rows = insp.rows.filter(function(r){ return String(r[codeIdx]||'').trim() === code; });
-    if (!rows.length) return '<div class="fe-last-line">Never inspected yet.</div>';
-    rows.sort(function(a,b){ return String(a[dateIdx]||'').localeCompare(String(b[dateIdx]||'')); });
-    var last = rowObj(insp.headers, rows[rows.length-1]);
-    var flagged = INSP_ITEMS.some(function(f){ return String(last[f]||'').trim(); });
-    return '<div class="fe-last-line">Last inspection: ' + esc(last['Inspection Date']||'') + ' — '
-      + (flagged ? '<span class="fe-flag-issue">Issue flagged</span>' : '<span class="fe-flag-ok">OK</span>') + '</div>';
-  }
-  function lastActivityLine(code){
+  /* ── Record view: Last Refill + Newest-First History ───────────── */
+  function getLastRefillDate(code){
     var svc = _cache.service;
-    var codeIdx = colIdx(svc.headers, 'FE Code'), dateIdx = colIdx(svc.headers, 'Delivery Date');
-    if (codeIdx < 0) return '';
-    var rows = svc.rows.filter(function(r){ return String(r[codeIdx]||'').trim() === code; });
-    if (!rows.length) return '';
-    rows.sort(function(a,b){ return String(a[dateIdx]||'').localeCompare(String(b[dateIdx]||'')); });
-    var last = rowObj(svc.headers, rows[rows.length-1]);
-    var type = last['Activity Type'] ? last['Activity Type'] : 'Service';
-    return '<div class="fe-last-line">Last activity: ' + esc(last['Delivery Date']||'') + ' — ' + esc(type) + '</div>';
+    var codeIdx = colIdx(svc.headers, 'FE Code');
+    var typeIdx = colIdx(svc.headers, 'Activity Type');
+    var stIdx = colIdx(svc.headers, STATUS_COL);
+    var delIdx = colIdx(svc.headers, 'Delivery Date');
+    var retIdx = colIdx(svc.headers, 'Return Date');
+    if (codeIdx < 0) return '—';
+    var bestTs = -1, bestStr = '';
+    svc.rows.forEach(function(r){
+      if (String(r[codeIdx] || '').trim() !== code) return;
+      if (stIdx > -1 && String(r[stIdx] || '').trim().toLowerCase() === 'removed') return;
+      var act = typeIdx > -1 ? String(r[typeIdx] || '').trim().toLowerCase() : '';
+      if (act !== 'refill') return;
+      var dStr = (retIdx > -1 && String(r[retIdx] || '').trim()) || (delIdx > -1 ? String(r[delIdx] || '').trim() : '');
+      var ts = parseDateVal(dStr);
+      if (dStr && ts >= bestTs){ bestTs = ts; bestStr = dStr; }
+    });
+    return bestStr || '—';
   }
+
+  function buildHistoryHtml(code){
+    var entries = [];
+
+    var insp = _cache.inspection;
+    var iCodeIdx = colIdx(insp.headers, 'FE Code');
+    var iDateIdx = colIdx(insp.headers, 'Inspection Date');
+    var iStIdx = colIdx(insp.headers, STATUS_COL);
+    if (iCodeIdx > -1){
+      insp.rows.forEach(function(r, idx){
+        if (String(r[iCodeIdx] || '').trim() !== code) return;
+        if (iStIdx > -1 && String(r[iStIdx] || '').trim().toLowerCase() === 'removed') return;
+        var o = rowObj(insp.headers, r);
+        var failed = INSP_ITEMS.filter(function(f){ return String(o[f] || '').trim() !== ''; });
+        var dStr = iDateIdx > -1 ? String(r[iDateIdx] || '').trim() : '';
+        var inspBy = String(o['Inspector ID'] || '').trim();
+        var notes = String(o['Notes'] || '').trim();
+        var detail = failed.length
+          ? ('Failed checks: ' + failed.join(', ') + (notes ? ' — ' + notes : ''))
+          : ('All checks OK' + (notes ? ' — ' + notes : ''));
+        entries.push({
+          ts: parseDateVal(dStr),
+          order: idx,
+          date: dStr || '—',
+          title: 'Monthly Inspection' + (inspBy ? ' · ' + inspBy : ''),
+          detail: detail,
+          isIssue: failed.length > 0
+        });
+      });
+    }
+
+    var svc = _cache.service;
+    var sCodeIdx = colIdx(svc.headers, 'FE Code');
+    var sDateIdx = colIdx(svc.headers, 'Delivery Date');
+    var sRetIdx = colIdx(svc.headers, 'Return Date');
+    var sStIdx = colIdx(svc.headers, STATUS_COL);
+    if (sCodeIdx > -1){
+      svc.rows.forEach(function(r, idx){
+        if (String(r[sCodeIdx] || '').trim() !== code) return;
+        if (sStIdx > -1 && String(r[sStIdx] || '').trim().toLowerCase() === 'removed') return;
+        var o = rowObj(svc.headers, r);
+        var actType = String(o['Activity Type'] || 'Service').trim();
+        var actLower = actType.toLowerCase();
+        var dStr = (sDateIdx > -1 && String(r[sDateIdx] || '').trim())
+          || (sRetIdx > -1 ? String(r[sRetIdx] || '').trim() : '');
+        var notes = String(o['Notes'] || '').trim();
+        var detail = notes;
+
+        if (actLower === 'relocation'){
+          var m = /^Moved from\s+(.+?)\s+to\s+(.+?)(?:\s+—\s+(.+))?$/i.exec(notes);
+          if (m){
+            detail = 'Old location: ' + m[1] + ' → New location: ' + m[2] + (m[3] ? ' (' + m[3] + ')' : '');
+          } else {
+            detail = notes || 'Relocated';
+          }
+        } else if (actLower === 'refill'){
+          detail = 'Refill date: ' + (dStr || '—') + (notes ? ' — ' + notes : '');
+        } else if (actLower === 'repair'){
+          detail = (notes ? notes : 'Repair completed') + (dStr ? ' (' + dStr + ')' : '');
+        }
+
+        entries.push({
+          ts: parseDateVal(dStr),
+          order: 100000 + idx,
+          date: dStr || '—',
+          title: actType,
+          detail: detail || 'Logged',
+          isIssue: false
+        });
+      });
+    }
+
+    entries.sort(function(a, b){
+      if (b.ts !== a.ts) return b.ts - a.ts;
+      return b.order - a.order;
+    });
+
+    if (!entries.length){
+      return '<div class="fe-history-section"><div class="fe-history-title">History (Newest First)</div>'
+        + '<div class="fe-hist-detail">No inspections, repairs, refills, or relocations recorded yet.</div></div>';
+    }
+
+    return '<div class="fe-history-section"><div class="fe-history-title">History (Newest First)</div>'
+      + entries.map(function(it){
+          return '<div class="fe-hist-item">'
+            + '<div class="fe-hist-top">'
+            + '<span class="fe-hist-type">' + esc(it.title) + '</span>'
+            + '<span class="fe-hist-date">' + esc(it.date) + '</span>'
+            + '</div>'
+            + '<div class="' + (it.isIssue ? 'fe-flag-issue' : 'fe-hist-detail') + '">' + esc(it.detail) + '</div>'
+            + '</div>';
+        }).join('')
+      + '</div>';
+  }
+
   function openRecord(code){
     _selectedCode = code;
     _view = 'record';
@@ -318,20 +499,22 @@
         + '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToSearch()">← Search again</button></div>';
       return;
     }
+    var lastRefill = getLastRefillDate(_selectedCode);
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToSearch()">← Search</a>';
     html += '<div class="fe-record-card">'
       + '<div class="fe-record-code">' + esc(u['FE Code']) + '</div>'
-      + '<div class="fe-record-row"><span class="k">Location</span><span class="v">' + esc(u['Current Location']||'—') + '</span></div>'
-      + '<div class="fe-record-row"><span class="k">Location Code</span><span class="v">' + esc(u['Location Code']||'—') + '</span></div>'
-      + '<div class="fe-record-row"><span class="k">Agent</span><span class="v">' + esc(u['Agent']||'—') + '</span></div>'
-      + '<div class="fe-record-row"><span class="k">Capacity</span><span class="v">' + esc(u['Capacity']||'—') + '</span></div>'
-      + '<div class="fe-record-row"><span class="k">Plant / Unit</span><span class="v">' + esc([u['Plant'],u['Unit']].filter(Boolean).join(' / ')||'—') + '</span></div>'
-      + lastInspectionLine(_selectedCode) + lastActivityLine(_selectedCode)
+      + '<div class="fe-refill-highlight"><span class="k">Last Refill Date</span><span class="v">' + esc(lastRefill) + '</span></div>'
+      + '<div class="fe-record-row"><span class="k">Location</span><span class="v">' + esc(u['Current Location'] || '—') + '</span></div>'
+      + '<div class="fe-record-row"><span class="k">Location Code</span><span class="v">' + esc(u['Location Code'] || '—') + '</span></div>'
+      + '<div class="fe-record-row"><span class="k">Agent</span><span class="v">' + esc(u['Agent'] || '—') + '</span></div>'
+      + '<div class="fe-record-row"><span class="k">Capacity</span><span class="v">' + esc(u['Capacity'] || '—') + '</span></div>'
+      + '<div class="fe-record-row"><span class="k">Plant / Unit</span><span class="v">' + esc([u['Plant'], u['Unit']].filter(Boolean).join(' / ') || '—') + '</span></div>'
+      + buildHistoryHtml(_selectedCode)
       + '</div>';
     html += '<div class="fe-action-grid">'
       + '<button type="button" class="fe-action-btn" onclick="FEM.goInspect()"><span class="ic">📋</span><span class="lb">Monthly Inspection</span></button>'
-      + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(\'Repair\')"><span class="ic">🔧</span><span class="lb">Repair</span></button>'
-      + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(\'Refill\')"><span class="ic">🧯</span><span class="lb">Refill</span></button>'
+      + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Repair')) + ')"><span class="ic">🔧</span><span class="lb">Repair</span></button>'
+      + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Refill')) + ')"><span class="ic">🧯</span><span class="lb">Refill</span></button>'
       + '<button type="button" class="fe-action-btn" onclick="FEM.goRelocate()"><span class="ic">📍</span><span class="lb">Relocate</span></button>'
       + '</div>';
     root.innerHTML = html;
@@ -340,27 +523,32 @@
   /* ── Monthly Inspection subview ──────────────────────────────────── */
   function segHtml(field, val){
     return '<div class="pm-field"><label>' + esc(field) + '</label><div class="pm-seg">'
-      + '<button type="button" class="' + (val!=='Issue'?'pm-sel-ok':'') + '" onclick="FEM.setInspItem(' + "'" + field + "'" + ',' + "'OK'" + ')">OK</button>'
-      + '<button type="button" class="' + (val==='Issue'?'pm-sel-issue':'') + '" onclick="FEM.setInspItem(' + "'" + field + "'" + ',' + "'Issue'" + ')">Issue</button>'
+      + '<button type="button" class="' + (val !== 'Issue' ? 'pm-sel-ok' : '') + '" onclick="FEM.setInspItem(' + esc(jsStr(field)) + ',' + esc(jsStr('OK')) + ')">OK</button>'
+      + '<button type="button" class="' + (val === 'Issue' ? 'pm-sel-issue' : '') + '" onclick="FEM.setInspItem(' + esc(jsStr(field)) + ',' + esc(jsStr('Issue')) + ')">Issue</button>'
       + '</div></div>';
   }
   function renderInspect(){
     if (!_insp._init){
-      _insp = { _init:true, date: todayStr(), inspectorId: _me, notes: '' };
+      var signedIn = formatInspectorLabel(resolveSignedInUser()) || _me;
+      _insp = { _init: true, date: todayStr(), inspectorId: signedIn, notes: '' };
       INSP_ITEMS.forEach(function(f){ _insp[f] = 'OK'; });
     }
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 14px">Monthly Inspection</h2>';
     html += '<div class="pm-field"><label>Inspection Date</label><input type="date" id="fe-insp-date" value="' + esc(_insp.date) + '"></div>';
-    html += '<div class="pm-field"><label>Inspector</label><input type="text" id="fe-insp-inspector" value="' + esc(_insp.inspectorId) + '" placeholder="Name or Employee ID"></div>';
+    html += '<div class="pm-field"><label>Inspector</label><input type="text" id="fe-insp-inspector" value="' + esc(_insp.inspectorId) + '" placeholder="Signed-in user"></div>';
+    if (!_insp.inspectorId){
+      html += '<div class="pm-mini-note">No signed-in user detected yet — enter name/ID or check auth session.</div>';
+    }
     INSP_ITEMS.forEach(function(f){ html += segHtml(f, _insp[f]); });
     html += '<div class="pm-field"><label>Notes (optional)</label><textarea id="fe-insp-notes" rows="3" placeholder="Any observations…">' + esc(_insp.notes) + '</textarea></div>';
     html += '<div class="pm-err" id="fe-insp-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
-      + '<button type="button" class="pm-btn-next" onclick="FEM.saveInspect()">Save</button></div>';
+      + '<button type="button" class="pm-btn-next" id="fe-insp-save-btn" onclick="FEM.saveInspect(this)">Save</button></div>';
     root.innerHTML = html;
   }
-  function saveInspect(){
+  function saveInspect(btnEl){
+    var btn = btnEl || document.getElementById('fe-insp-save-btn');
     var date = document.getElementById('fe-insp-date').value;
     var inspector = document.getElementById('fe-insp-inspector').value.trim();
     var notes = document.getElementById('fe-insp-notes').value.trim();
@@ -370,8 +558,9 @@
       errEl.style.display = 'block';
       return;
     }
+    errEl.style.display = 'none';
     var rec = {
-      'Round ID': genRoundId('MI', 'inspection', 'Round ID', date.slice(0,7)),
+      'Round ID': genRoundId('MI', 'inspection', 'Round ID', date.slice(0, 7)),
       'FE Code': _selectedCode,
       'Inspection Date': date,
       'Inspector ID': inspector,
@@ -379,18 +568,29 @@
       'Record Status': 'Active'
     };
     INSP_ITEMS.forEach(function(f){ rec[f] = (_insp[f] === 'Issue') ? 'Issue' : ''; });
-    var btn = event.target; btn.disabled = true; btn.textContent = 'Saving…';
-    postJSON('write', {tab:'fe_inspection_log'}, [rec]).then(function(res){
-      if (res && res.status === 'error'){ errEl.textContent = 'Save failed: ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; return; }
+    if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
+    postJSON('write', { tab: 'fe_inspection_log' }, [rec]).then(function(res){
+      if (res && res.status === 'error'){
+        errEl.textContent = 'Save failed: ' + (res.message || 'unknown error');
+        errEl.style.display = 'block';
+        if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+        return;
+      }
       _cache.inspection.rows.push(buildRowFromRec(_cache.inspection.headers, rec));
       _savedMsg = 'Monthly inspection saved for ' + _selectedCode + '.';
       _insp = {};
       _view = 'saved';
       render();
-    }).catch(function(){ errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; });
+    }).catch(function(){
+      errEl.textContent = 'Could not save — check your connection.';
+      errEl.style.display = 'block';
+      if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+    });
   }
   function buildRowFromRec(headers, rec){
-    return (headers && headers.length ? headers : Object.keys(rec)).map(function(h){ return rec[h] !== undefined ? rec[h] : ''; });
+    return (headers && headers.length ? headers : Object.keys(rec)).map(function(h){
+      return rec[h] !== undefined ? rec[h] : '';
+    });
   }
 
   /* ── Repair / Refill subview ─────────────────────────────────────── */
@@ -398,14 +598,15 @@
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">' + esc(_activityType) + '</h2>';
     html += '<div class="pm-mini-note">Logged to the same service record the desktop register uses, tagged as ' + esc(_activityType) + '.</div>';
-    html += '<div class="pm-field"><label>Date</label><input type="date" id="fe-act-date" value="' + todayStr() + '"></div>';
+    html += '<div class="pm-field"><label>Date</label><input type="date" id="fe-act-date" value="' + esc(todayStr()) + '"></div>';
     html += '<div class="pm-field"><label>Notes</label><textarea id="fe-act-notes" rows="3" placeholder="What was done…"></textarea></div>';
     html += '<div class="pm-err" id="fe-act-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
-      + '<button type="button" class="pm-btn-next" onclick="FEM.saveActivity()">Save</button></div>';
+      + '<button type="button" class="pm-btn-next" id="fe-act-save-btn" onclick="FEM.saveActivity(this)">Save</button></div>';
     root.innerHTML = html;
   }
-  function saveActivity(){
+  function saveActivity(btnEl){
+    var btn = btnEl || document.getElementById('fe-act-save-btn');
     var date = document.getElementById('fe-act-date').value;
     var notes = document.getElementById('fe-act-notes').value.trim();
     var errEl = document.getElementById('fe-act-err');
@@ -414,19 +615,29 @@
       errEl.style.display = 'block';
       return;
     }
+    errEl.style.display = 'none';
     var rec = {
       'Service ID': genId('SVC'), 'Batch ID': '', 'FE Code': _selectedCode,
       'Activity Type': _activityType, 'Notes': notes,
       'Delivery Date': date, 'Return Date': date, 'Record Status': 'Active'
     };
-    var btn = event.target; btn.disabled = true; btn.textContent = 'Saving…';
-    postJSON('write', {tab:'fe_service_log'}, [rec]).then(function(res){
-      if (res && res.status === 'error'){ errEl.textContent = 'Save failed: ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; return; }
+    if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
+    postJSON('write', { tab: 'fe_service_log' }, [rec]).then(function(res){
+      if (res && res.status === 'error'){
+        errEl.textContent = 'Save failed: ' + (res.message || 'unknown error');
+        errEl.style.display = 'block';
+        if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+        return;
+      }
       _cache.service.rows.push(buildRowFromRec(_cache.service.headers, rec));
-      _savedMsg = esc(_activityType) + ' logged for ' + _selectedCode + '.';
+      _savedMsg = _activityType + ' logged for ' + _selectedCode + '.';
       _view = 'saved';
       render();
-    }).catch(function(){ errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; });
+    }).catch(function(){
+      errEl.textContent = 'Could not save — check your connection.';
+      errEl.style.display = 'block';
+      if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+    });
   }
 
   /* ── Relocate subview ────────────────────────────────────────────── */
@@ -434,28 +645,33 @@
     var u = masterRowByCode(_selectedCode) || {};
     var curPlant = u['Plant'] || '';
     var unitOpts = PLANT_UNITS[curPlant] || [];
-    var dlHtml = _zoneList.length ? ('<datalist id="fe-reloc-loc-dl">' + _zoneList.map(function(z){ return '<option value="'+esc(z)+'">'; }).join('') + '</datalist>') : '';
+    var dlHtml = _zoneList.length
+      ? ('<datalist id="fe-reloc-loc-dl">' + _zoneList.map(function(z){ return '<option value="' + esc(z) + '">'; }).join('') + '</datalist>')
+      : '';
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">Relocate Unit</h2>';
-    html += '<div class="pm-mini-note">Current location: ' + esc(u['Current Location']||'—') + '</div>';
-    html += '<div class="pm-field"><label>New Location</label><input type="text" id="fe-reloc-loc" value="' + esc(u['Current Location']||'') + '"' + (dlHtml?' list="fe-reloc-loc-dl"':'') + '>' + dlHtml + '</div>';
+    html += '<div class="pm-mini-note">Current location: ' + esc(u['Current Location'] || '—') + '</div>';
+    html += '<div class="pm-field"><label>New Location</label><input type="text" id="fe-reloc-loc" value="' + esc(u['Current Location'] || '') + '"' + (dlHtml ? ' list="fe-reloc-loc-dl"' : '') + '>' + dlHtml + '</div>';
     html += '<div class="pm-field"><label>Plant / Group</label><select id="fe-reloc-plant" onchange="FEM.onRelocatePlantChange()"><option value="">-- choose --</option>'
-      + PLANT_GROUPS.map(function(p){ return '<option value="'+p+'"' + (p===curPlant?' selected':'') + '>'+p+'</option>'; }).join('') + '</select></div>';
+      + PLANT_GROUPS.map(function(p){ return '<option value="' + esc(p) + '"' + (p === curPlant ? ' selected' : '') + '>' + esc(p) + '</option>'; }).join('') + '</select></div>';
     html += '<div class="pm-field"><label>Unit (if applicable)</label><select id="fe-reloc-unit"><option value="">-- none --</option>'
-      + unitOpts.map(function(uu){ return '<option value="'+uu+'"' + (uu===(u['Unit']||'')?' selected':'') + '>'+uu+'</option>'; }).join('') + '</select></div>';
+      + unitOpts.map(function(uu){ return '<option value="' + esc(uu) + '"' + (uu === (u['Unit'] || '') ? ' selected' : '') + '>' + esc(uu) + '</option>'; }).join('') + '</select></div>';
     html += '<div class="pm-field"><label>Notes (optional)</label><textarea id="fe-reloc-notes" rows="2" placeholder="Reason for the move…"></textarea></div>';
     html += '<div class="pm-err" id="fe-reloc-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
-      + '<button type="button" class="pm-btn-next" onclick="FEM.saveRelocate()">Save</button></div>';
+      + '<button type="button" class="pm-btn-next" id="fe-reloc-save-btn" onclick="FEM.saveRelocate(this)">Save</button></div>';
     root.innerHTML = html;
   }
   function onRelocatePlantChange(){
     var plant = document.getElementById('fe-reloc-plant').value;
     var unitOpts = PLANT_UNITS[plant] || [];
     var sel = document.getElementById('fe-reloc-unit');
-    sel.innerHTML = '<option value="">-- none --</option>' + unitOpts.map(function(uu){ return '<option value="'+uu+'">'+uu+'</option>'; }).join('');
+    sel.innerHTML = '<option value="">-- none --</option>' + unitOpts.map(function(uu){
+      return '<option value="' + esc(uu) + '">' + esc(uu) + '</option>';
+    }).join('');
   }
-  function saveRelocate(){
+  function saveRelocate(btnEl){
+    var btn = btnEl || document.getElementById('fe-reloc-save-btn');
     var newLoc = document.getElementById('fe-reloc-loc').value.trim();
     var plant = document.getElementById('fe-reloc-plant').value;
     var unit = document.getElementById('fe-reloc-unit').value;
@@ -466,33 +682,53 @@
       errEl.style.display = 'block';
       return;
     }
+    errEl.style.display = 'none';
     var u = masterRowByCode(_selectedCode) || {};
     var oldLoc = u['Current Location'] || '(unknown)';
-    var btn = event.target; btn.disabled = true; btn.textContent = 'Saving…';
-    postJSON('update', {tab:'fe_master', idCol:'FE Code', id:_selectedCode}, { 'Current Location': newLoc, 'Plant': plant, 'Unit': unit })
-      .then(function(res){
-        if (res && res.status === 'error'){ errEl.textContent = 'Save failed: ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; return; }
-        // reflect the change in the local cache so the record view is current
-        var m = _cache.master, codeIdx = colIdx(m.headers,'FE Code'), locIdx = colIdx(m.headers,'Current Location'),
-            plantIdx = colIdx(m.headers,'Plant'), unitIdx = colIdx(m.headers,'Unit');
-        var row = m.rows.find(function(r){ return String(r[codeIdx]||'').trim() === _selectedCode; });
-        if (row){ if (locIdx>-1) row[locIdx]=newLoc; if (plantIdx>-1) row[plantIdx]=plant; if (unitIdx>-1) row[unitIdx]=unit; }
-        var svcRec = { 'Service ID': genId('SVC'), 'Batch ID':'', 'FE Code': _selectedCode, 'Activity Type':'Relocation',
-          'Notes': 'Moved from ' + oldLoc + ' to ' + newLoc + (notes ? ' — ' + notes : ''), 'Delivery Date': todayStr(), 'Return Date': todayStr(), 'Record Status':'Active' };
-        return postJSON('write', {tab:'fe_service_log'}, [svcRec]).then(function(){
-          _cache.service.rows.push(buildRowFromRec(_cache.service.headers, svcRec));
-          _savedMsg = _selectedCode + ' relocated to ' + newLoc + '.';
-          _view = 'saved';
-          render();
-        });
-      }).catch(function(){ errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; });
+    if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
+    postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
+      'Current Location': newLoc,
+      'Plant': plant,
+      'Unit': unit
+    }).then(function(res){
+      if (res && res.status === 'error'){
+        errEl.textContent = 'Save failed: ' + (res.message || 'unknown error');
+        errEl.style.display = 'block';
+        if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+        return;
+      }
+      var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), locIdx = colIdx(m.headers, 'Current Location'),
+          plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
+      var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
+      if (row){
+        if (locIdx > -1) row[locIdx] = newLoc;
+        if (plantIdx > -1) row[plantIdx] = plant;
+        if (unitIdx > -1) row[unitIdx] = unit;
+      }
+      var svcRec = {
+        'Service ID': genId('SVC'), 'Batch ID': '', 'FE Code': _selectedCode,
+        'Activity Type': 'Relocation',
+        'Notes': 'Moved from ' + oldLoc + ' to ' + newLoc + (notes ? ' — ' + notes : ''),
+        'Delivery Date': todayStr(), 'Return Date': todayStr(), 'Record Status': 'Active'
+      };
+      return postJSON('write', { tab: 'fe_service_log' }, [svcRec]).then(function(){
+        _cache.service.rows.push(buildRowFromRec(_cache.service.headers, svcRec));
+        _savedMsg = _selectedCode + ' relocated to ' + newLoc + '.';
+        _view = 'saved';
+        render();
+      });
+    }).catch(function(){
+      errEl.textContent = 'Could not save — check your connection.';
+      errEl.style.display = 'block';
+      if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+    });
   }
 
   /* ── Saved confirmation ──────────────────────────────────────────── */
   function renderSaved(){
     var html = '<div class="pm-result-banner" style="background:rgba(79,203,158,.15); color:var(--pdw-grn); border:1px solid var(--pdw-grn)">✓ ' + esc(_savedMsg) + '</div>';
     html += '<div class="pm-step-nav">'
-      + '<button type="button" class="pm-btn-back" onclick="FEM.openRecord(' + "'" + _selectedCode.replace(/'/g,"\\'") + "'" + ')">View this unit</button>'
+      + '<button type="button" class="pm-btn-back" onclick="FEM.openRecord(' + esc(jsStr(_selectedCode)) + ')">View this unit</button>'
       + '<button type="button" class="pm-btn-next" onclick="FEM.backToSearch()">Look up another</button>'
       + '</div>';
     root.innerHTML = html;
@@ -504,9 +740,15 @@
   function goScan(){ _view = 'scan'; render(); }
   function cancelScan(){ stopScan(); _view = 'search'; render(); }
   function goInspect(){ _insp = {}; _view = 'inspect'; render(); }
-  function goActivity(type){ _activityType = type; _view = 'repair'; render(); } // 'repair' view used for both Repair and Refill
+  function goActivity(type){ _activityType = type; _view = 'repair'; render(); }
   function goRelocate(){ _view = 'relocate'; render(); }
-  function setInspItem(field, val){ _insp[field] = val; renderInspect(); }
+  function setInspItem(field, val){
+    if (document.getElementById('fe-insp-date')) _insp.date = document.getElementById('fe-insp-date').value;
+    if (document.getElementById('fe-insp-inspector')) _insp.inspectorId = document.getElementById('fe-insp-inspector').value;
+    if (document.getElementById('fe-insp-notes')) _insp.notes = document.getElementById('fe-insp-notes').value;
+    _insp[field] = val;
+    renderInspect();
+  }
 
   function render(){
     if (_view === 'search') return renderSearch();
@@ -516,45 +758,50 @@
     if (_view === 'repair') return renderActivity();
     if (_view === 'relocate') return renderRelocate();
     if (_view === 'saved') return renderSaved();
+    return renderSearch();
   }
 
   window.FEM = {
-    openRecord: openRecord, backToSearch: backToSearch, backToRecord: backToRecord,
-    goScan: goScan, cancelScan: cancelScan, goInspect: goInspect, goActivity: goActivity,
-    goRelocate: goRelocate, setInspItem: setInspItem, saveInspect: saveInspect,
-    saveActivity: saveActivity, saveRelocate: saveRelocate, onRelocatePlantChange: onRelocatePlantChange
+    openRecord: openRecord,
+    backToSearch: backToSearch,
+    backToRecord: backToRecord,
+    goScan: goScan,
+    cancelScan: cancelScan,
+    goInspect: goInspect,
+    goActivity: goActivity,
+    goRelocate: goRelocate,
+    setInspItem: setInspItem,
+    onRelocatePlantChange: onRelocatePlantChange,
+    saveInspect: saveInspect,
+    saveActivity: saveActivity,
+    saveRelocate: saveRelocate
   };
 
-  function blockPage(){
-    root.innerHTML = '<div style="text-align:center;padding:60px 20px">'
-      + '<div style="font-size:15px;font-weight:600;margin-bottom:8px;color:#E06060">Access Restricted</div>'
-      + '<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:300px;margin:0 auto 18px">Please sign in to use this page.</div>'
-      + '<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div>';
-  }
-  function can(perm){ return (typeof IMS_AUTH !== 'undefined') && IMS_AUTH.can(perm); }
-  function allowed(s){ return !!s; }
+  window.addEventListener('pagehide', stopScan);
+  window.addEventListener('beforeunload', stopScan);
 
-  if (typeof IMS_AUTH === 'undefined'){ blockPage(); }
-  else {
-    IMS_AUTH.init({ onReady: function(session){
-      if (!allowed(session)){ blockPage(); return; }
-      _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
-      _canEdit = can('edit');
-      Promise.all([fetchTab('fe_master'), fetchTab('fe_inspection_log'), fetchTab('fe_service_log'), fetchTab('location_zones')])
-        .then(function(results){
-          _cache.master = results[0];
-          _cache.inspection = results[1];
-          _cache.service = results[2];
-          var zData = results[3];
-          if (zData && zData.headers && zData.rows){
-            var idx = colIdx(zData.headers, 'Zone Name');
-            if (idx < 0) idx = 0;
-            _zoneList = zData.rows.map(function(r){ return String(r[idx]||'').trim(); }).filter(function(v){ return v; });
-          }
-          render();
-        });
-    }});
-  }
+  _me = formatInspectorLabel(resolveSignedInUser());
+  _canEdit = Boolean(window.IMS_AUTH && window.IMS_AUTH.canEdit);
+
+  Promise.all([
+    fetchTab('fe_master'),
+    fetchTab('fe_inspection_log'),
+    fetchTab('fe_service_log')
+  ]).then(function(results){
+    _cache.master = results[0];
+    _cache.inspection = results[1];
+    _cache.service = results[2];
+    var locIdx = colIdx(_cache.master.headers, 'Current Location');
+    if (locIdx > -1){
+      var seen = {};
+      _cache.master.rows.forEach(function(r){
+        var z = String(r[locIdx] || '').trim();
+        if (z && !seen[z]){ seen[z] = true; _zoneList.push(z); }
+      });
+      _zoneList.sort();
+    }
+    render();
+  });
 })();
 </script>
 </body>
