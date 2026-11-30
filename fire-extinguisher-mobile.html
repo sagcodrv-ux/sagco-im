@@ -122,6 +122,17 @@
   var STATUS_COL = 'Record Status';
   var INSP_ITEMS = ['Anti-Tamper Seal','Pin','Hose','Pressure','Body','Handle'];
 
+  // Rev.103 (Issam, voice, 2026-11-30) — the full lifecycle: Active →
+  // Out for Refill/Repair (unit leaves site, a spare deploys to the
+  // vacated location) → Returned (comes back with a new expiry,
+  // becomes the new spare — the deployed replacement stays put, so
+  // nothing has to move twice). OUT_STATUS maps an activity type to
+  // the status the unit gets while away; OUT_STATUS_VALUES is that
+  // same list, used to recognise a unit that's currently out.
+  var OUT_STATUS = { 'Refilling':'Out for Refill', 'Repairing':'Out for Repair' };
+  var OUT_STATUS_VALUES = ['Out for Refill','Out for Repair'];
+  var OFFSITE_LOCATION = 'Off-Site (Service)';
+
   var _cache = { master:{headers:[],rows:[]}, inspection:{headers:[],rows:[]}, service:{headers:[],rows:[]} };
   var _zoneList = [];
   var _view = 'search';
@@ -301,12 +312,16 @@
 
   function unitCardHtml(u){
     var plantUnit = [u['Plant'], u['Unit']].filter(Boolean).join(' / ');
+    var status = String(u[STATUS_COL] || 'Active').trim();
+    var statusChip = (status && status !== 'Active')
+      ? '<div class="fe-unit-chip" style="color:var(--pdw-amb); border-color:var(--pdw-amb)">' + esc(status) + '</div>'
+      : (plantUnit ? '<div class="fe-unit-chip">' + esc(plantUnit) + '</div>' : '');
     return '<button type="button" class="fe-unit-card" onclick="FEM.openRecord(' + esc(jsStr(u['FE Code'])) + ')">'
       + '<div style="flex:1; min-width:0">'
       + '<div class="fe-unit-code">' + esc(u['FE Code']) + '</div>'
       + '<div class="fe-unit-loc">' + esc(u['Current Location'] || u['Location Code'] || '—') + (u['Agent'] ? ' · ' + esc(u['Agent']) : '') + '</div>'
       + '</div>'
-      + (plantUnit ? '<div class="fe-unit-chip">' + esc(plantUnit) + '</div>' : '')
+      + statusChip
       + '</button>';
   }
 
@@ -447,9 +462,13 @@
       if (stIdx > -1 && String(r[stIdx] || '').trim().toLowerCase() === 'removed') return;
       var act = typeIdx > -1 ? String(r[typeIdx] || '').trim().toLowerCase() : '';
       if (act !== 'refill' && act !== 'refilling') return;
-      var dStr = (retIdx > -1 && String(r[retIdx] || '').trim()) || (delIdx > -1 ? String(r[delIdx] || '').trim() : '');
+      // Only a COMPLETED refill counts — one still out isn't "last
+      // refilled" yet, it's "sent for refilling" (shown separately
+      // in the history list and via the unit's own Status).
+      var dStr = retIdx > -1 ? String(r[retIdx] || '').trim() : '';
+      if (!dStr) return;
       var ts = parseDateVal(dStr);
-      if (dStr && ts >= bestTs){ bestTs = ts; bestStr = dStr; }
+      if (ts >= bestTs){ bestTs = ts; bestStr = dStr; }
     });
     return bestStr || '—';
   }
@@ -507,6 +526,7 @@
     var sCodeIdx = colIdx(svc.headers, 'FE Code');
     var sDateIdx = colIdx(svc.headers, 'Delivery Date');
     var sRetIdx = colIdx(svc.headers, 'Return Date');
+    var sExpIdx = colIdx(svc.headers, 'Expire Date');
     var sStIdx = colIdx(svc.headers, STATUS_COL);
     if (sCodeIdx > -1){
       svc.rows.forEach(function(r, idx){
@@ -515,8 +535,14 @@
         var o = rowObj(svc.headers, r);
         var rawType = String(o['Activity Type'] || '').trim();
         var notes = String(o['Notes'] || '').trim();
-        var dStr = (sDateIdx > -1 && String(r[sDateIdx] || '').trim())
-          || (sRetIdx > -1 ? String(r[sRetIdx] || '').trim() : '');
+        var deliveryStr = sDateIdx > -1 ? String(r[sDateIdx] || '').trim() : '';
+        var returnStr = sRetIdx > -1 ? String(r[sRetIdx] || '').trim() : '';
+        var expireStr = sExpIdx > -1 ? String(r[sExpIdx] || '').trim() : '';
+        // Rev.103 — whichever actually happened most recently drives
+        // both the sort order and the date shown: a still-open
+        // send-out sorts/shows by its Delivery Date, but once it's
+        // returned, the Return Date is the more recent, relevant one.
+        var dStr = returnStr || deliveryStr;
 
         var displayTitle = resolveExplicitHistoryTitle(rawType, notes);
         var detail = notes;
@@ -530,10 +556,14 @@
           } else {
             detail = notes || 'Relocated';
           }
-        } else if (displayTitle === 'Refilling'){
-          detail = (notes ? notes + ' · ' : '') + 'Sent for refilling / Spare Storage (' + (dStr || '—') + ')';
-        } else if (displayTitle === 'Repairing'){
-          detail = (notes ? notes + ' · ' : '') + 'Sent for repairing / Spare Storage (' + (dStr || '—') + ')';
+        } else if (displayTitle === 'Refilling' || displayTitle === 'Repairing'){
+          var verb = displayTitle === 'Refilling' ? 'refilling' : 'repairing';
+          if (returnStr){
+            detail = 'Sent for ' + verb + ' ' + deliveryStr + ' → Returned ' + returnStr
+              + (expireStr ? ', new expiry ' + expireStr : '') + (notes ? ' — ' + notes : '');
+          } else {
+            detail = 'Sent for ' + verb + ' ' + (deliveryStr || '—') + ' — not yet returned' + (notes ? ' — ' + notes : '');
+          }
         }
 
         entries.push({
@@ -598,12 +628,27 @@
       + '<div class="fe-record-row"><span class="k">Plant / Unit</span><span class="v">' + esc([u['Plant'], u['Unit']].filter(Boolean).join(' / ') || '—') + '</span></div>'
       + buildHistoryHtml(_selectedCode)
       + '</div>';
-    html += '<div class="fe-action-grid">'
-      + '<button type="button" class="fe-action-btn" onclick="FEM.goInspect()"><span class="ic">📋</span><span class="lb">Monthly Inspection</span></button>'
-      + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Repairing')) + ')"><span class="ic">🔧</span><span class="lb">Repair</span></button>'
-      + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Refilling')) + ')"><span class="ic">🧯</span><span class="lb">Refill</span></button>'
-      + '<button type="button" class="fe-action-btn" onclick="FEM.goRelocate()"><span class="ic">📍</span><span class="lb">Relocate</span></button>'
-      + '</div>';
+
+    var status = String(u[STATUS_COL] || 'Active').trim();
+    var isOut = OUT_STATUS_VALUES.indexOf(status) > -1;
+    if (isOut){
+      // Off-site: nothing here makes sense except bringing it back.
+      html += '<div class="pm-mini-note" style="margin-bottom:10px">This unit is ' + esc(status.toLowerCase()) + ' — mark it Returned once it comes back.</div>';
+      html += '<div class="pm-step-nav"><button type="button" class="pm-btn-next" onclick="FEM.goReturn()">↩ Mark as Returned</button></div>';
+    } else {
+      html += '<div class="fe-action-grid">'
+        + '<button type="button" class="fe-action-btn" onclick="FEM.goInspect()"><span class="ic">📋</span><span class="lb">Monthly Inspection</span></button>'
+        + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Repairing')) + ')"><span class="ic">🔧</span><span class="lb">Repair</span></button>'
+        + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Refilling')) + ')"><span class="ic">🧯</span><span class="lb">Refill</span></button>'
+        + '<button type="button" class="fe-action-btn" onclick="FEM.goRelocate()"><span class="ic">📍</span><span class="lb">Relocate</span></button>';
+      // Swap only makes sense between two units that are each actively
+      // deployed at a location — a spare has nowhere meaningful to
+      // trade with (Issam, voice, 2026-11-30).
+      if (status === 'Active'){
+        html += '<button type="button" class="fe-action-btn" onclick="FEM.goSwap()"><span class="ic">🔁</span><span class="lb">Swap Location</span></button>';
+      }
+      html += '</div>';
+    }
     root.innerHTML = html;
   }
 
@@ -677,9 +722,10 @@
 
   /* ── Repairing / Refilling subview ───────────────────────────────── */
   function renderActivity(){
+    var outStatus = OUT_STATUS[_activityType] || _activityType;
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">' + esc(_activityType) + '</h2>';
-    html += '<div class="pm-mini-note">Removing unit for ' + esc(_activityType.toLowerCase()) + '. Its status will be set to Spare Storage.</div>';
+    html += '<div class="pm-mini-note">Sending unit for ' + esc(_activityType.toLowerCase()) + '. Its status will be set to &ldquo;' + esc(outStatus) + '&rdquo; until it comes back — mark it Returned from its record once it does.</div>';
     html += '<div class="pm-field"><label>Date</label><input type="date" id="fe-act-date" value="' + esc(todayStr()) + '"></div>';
     html += '<div class="pm-field"><label>Notes</label><textarea id="fe-act-notes" rows="3" placeholder="Details for ' + esc(_activityType.toLowerCase()) + '…"></textarea></div>';
     html += '<div class="pm-err" id="fe-act-err"></div>';
@@ -703,21 +749,26 @@
     var oldLoc = u['Current Location'] || 'Unknown Location';
     var oldPlant = u['Plant'] || '';
     var oldUnit = u['Unit'] || '';
+    var outStatus = OUT_STATUS[_activityType] || _activityType;
 
+    // Return Date stays blank — this is the "sent away" half of the
+    // cycle. The unit isn't back yet, so nothing here claims it is;
+    // "Mark as Returned" (below) finds this exact row later by its
+    // blank Return Date and fills in the return side.
     var rec = buildServiceRecord({
       'FE Code': _selectedCode,
       'Activity Type': _activityType,
       'Notes': notes,
       'Delivery Date': date,
-      'Return Date': date,
+      'Return Date': '',
       'Record Status': 'Active'
     });
     if (btn){ btn.disabled = true; btn.textContent = 'Updating Unit & Logging…'; }
 
     postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
-      'Record Status': 'Spare Storage',
-      'Current Location': 'Spare Store',
-      'Plant': 'Spare',
+      'Record Status': outStatus,
+      'Current Location': OFFSITE_LOCATION,
+      'Plant': '',
       'Unit': ''
     }).then(function(res){
       if (res && res.status === 'error'){
@@ -731,9 +782,9 @@
           plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
       var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
       if (row){
-        if (stIdx > -1) row[stIdx] = 'Spare Storage';
-        if (locIdx > -1) row[locIdx] = 'Spare Store';
-        if (plantIdx > -1) row[plantIdx] = 'Spare';
+        if (stIdx > -1) row[stIdx] = outStatus;
+        if (locIdx > -1) row[locIdx] = OFFSITE_LOCATION;
+        if (plantIdx > -1) row[plantIdx] = '';
         if (unitIdx > -1) row[unitIdx] = '';
       }
 
@@ -759,10 +810,11 @@
 
   /* ── Replacement Prompt Subview ───────────────────────────────────── */
   function renderReplacePrompt(){
-    var html = '<div class="pm-header"><div><h1>Maintain Site Coverage</h1><div class="pm-sub">Unit ' + esc(_replacementContext.fromCode) + ' moved to Spare Storage</div></div></div>';
+    var outStatus = OUT_STATUS[_replacementContext.activityType] || _replacementContext.activityType;
+    var html = '<div class="pm-header"><div><h1>Maintain Site Coverage</h1><div class="pm-sub">Unit ' + esc(_replacementContext.fromCode) + ' is ' + esc(outStatus) + '</div></div></div>';
     html += '<div class="fe-scan-wrap">';
     html += '<div class="pm-result-banner" style="background:rgba(201,168,76,.15); color:var(--pdw-gold); border:1px solid var(--pdw-border-gold); text-align:left; font-size:13px; font-weight:normal;">'
-      + '<strong>Status Updated:</strong> Unit ' + esc(_replacementContext.fromCode) + ' is logged under <strong>' + esc(_replacementContext.activityType) + '</strong> and moved to Spare Storage.<br><br>'
+      + '<strong>Status Updated:</strong> Unit ' + esc(_replacementContext.fromCode) + ' is now <strong>' + esc(outStatus) + '</strong> — mark it Returned from its own record once it comes back.<br><br>'
       + '<strong>Replacement Required:</strong> Location &ldquo;<strong>' + esc(_replacementContext.oldLocation) + '</strong>&rdquo; needs another extinguisher. Scan or pick a different unit from Spare Storage.'
       + '</div>';
     html += '</div>';
@@ -962,6 +1014,187 @@
     });
   }
 
+  /* ── Return subview ────────────────────────────────────────────────
+     Rev.103 (Issam, voice, 2026-11-30) — completes the cycle: a unit
+     that's Out for Refill/Repair comes back, gets a Return Date and a
+     new Expiry Date, and becomes the new spare in Spare Store. The
+     replacement that was deployed to its old location stays exactly
+     where it is — nothing moves twice. */
+  function findOpenServiceRecord(code){
+    var svc = _cache.service;
+    var codeIdx = colIdx(svc.headers, 'FE Code');
+    var typeIdx = colIdx(svc.headers, 'Activity Type');
+    var retIdx = colIdx(svc.headers, 'Return Date');
+    var idIdx = colIdx(svc.headers, 'Service ID');
+    var delIdx = colIdx(svc.headers, 'Delivery Date');
+    var stIdx = colIdx(svc.headers, STATUS_COL);
+    if (codeIdx < 0) return null;
+    var best = null, bestTs = -1;
+    svc.rows.forEach(function(r){
+      if (String(r[codeIdx] || '').trim() !== code) return;
+      if (stIdx > -1 && String(r[stIdx] || '').trim().toLowerCase() === 'removed') return;
+      var act = typeIdx > -1 ? String(r[typeIdx] || '').trim().toLowerCase() : '';
+      if (act !== 'refilling' && act !== 'repairing' && act !== 'refill' && act !== 'repair') return;
+      if (retIdx > -1 && String(r[retIdx] || '').trim()) return; // already returned
+      var dStr = delIdx > -1 ? String(r[delIdx] || '').trim() : '';
+      var ts = parseDateVal(dStr);
+      if (ts >= bestTs){ bestTs = ts; best = { id: idIdx > -1 ? r[idIdx] : '', row: r }; }
+    });
+    return best;
+  }
+  function renderReturn(){
+    var u = masterRowByCode(_selectedCode) || {};
+    var status = String(u[STATUS_COL] || '').trim();
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
+    html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">Mark as Returned</h2>';
+    html += '<div class="pm-mini-note">Currently: ' + esc(status) + '. On save, this unit becomes a spare in Spare Store — the unit that replaced it stays at its post, nothing moves twice.</div>';
+    html += '<div class="pm-field"><label>Return Date</label><input type="date" id="fe-ret-date" value="' + esc(todayStr()) + '"></div>';
+    html += '<div class="pm-field"><label>New Expiry Date</label><input type="date" id="fe-ret-expiry"></div>';
+    html += '<div class="pm-field"><label>Notes (optional)</label><textarea id="fe-ret-notes" rows="2" placeholder="Anything about the service done…"></textarea></div>';
+    html += '<div class="pm-err" id="fe-ret-err"></div>';
+    html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
+      + '<button type="button" class="pm-btn-next" id="fe-ret-save-btn" onclick="FEM.saveReturn(this)">Save</button></div>';
+    root.innerHTML = html;
+  }
+  function saveReturn(btnEl){
+    var btn = btnEl || document.getElementById('fe-ret-save-btn');
+    var returnDate = document.getElementById('fe-ret-date').value;
+    var expiry = document.getElementById('fe-ret-expiry').value;
+    var notes = document.getElementById('fe-ret-notes').value.trim();
+    var errEl = document.getElementById('fe-ret-err');
+    if (!returnDate || !expiry){
+      errEl.textContent = 'Please fill in Return Date and New Expiry Date.';
+      errEl.style.display = 'block';
+      return;
+    }
+    errEl.style.display = 'none';
+    var open = findOpenServiceRecord(_selectedCode);
+    if (!open || !open.id){
+      errEl.textContent = 'Could not find the open service record for this unit — try refreshing.';
+      errEl.style.display = 'block';
+      return;
+    }
+    if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
+    var svcUpdate = { 'Return Date': returnDate, 'Expire Date': expiry };
+    if (notes) svcUpdate['Notes'] = notes;
+    postJSON('update', { tab: 'fe_service_log', idCol: 'Service ID', id: open.id }, svcUpdate).then(function(res){
+      if (res && res.status === 'error'){
+        errEl.textContent = 'Service record update failed: ' + (res.message || 'unknown error');
+        errEl.style.display = 'block';
+        if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+        return;
+      }
+      var svc = _cache.service, retIdx = colIdx(svc.headers, 'Return Date'), expIdx = colIdx(svc.headers, 'Expire Date'),
+          notesIdx = colIdx(svc.headers, 'Notes');
+      if (open.row){
+        if (retIdx > -1) open.row[retIdx] = returnDate;
+        if (expIdx > -1) open.row[expIdx] = expiry;
+        if (notes && notesIdx > -1) open.row[notesIdx] = notes;
+      }
+      return postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
+        'Record Status': 'Spare Storage',
+        'Current Location': 'Spare Store',
+        'Plant': 'Spare',
+        'Unit': ''
+      }).then(function(res2){
+        if (res2 && res2.status === 'error'){
+          errEl.textContent = 'Master update failed: ' + (res2.message || 'unknown error');
+          errEl.style.display = 'block';
+          if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+          return;
+        }
+        var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'),
+            stIdx = colIdx(m.headers, STATUS_COL), locIdx = colIdx(m.headers, 'Current Location'),
+            plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
+        var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
+        if (row){
+          if (stIdx > -1) row[stIdx] = 'Spare Storage';
+          if (locIdx > -1) row[locIdx] = 'Spare Store';
+          if (plantIdx > -1) row[plantIdx] = 'Spare';
+          if (unitIdx > -1) row[unitIdx] = '';
+        }
+        _savedMsg = _selectedCode + ' returned and is now in Spare Store (new expiry ' + expiry + ').';
+        _view = 'saved';
+        render();
+      });
+    }).catch(function(){
+      errEl.textContent = 'Could not save — check your connection.';
+      errEl.style.display = 'block';
+      if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+    });
+  }
+
+  /* ── Swap Location subview ────────────────────────────────────────
+     Trades the Current Location/Plant/Unit of two ACTIVE units —
+     for moving one extinguisher's post to another without touching
+     service/spare status at all (Issam, voice, 2026-11-30). */
+  function renderSwap(){
+    var m = _cache.master;
+    var statusIdx = colIdx(m.headers, STATUS_COL);
+    var codeIdx = colIdx(m.headers, 'FE Code');
+    var candidates = m.rows.filter(function(r){
+      var code = codeIdx > -1 ? String(r[codeIdx] || '').trim() : '';
+      if (!code || code === _selectedCode) return false;
+      var st = statusIdx > -1 ? String(r[statusIdx] || '').trim() : 'Active';
+      return st === 'Active' || !st;
+    }).map(function(r){ return rowObj(m.headers, r); });
+
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
+    html += '<div class="pm-header"><div><h1>Swap Location</h1><div class="pm-sub">Trade places with another active unit</div></div></div>';
+    if (!candidates.length){
+      html += '<div class="fe-hint">No other active units are available to swap with.</div>';
+    } else {
+      candidates.forEach(function(u){
+        var plantUnit = [u['Plant'], u['Unit']].filter(Boolean).join(' / ');
+        html += '<button type="button" class="fe-unit-card" onclick="FEM.confirmSwap(' + esc(jsStr(u['FE Code'])) + ')">'
+          + '<div style="flex:1; min-width:0">'
+          + '<div class="fe-unit-code">' + esc(u['FE Code']) + '</div>'
+          + '<div class="fe-unit-loc">' + esc(u['Current Location'] || '—') + '</div>'
+          + '</div>'
+          + (plantUnit ? '<div class="fe-unit-chip">' + esc(plantUnit) + '</div>' : '')
+          + '</button>';
+      });
+    }
+    root.innerHTML = html;
+  }
+  function confirmSwap(otherCode){
+    var a = masterRowByCode(_selectedCode), b = masterRowByCode(otherCode);
+    if (!a || !b) return;
+    var msg = 'Swap locations?\n\n' + _selectedCode + ': ' + (a['Current Location']||'—') + ' ⇄ ' + otherCode + ': ' + (b['Current Location']||'—');
+    if (!window.confirm(msg)) return;
+    var aLoc = a['Current Location'] || '', aPlant = a['Plant'] || '', aUnit = a['Unit'] || '';
+    var bLoc = b['Current Location'] || '', bPlant = b['Plant'] || '', bUnit = b['Unit'] || '';
+
+    Promise.all([
+      postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, { 'Current Location': bLoc, 'Plant': bPlant, 'Unit': bUnit }),
+      postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: otherCode }, { 'Current Location': aLoc, 'Plant': aPlant, 'Unit': aUnit })
+    ]).then(function(results){
+      var failed = results.find(function(r){ return r && r.status === 'error'; });
+      if (failed){ alert('Swap failed: ' + (failed.message || 'unknown error')); return; }
+      var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), locIdx = colIdx(m.headers, 'Current Location'),
+          plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
+      [[_selectedCode, bLoc, bPlant, bUnit], [otherCode, aLoc, aPlant, aUnit]].forEach(function(t){
+        var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === t[0]; });
+        if (row){
+          if (locIdx > -1) row[locIdx] = t[1];
+          if (plantIdx > -1) row[plantIdx] = t[2];
+          if (unitIdx > -1) row[unitIdx] = t[3];
+        }
+      });
+      var recA = buildServiceRecord({ 'FE Code': _selectedCode, 'Activity Type': 'Relocation', 'Notes': 'Swapped with ' + otherCode + ': moved from ' + aLoc + ' to ' + bLoc, 'Delivery Date': todayStr(), 'Return Date': todayStr(), 'Record Status': 'Active' });
+      var recB = buildServiceRecord({ 'FE Code': otherCode, 'Activity Type': 'Relocation', 'Notes': 'Swapped with ' + _selectedCode + ': moved from ' + bLoc + ' to ' + aLoc, 'Delivery Date': todayStr(), 'Return Date': todayStr(), 'Record Status': 'Active' });
+      return postJSON('write', { tab: 'fe_service_log' }, [recA, recB]).then(function(){
+        _cache.service.rows.push(buildRowFromRec(_cache.service.headers, recA));
+        _cache.service.rows.push(buildRowFromRec(_cache.service.headers, recB));
+        _savedMsg = _selectedCode + ' and ' + otherCode + ' swapped locations.';
+        _view = 'saved';
+        render();
+      });
+    }).catch(function(){
+      alert('Could not save — check your connection.');
+    });
+  }
+
   /* ── Saved confirmation ──────────────────────────────────────────── */
   function renderSaved(){
     var html = '<div class="pm-result-banner" style="background:rgba(79,203,158,.15); color:var(--pdw-grn); border:1px solid var(--pdw-grn)">✓ ' + esc(_savedMsg) + '</div>';
@@ -989,6 +1222,8 @@
   function goInspect(){ _insp = {}; _view = 'inspect'; render(); }
   function goActivity(type){ _activityType = type; _view = 'repair'; render(); }
   function goRelocate(){ _view = 'relocate'; render(); }
+  function goReturn(){ _view = 'return'; render(); }
+  function goSwap(){ _view = 'swap'; render(); }
   function setInspItem(field, val){
     if (document.getElementById('fe-insp-date')) _insp.date = document.getElementById('fe-insp-date').value;
     if (document.getElementById('fe-insp-inspector')) _insp.inspectorId = document.getElementById('fe-insp-inspector').value;
@@ -1004,6 +1239,8 @@
     if (_view === 'inspect') return renderInspect();
     if (_view === 'repair') return renderActivity();
     if (_view === 'relocate') return renderRelocate();
+    if (_view === 'return') return renderReturn();
+    if (_view === 'swap') return renderSwap();
     if (_view === 'replace_prompt') return renderReplacePrompt();
     if (_view === 'saved') return renderSaved();
     return renderSearch();
@@ -1027,7 +1264,11 @@
     goSelectReplacement: goSelectReplacement,
     assignReplacementUnit: assignReplacementUnit,
     backToReplacePrompt: backToReplacePrompt,
-    abortReplacement: abortReplacement
+    abortReplacement: abortReplacement,
+    goReturn: goReturn,
+    saveReturn: saveReturn,
+    goSwap: goSwap,
+    confirmSwap: confirmSwap
   };
 
   window.addEventListener('pagehide', stopScan);
