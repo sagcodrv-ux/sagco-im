@@ -133,8 +133,78 @@
   var OUT_STATUS_VALUES = ['Out for Refill','Out for Repair'];
   var OFFSITE_LOCATION = 'Off-Site (Service)';
 
-  var _cache = { master:{headers:[],rows:[]}, inspection:{headers:[],rows:[]}, service:{headers:[],rows:[]} };
+  var _cache = { master:{headers:[],rows:[]}, inspection:{headers:[],rows:[]}, service:{headers:[],rows:[]}, locations:{headers:[],rows:[]} };
   var _zoneList = [];
+  // Rev.104 (Issam, voice, 2026-11-30) — a single authoritative list of
+  // real locations, each with one fixed Location Code, so a location
+  // can never be typed two different ways. Backed by a dedicated
+  // fe_locations tab when Issam creates and fills it; until then (or
+  // for anything it's missing), falls back to whatever distinct
+  // locations are already on fe_master, so nothing breaks in the
+  // meantime. Entries: { location, code, plant, unit }.
+  var _locationIndex = [];
+  function buildLocationIndex(){
+    _locationIndex = [];
+    var seen = {};
+    var loc = _cache.locations;
+    var lLocIdx = colIdx(loc.headers, 'Location');
+    var lCodeIdx = colIdx(loc.headers, 'Location Code');
+    var lPlantIdx = colIdx(loc.headers, 'Plant');
+    var lUnitIdx = colIdx(loc.headers, 'Unit');
+    if (lLocIdx > -1){
+      loc.rows.forEach(function(r){
+        var name = String(r[lLocIdx] || '').trim();
+        if (!name || seen[name.toLowerCase()]) return;
+        seen[name.toLowerCase()] = true;
+        _locationIndex.push({
+          location: name,
+          code: lCodeIdx > -1 ? String(r[lCodeIdx] || '').trim() : '',
+          plant: lPlantIdx > -1 ? String(r[lPlantIdx] || '').trim() : '',
+          unit: lUnitIdx > -1 ? String(r[lUnitIdx] || '').trim() : ''
+        });
+      });
+    }
+    // Fallback / supplement: any location on fe_master not already
+    // covered by the dedicated table, skipping off-site and spare
+    // placeholders which aren't real physical spots.
+    var m = _cache.master;
+    var mLocIdx = colIdx(m.headers, 'Current Location');
+    var mCodeIdx = colIdx(m.headers, 'Location Code');
+    var mPlantIdx = colIdx(m.headers, 'Plant');
+    var mUnitIdx = colIdx(m.headers, 'Unit');
+    if (mLocIdx > -1){
+      m.rows.forEach(function(r){
+        var name = String(r[mLocIdx] || '').trim();
+        if (!name || seen[name.toLowerCase()]) return;
+        if (name === OFFSITE_LOCATION || name === 'Spare Store') return;
+        seen[name.toLowerCase()] = true;
+        _locationIndex.push({
+          location: name,
+          code: mCodeIdx > -1 ? String(r[mCodeIdx] || '').trim() : '',
+          plant: mPlantIdx > -1 ? String(r[mPlantIdx] || '').trim() : '',
+          unit: mUnitIdx > -1 ? String(r[mUnitIdx] || '').trim() : ''
+        });
+      });
+    }
+    _locationIndex.sort(function(a,b){ return a.location.localeCompare(b.location); });
+  }
+  // Exact, case-insensitive match only — the whole point is that a
+  // near-miss (a typo, a reworded spot) is NOT accepted as the real
+  // location, so it can't quietly create a duplicate.
+  function findLocationEntry(typed){
+    var t = String(typed || '').trim().toLowerCase();
+    if (!t) return null;
+    for (var i = 0; i < _locationIndex.length; i++){
+      if (_locationIndex[i].location.toLowerCase() === t) return _locationIndex[i];
+    }
+    return null;
+  }
+  function locationDatalistHtml(id){
+    if (!_locationIndex.length) return '';
+    return '<datalist id="' + id + '">' + _locationIndex.map(function(e){
+      return '<option value="' + esc(e.location) + '">';
+    }).join('') + '</datalist>';
+  }
   var _view = 'search';
   var _searchText = '';
   var _selectedCode = '';
@@ -760,6 +830,7 @@
 
     var u = masterRowByCode(_selectedCode) || {};
     var oldLoc = u['Current Location'] || 'Unknown Location';
+    var oldLocCode = u['Location Code'] || '';
     var oldPlant = u['Plant'] || '';
     var oldUnit = u['Unit'] || '';
     var outStatus = OUT_STATUS[_activityType] || _activityType;
@@ -781,6 +852,7 @@
     postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
       'Record Status': outStatus,
       'Current Location': OFFSITE_LOCATION,
+      'Location Code': '',
       'Plant': '',
       'Unit': ''
     }).then(function(res){
@@ -792,11 +864,13 @@
       }
       var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'),
           stIdx = colIdx(m.headers, STATUS_COL), locIdx = colIdx(m.headers, 'Current Location'),
+          locCodeIdx = colIdx(m.headers, 'Location Code'),
           plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
       var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
       if (row){
         if (stIdx > -1) row[stIdx] = outStatus;
         if (locIdx > -1) row[locIdx] = OFFSITE_LOCATION;
+        if (locCodeIdx > -1) row[locCodeIdx] = '';
         if (plantIdx > -1) row[plantIdx] = '';
         if (unitIdx > -1) row[unitIdx] = '';
       }
@@ -808,6 +882,7 @@
           fromCode: _selectedCode,
           activityType: _activityType,
           oldLocation: oldLoc,
+          oldLocationCode: oldLocCode,
           oldPlant: oldPlant,
           oldUnit: oldUnit
         };
@@ -887,12 +962,14 @@
     }
 
     var targetLoc = _replacementContext.oldLocation;
+    var targetLocCode = _replacementContext.oldLocationCode || '';
     var targetPlant = _replacementContext.oldPlant;
     var targetUnit = _replacementContext.oldUnit;
 
     postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: spareCode }, {
       'Record Status': 'Active',
       'Current Location': targetLoc,
+      'Location Code': targetLocCode,
       'Plant': targetPlant,
       'Unit': targetUnit
     }).then(function(res){
@@ -902,11 +979,13 @@
       }
       var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'),
           stIdx = colIdx(m.headers, STATUS_COL), locIdx = colIdx(m.headers, 'Current Location'),
+          locCodeIdx = colIdx(m.headers, 'Location Code'),
           plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
       var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === spareCode; });
       if (row){
         if (stIdx > -1) row[stIdx] = 'Active';
         if (locIdx > -1) row[locIdx] = targetLoc;
+        if (locCodeIdx > -1) row[locCodeIdx] = targetLocCode;
         if (plantIdx > -1) row[plantIdx] = targetPlant;
         if (unitIdx > -1) row[unitIdx] = targetUnit;
       }
@@ -944,51 +1023,41 @@
   /* ── Relocate subview ────────────────────────────────────────────── */
   function renderRelocate(){
     var u = masterRowByCode(_selectedCode) || {};
-    var curPlant = u['Plant'] || '';
-    var unitOpts = PLANT_UNITS[curPlant] || [];
-    var dlHtml = _zoneList.length
-      ? ('<datalist id="fe-reloc-loc-dl">' + _zoneList.map(function(z){ return '<option value="' + esc(z) + '">'; }).join('') + '</datalist>')
-      : '';
+    var dlHtml = locationDatalistHtml('fe-reloc-loc-dl');
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">Relocate Unit</h2>';
-    html += '<div class="pm-mini-note">Current location: ' + esc(u['Current Location'] || '—') + '</div>';
-    html += '<div class="pm-field"><label>New Location</label><input type="text" id="fe-reloc-loc" value="' + esc(u['Current Location'] || '') + '"' + (dlHtml ? ' list="fe-reloc-loc-dl"' : '') + '>' + dlHtml + '</div>';
-    html += '<div class="pm-field"><label>Plant / Group</label><select id="fe-reloc-plant" onchange="FEM.onRelocatePlantChange()"><option value="">-- choose --</option>'
-      + PLANT_GROUPS.map(function(p){ return '<option value="' + esc(p) + '"' + (p === curPlant ? ' selected' : '') + '>' + esc(p) + '</option>'; }).join('') + '</select></div>';
-    html += '<div class="pm-field"><label>Unit (if applicable)</label><select id="fe-reloc-unit"><option value="">-- none --</option>'
-      + unitOpts.map(function(uu){ return '<option value="' + esc(uu) + '"' + (uu === (u['Unit'] || '') ? ' selected' : '') + '>' + esc(uu) + '</option>'; }).join('') + '</select></div>';
+    html += '<div class="pm-mini-note">Current location: ' + esc(u['Current Location'] || '—') + '. Start typing to pick from existing locations — Plant, Unit and Location Code come from the match automatically.</div>';
+    html += '<div class="pm-field"><label>New Location</label><input type="text" id="fe-reloc-loc"' + (dlHtml ? ' list="fe-reloc-loc-dl"' : '') + ' placeholder="Start typing…" autocomplete="off">' + dlHtml + '</div>';
     html += '<div class="pm-field"><label>Notes (optional)</label><textarea id="fe-reloc-notes" rows="2" placeholder="Reason for the move…"></textarea></div>';
     html += '<div class="pm-err" id="fe-reloc-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
       + '<button type="button" class="pm-btn-next" id="fe-reloc-save-btn" onclick="FEM.saveRelocate(this)">Save</button></div>';
     root.innerHTML = html;
   }
-  function onRelocatePlantChange(){
-    var plant = document.getElementById('fe-reloc-plant').value;
-    var unitOpts = PLANT_UNITS[plant] || [];
-    var sel = document.getElementById('fe-reloc-unit');
-    sel.innerHTML = '<option value="">-- none --</option>' + unitOpts.map(function(uu){
-      return '<option value="' + esc(uu) + '">' + esc(uu) + '</option>';
-    }).join('');
-  }
   function saveRelocate(btnEl){
     var btn = btnEl || document.getElementById('fe-reloc-save-btn');
-    var newLoc = document.getElementById('fe-reloc-loc').value.trim();
-    var plant = document.getElementById('fe-reloc-plant').value;
-    var unit = document.getElementById('fe-reloc-unit').value;
+    var typed = document.getElementById('fe-reloc-loc').value.trim();
     var notes = document.getElementById('fe-reloc-notes').value.trim();
     var errEl = document.getElementById('fe-reloc-err');
-    if (!newLoc || !plant){
-      errEl.textContent = 'Please fill in New Location and Plant / Group.';
+    var entry = findLocationEntry(typed);
+    if (!typed){
+      errEl.textContent = 'Please enter the new location.';
+      errEl.style.display = 'block';
+      return;
+    }
+    if (!entry){
+      errEl.textContent = '"' + typed + '" doesn\'t match any existing location. Pick one from the list as you type — a new spot has to be added to the locations list first.';
       errEl.style.display = 'block';
       return;
     }
     errEl.style.display = 'none';
+    var newLoc = entry.location, plant = entry.plant, unit = entry.unit, locCode = entry.code;
     var u = masterRowByCode(_selectedCode) || {};
     var oldLoc = u['Current Location'] || '(unknown)';
     if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
     postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
       'Current Location': newLoc,
+      'Location Code': locCode,
       'Plant': plant,
       'Unit': unit
     }).then(function(res){
@@ -999,10 +1068,11 @@
         return;
       }
       var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), locIdx = colIdx(m.headers, 'Current Location'),
-          plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
+          locCodeIdx = colIdx(m.headers, 'Location Code'), plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
       var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
       if (row){
         if (locIdx > -1) row[locIdx] = newLoc;
+        if (locCodeIdx > -1) row[locCodeIdx] = locCode;
         if (plantIdx > -1) row[plantIdx] = plant;
         if (unitIdx > -1) row[unitIdx] = unit;
       }
@@ -1107,6 +1177,7 @@
       return postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
         'Record Status': 'Spare Storage',
         'Current Location': 'Spare Store',
+        'Location Code': '',
         'Plant': 'Spare',
         'Unit': ''
       }).then(function(res2){
@@ -1118,11 +1189,13 @@
         }
         var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'),
             stIdx = colIdx(m.headers, STATUS_COL), locIdx = colIdx(m.headers, 'Current Location'),
+            locCodeIdx = colIdx(m.headers, 'Location Code'),
             plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
         var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
         if (row){
           if (stIdx > -1) row[stIdx] = 'Spare Storage';
           if (locIdx > -1) row[locIdx] = 'Spare Store';
+          if (locCodeIdx > -1) row[locCodeIdx] = '';
           if (plantIdx > -1) row[plantIdx] = 'Spare';
           if (unitIdx > -1) row[unitIdx] = '';
         }
@@ -1175,23 +1248,25 @@
     if (!a || !b) return;
     var msg = 'Swap locations?\n\n' + _selectedCode + ': ' + (a['Current Location']||'—') + ' ⇄ ' + otherCode + ': ' + (b['Current Location']||'—');
     if (!window.confirm(msg)) return;
-    var aLoc = a['Current Location'] || '', aPlant = a['Plant'] || '', aUnit = a['Unit'] || '';
-    var bLoc = b['Current Location'] || '', bPlant = b['Plant'] || '', bUnit = b['Unit'] || '';
+    var aLoc = a['Current Location'] || '', aLocCode = a['Location Code'] || '', aPlant = a['Plant'] || '', aUnit = a['Unit'] || '';
+    var bLoc = b['Current Location'] || '', bLocCode = b['Location Code'] || '', bPlant = b['Plant'] || '', bUnit = b['Unit'] || '';
 
     Promise.all([
-      postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, { 'Current Location': bLoc, 'Plant': bPlant, 'Unit': bUnit }),
-      postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: otherCode }, { 'Current Location': aLoc, 'Plant': aPlant, 'Unit': aUnit })
+      postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, { 'Current Location': bLoc, 'Location Code': bLocCode, 'Plant': bPlant, 'Unit': bUnit }),
+      postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: otherCode }, { 'Current Location': aLoc, 'Location Code': aLocCode, 'Plant': aPlant, 'Unit': aUnit })
     ]).then(function(results){
       var failed = results.find(function(r){ return r && r.status === 'error'; });
       if (failed){ alert('Swap failed: ' + (failed.message || 'unknown error')); return; }
       var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), locIdx = colIdx(m.headers, 'Current Location'),
+          locCodeIdx = colIdx(m.headers, 'Location Code'),
           plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
-      [[_selectedCode, bLoc, bPlant, bUnit], [otherCode, aLoc, aPlant, aUnit]].forEach(function(t){
+      [[_selectedCode, bLoc, bLocCode, bPlant, bUnit], [otherCode, aLoc, aLocCode, aPlant, aUnit]].forEach(function(t){
         var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === t[0]; });
         if (row){
           if (locIdx > -1) row[locIdx] = t[1];
-          if (plantIdx > -1) row[plantIdx] = t[2];
-          if (unitIdx > -1) row[unitIdx] = t[3];
+          if (locCodeIdx > -1) row[locCodeIdx] = t[2];
+          if (plantIdx > -1) row[plantIdx] = t[3];
+          if (unitIdx > -1) row[unitIdx] = t[4];
         }
       });
       var recA = buildServiceRecord({ 'FE Code': _selectedCode, 'Activity Type': 'Relocation', 'Notes': 'Swapped with ' + otherCode + ': moved from ' + aLoc + ' to ' + bLoc, 'Delivery Date': todayStr(), 'Return Date': todayStr(), 'Record Status': 'Active' });
@@ -1215,50 +1290,40 @@
      be deployed to any location on its own, same picker as Relocate,
      but it also flips Record Status to Active. */
   function renderAssign(){
-    var u = masterRowByCode(_selectedCode) || {};
-    var unitOpts = [];
-    var dlHtml = _zoneList.length
-      ? ('<datalist id="fe-assign-loc-dl">' + _zoneList.map(function(z){ return '<option value="' + esc(z) + '">'; }).join('') + '</datalist>')
-      : '';
+    var dlHtml = locationDatalistHtml('fe-assign-loc-dl');
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">Assign to Location</h2>';
-    html += '<div class="pm-mini-note">This spare will become Active at the location you choose.</div>';
-    html += '<div class="pm-field"><label>Location</label><input type="text" id="fe-assign-loc"' + (dlHtml ? ' list="fe-assign-loc-dl"' : '') + '>' + dlHtml + '</div>';
-    html += '<div class="pm-field"><label>Plant / Group</label><select id="fe-assign-plant" onchange="FEM.onAssignPlantChange()"><option value="">-- choose --</option>'
-      + PLANT_GROUPS.map(function(p){ return '<option value="' + esc(p) + '">' + esc(p) + '</option>'; }).join('') + '</select></div>';
-    html += '<div class="pm-field"><label>Unit (if applicable)</label><select id="fe-assign-unit"><option value="">-- none --</option>'
-      + unitOpts.map(function(uu){ return '<option value="' + esc(uu) + '">' + esc(uu) + '</option>'; }).join('') + '</select></div>';
+    html += '<div class="pm-mini-note">This spare will become Active at the location you choose. Start typing to pick from existing locations — Plant, Unit and Location Code come from the match automatically.</div>';
+    html += '<div class="pm-field"><label>Location</label><input type="text" id="fe-assign-loc"' + (dlHtml ? ' list="fe-assign-loc-dl"' : '') + ' placeholder="Start typing…" autocomplete="off">' + dlHtml + '</div>';
     html += '<div class="pm-field"><label>Notes (optional)</label><textarea id="fe-assign-notes" rows="2" placeholder="Reason for deployment…"></textarea></div>';
     html += '<div class="pm-err" id="fe-assign-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
       + '<button type="button" class="pm-btn-next" id="fe-assign-save-btn" onclick="FEM.saveAssign(this)">Save</button></div>';
     root.innerHTML = html;
   }
-  function onAssignPlantChange(){
-    var plant = document.getElementById('fe-assign-plant').value;
-    var unitOpts = PLANT_UNITS[plant] || [];
-    var sel = document.getElementById('fe-assign-unit');
-    sel.innerHTML = '<option value="">-- none --</option>' + unitOpts.map(function(uu){
-      return '<option value="' + esc(uu) + '">' + esc(uu) + '</option>';
-    }).join('');
-  }
   function saveAssign(btnEl){
     var btn = btnEl || document.getElementById('fe-assign-save-btn');
-    var newLoc = document.getElementById('fe-assign-loc').value.trim();
-    var plant = document.getElementById('fe-assign-plant').value;
-    var unit = document.getElementById('fe-assign-unit').value;
+    var typed = document.getElementById('fe-assign-loc').value.trim();
     var notes = document.getElementById('fe-assign-notes').value.trim();
     var errEl = document.getElementById('fe-assign-err');
-    if (!newLoc || !plant){
-      errEl.textContent = 'Please fill in Location and Plant / Group.';
+    var entry = findLocationEntry(typed);
+    if (!typed){
+      errEl.textContent = 'Please enter a location.';
+      errEl.style.display = 'block';
+      return;
+    }
+    if (!entry){
+      errEl.textContent = '"' + typed + '" doesn\'t match any existing location. Pick one from the list as you type — a new spot has to be added to the locations list first.';
       errEl.style.display = 'block';
       return;
     }
     errEl.style.display = 'none';
+    var newLoc = entry.location, plant = entry.plant, unit = entry.unit, locCode = entry.code;
     if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
     postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
       'Record Status': 'Active',
       'Current Location': newLoc,
+      'Location Code': locCode,
       'Plant': plant,
       'Unit': unit
     }).then(function(res){
@@ -1269,11 +1334,13 @@
         return;
       }
       var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL),
-          locIdx = colIdx(m.headers, 'Current Location'), plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
+          locIdx = colIdx(m.headers, 'Current Location'), locCodeIdx = colIdx(m.headers, 'Location Code'),
+          plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
       var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
       if (row){
         if (stIdx > -1) row[stIdx] = 'Active';
         if (locIdx > -1) row[locIdx] = newLoc;
+        if (locCodeIdx > -1) row[locCodeIdx] = locCode;
         if (plantIdx > -1) row[plantIdx] = plant;
         if (unitIdx > -1) row[unitIdx] = unit;
       }
@@ -1361,7 +1428,6 @@
     goActivity: goActivity,
     goRelocate: goRelocate,
     setInspItem: setInspItem,
-    onRelocatePlantChange: onRelocatePlantChange,
     saveInspect: saveInspect,
     saveActivity: saveActivity,
     saveRelocate: saveRelocate,
@@ -1375,7 +1441,6 @@
     goSwap: goSwap,
     confirmSwap: confirmSwap,
     goAssign: goAssign,
-    onAssignPlantChange: onAssignPlantChange,
     saveAssign: saveAssign
   };
 
@@ -1388,11 +1453,13 @@
   Promise.all([
     fetchTab('fe_master'),
     fetchTab('fe_inspection_log'),
-    fetchTab('fe_service_log')
+    fetchTab('fe_service_log'),
+    fetchTab('fe_locations')
   ]).then(function(results){
     _cache.master = results[0];
     _cache.inspection = results[1];
     _cache.service = results[2];
+    _cache.locations = results[3];
     var locIdx = colIdx(_cache.master.headers, 'Current Location');
     if (locIdx > -1){
       var seen = {};
@@ -1402,6 +1469,7 @@
       });
       _zoneList.sort();
     }
+    buildLocationIndex();
     render();
   });
 })();
