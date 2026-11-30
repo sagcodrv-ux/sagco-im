@@ -135,14 +135,19 @@
 
   var _cache = { master:{headers:[],rows:[]}, inspection:{headers:[],rows:[]}, service:{headers:[],rows:[]}, locations:{headers:[],rows:[]} };
   var _zoneList = [];
-  // Rev.104 (Issam, voice, 2026-11-30) — a single authoritative list of
-  // real locations, each with one fixed Location Code, so a location
-  // can never be typed two different ways. Backed by a dedicated
-  // fe_locations tab when Issam creates and fills it; until then (or
-  // for anything it's missing), falls back to whatever distinct
-  // locations are already on fe_master, so nothing breaks in the
-  // meantime. Entries: { location, code, plant, unit }.
+  // Rev.105 (Issam, voice, 2026-12-01) — a single authoritative list of
+  // real locations, each with one fixed Location Code, sourced ONLY
+  // from the dedicated FE Locations Register tab (fe_locations). The
+  // earlier fallback to whatever distinct locations happened to be
+  // sitting on fe_master was removed on Issam's instruction: it was
+  // letting unregistered, uncertain spots (carried over from the old
+  // messy FEX sheet) be picked and saved as if they were real,
+  // registered locations. If a spot is missing from the register now,
+  // it must be added there first — the safety-in-charge owns that —
+  // rather than quietly accepted from inventory history. Entries:
+  // { location, code, plant, unit }.
   var _locationIndex = [];
+  var _locationIndexLoaded = false;
   function buildLocationIndex(){
     _locationIndex = [];
     var seen = {};
@@ -151,6 +156,7 @@
     var lCodeIdx = colIdx(loc.headers, 'Location Code');
     var lPlantIdx = colIdx(loc.headers, 'Plant');
     var lUnitIdx = colIdx(loc.headers, 'Unit');
+    _locationIndexLoaded = lLocIdx > -1;
     if (lLocIdx > -1){
       loc.rows.forEach(function(r){
         var name = String(r[lLocIdx] || '').trim();
@@ -164,29 +170,18 @@
         });
       });
     }
-    // Fallback / supplement: any location on fe_master not already
-    // covered by the dedicated table, skipping off-site and spare
-    // placeholders which aren't real physical spots.
-    var m = _cache.master;
-    var mLocIdx = colIdx(m.headers, 'Current Location');
-    var mCodeIdx = colIdx(m.headers, 'Location Code');
-    var mPlantIdx = colIdx(m.headers, 'Plant');
-    var mUnitIdx = colIdx(m.headers, 'Unit');
-    if (mLocIdx > -1){
-      m.rows.forEach(function(r){
-        var name = String(r[mLocIdx] || '').trim();
-        if (!name || seen[name.toLowerCase()]) return;
-        if (name === OFFSITE_LOCATION || name === 'Spare Store') return;
-        seen[name.toLowerCase()] = true;
-        _locationIndex.push({
-          location: name,
-          code: mCodeIdx > -1 ? String(r[mCodeIdx] || '').trim() : '',
-          plant: mPlantIdx > -1 ? String(r[mPlantIdx] || '').trim() : '',
-          unit: mUnitIdx > -1 ? String(r[mUnitIdx] || '').trim() : ''
-        });
-      });
-    }
     _locationIndex.sort(function(a,b){ return a.location.localeCompare(b.location); });
+  }
+  // Shown above the location field on Relocate / Assign when the
+  // register itself couldn't be read at all (missing tab, wrong name,
+  // or a transport error) — distinct from "I typed a spot that isn't
+  // in the register", which is the per-field error message below.
+  function locationIndexWarningHtml(){
+    if (_locationIndexLoaded) return '';
+    return '<div class="pm-err" style="display:block;margin-bottom:8px">'
+      + 'The FE Locations Register could not be read, so no locations are available to pick right now. '
+      + 'Check the sheet tab is named exactly "FE Locations Register" with headers on row 3, and that the script is deployed, then reload this page.'
+      + '</div>';
   }
   // Exact, case-insensitive match only — the whole point is that a
   // near-miss (a typo, a reworded spot) is NOT accepted as the real
@@ -1027,6 +1022,7 @@
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">Relocate Unit</h2>';
     html += '<div class="pm-mini-note">Current location: ' + esc(u['Current Location'] || '—') + '. Start typing to pick from existing locations — Plant, Unit and Location Code come from the match automatically.</div>';
+    html += locationIndexWarningHtml();
     html += '<div class="pm-field"><label>New Location</label><input type="text" id="fe-reloc-loc"' + (dlHtml ? ' list="fe-reloc-loc-dl"' : '') + ' placeholder="Start typing…" autocomplete="off">' + dlHtml + '</div>';
     html += '<div class="pm-field"><label>Notes (optional)</label><textarea id="fe-reloc-notes" rows="2" placeholder="Reason for the move…"></textarea></div>';
     html += '<div class="pm-err" id="fe-reloc-err"></div>';
@@ -1294,6 +1290,7 @@
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">Assign to Location</h2>';
     html += '<div class="pm-mini-note">This spare will become Active at the location you choose. Start typing to pick from existing locations — Plant, Unit and Location Code come from the match automatically.</div>';
+    html += locationIndexWarningHtml();
     html += '<div class="pm-field"><label>Location</label><input type="text" id="fe-assign-loc"' + (dlHtml ? ' list="fe-assign-loc-dl"' : '') + ' placeholder="Start typing…" autocomplete="off">' + dlHtml + '</div>';
     html += '<div class="pm-field"><label>Notes (optional)</label><textarea id="fe-assign-notes" rows="2" placeholder="Reason for deployment…"></textarea></div>';
     html += '<div class="pm-err" id="fe-assign-err"></div>';
