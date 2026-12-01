@@ -156,9 +156,15 @@
     var lCodeIdx = colIdx(loc.headers, 'Location Code');
     var lPlantIdx = colIdx(loc.headers, 'Plant');
     var lUnitIdx = colIdx(loc.headers, 'Unit');
+    // Rev.108 (Issam, voice, 2026-12-01) — the desktop Locations tab
+    // can now Remove a location (soft-delete, same Record Status
+    // column every other table uses). Skip those here too, so a
+    // location removed on desktop stops being offered on mobile.
+    var lStatIdx = colIdx(loc.headers, 'Record Status');
     _locationIndexLoaded = lLocIdx > -1;
     if (lLocIdx > -1){
       loc.rows.forEach(function(r){
+        if (lStatIdx > -1 && String(r[lStatIdx]||'').trim().toLowerCase() === 'removed') return;
         var name = String(r[lLocIdx] || '').trim();
         if (!name || seen[name.toLowerCase()]) return;
         seen[name.toLowerCase()] = true;
@@ -200,6 +206,60 @@
       return '<option value="' + esc(e.location) + '">';
     }).join('') + '</datalist>';
   }
+  function distinctDatalistHtml(id, field){
+    var seen = {}, out = [];
+    _locationIndex.forEach(function(e){
+      var v = e[field];
+      if (v && !seen[v.toLowerCase()]){ seen[v.toLowerCase()] = true; out.push(v); }
+    });
+    if (!out.length) return '';
+    out.sort();
+    return '<datalist id="' + id + '">' + out.map(function(v){
+      return '<option value="' + esc(v) + '">';
+    }).join('') + '</datalist>';
+  }
+  // Rev.106 (Issam, voice, 2026-12-01) — Add Location, gated to
+  // superadmin / admin / editor so the safety in charge and other
+  // document-controller-level accounts can register a missing spot
+  // without anyone being able to type a new location past the strict
+  // match check elsewhere on the page.
+  function canManageLocations(){
+    var role = '';
+    if (window.IMS_AUTH && typeof window.IMS_AUTH.getRole === 'function') role = window.IMS_AUTH.getRole() || '';
+    return role === 'superadmin' || role === 'admin' || role === 'editor';
+  }
+  // Suggests the next free code sharing the same prefix (everything
+  // before the final run of digits) as other entries already filed
+  // under the same Unit — e.g. typing Unit "56" when U56-067 exists
+  // suggests U56-068. Returns '' when there's nothing to go on, so
+  // the field is just left for the person to fill in by hand.
+  function suggestLocationCode(unitVal){
+    var u = String(unitVal || '').trim().toLowerCase();
+    if (!u) return '';
+    var prefixCounts = {}, maxByPrefix = {}, widthByPrefix = {};
+    _locationIndex.forEach(function(e){
+      if (String(e.unit || '').trim().toLowerCase() !== u) return;
+      var m = /^(.*?)(\d+)$/.exec(String(e.code || '').trim());
+      if (!m) return;
+      var prefix = m[1], num = parseInt(m[2], 10), width = m[2].length;
+      prefixCounts[prefix] = (prefixCounts[prefix] || 0) + 1;
+      if (!(prefix in maxByPrefix) || num > maxByPrefix[prefix]){ maxByPrefix[prefix] = num; widthByPrefix[prefix] = width; }
+    });
+    var bestPrefix = '', bestCount = 0;
+    Object.keys(prefixCounts).forEach(function(p){
+      if (prefixCounts[p] > bestCount){ bestCount = prefixCounts[p]; bestPrefix = p; }
+    });
+    if (!bestPrefix) return '';
+    var nextNum = maxByPrefix[bestPrefix] + 1;
+    var width = widthByPrefix[bestPrefix];
+    var numStr = String(nextNum);
+    while (numStr.length < width) numStr = '0' + numStr;
+    return bestPrefix + numStr;
+  }
+  // One-shot: carries the typed location text across the Add
+  // Location detour so the person doesn't have to retype it.
+  var _pendingLocationText = '';
+  var _addLocationReturnView = 'relocate';
   var _view = 'search';
   var _searchText = '';
   var _selectedCode = '';
@@ -1023,7 +1083,11 @@
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">Relocate Unit</h2>';
     html += '<div class="pm-mini-note">Current location: ' + esc(u['Current Location'] || '—') + '. Start typing to pick from existing locations — Plant, Unit and Location Code come from the match automatically.</div>';
     html += locationIndexWarningHtml();
-    html += '<div class="pm-field"><label>New Location</label><input type="text" id="fe-reloc-loc"' + (dlHtml ? ' list="fe-reloc-loc-dl"' : '') + ' placeholder="Start typing…" autocomplete="off">' + dlHtml + '</div>';
+    var reLocVal = _pendingLocationText; _pendingLocationText = '';
+    html += '<div class="pm-field"><label>New Location</label><input type="text" id="fe-reloc-loc" value="' + esc(reLocVal) + '"' + (dlHtml ? ' list="fe-reloc-loc-dl"' : '') + ' placeholder="Start typing…" autocomplete="off">' + dlHtml + '</div>';
+    if (canManageLocations()){
+      html += '<div class="pm-mini-note" style="margin-top:-4px"><a href="javascript:void(0)" onclick="FEM.goAddLocation(\'relocate\')">+ Add a new location to the register</a></div>';
+    }
     html += '<div class="pm-field"><label>Notes (optional)</label><textarea id="fe-reloc-notes" rows="2" placeholder="Reason for the move…"></textarea></div>';
     html += '<div class="pm-err" id="fe-reloc-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
@@ -1291,7 +1355,11 @@
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">Assign to Location</h2>';
     html += '<div class="pm-mini-note">This spare will become Active at the location you choose. Start typing to pick from existing locations — Plant, Unit and Location Code come from the match automatically.</div>';
     html += locationIndexWarningHtml();
-    html += '<div class="pm-field"><label>Location</label><input type="text" id="fe-assign-loc"' + (dlHtml ? ' list="fe-assign-loc-dl"' : '') + ' placeholder="Start typing…" autocomplete="off">' + dlHtml + '</div>';
+    var asLocVal = _pendingLocationText; _pendingLocationText = '';
+    html += '<div class="pm-field"><label>Location</label><input type="text" id="fe-assign-loc" value="' + esc(asLocVal) + '"' + (dlHtml ? ' list="fe-assign-loc-dl"' : '') + ' placeholder="Start typing…" autocomplete="off">' + dlHtml + '</div>';
+    if (canManageLocations()){
+      html += '<div class="pm-mini-note" style="margin-top:-4px"><a href="javascript:void(0)" onclick="FEM.goAddLocation(\'assign\')">+ Add a new location to the register</a></div>';
+    }
     html += '<div class="pm-field"><label>Notes (optional)</label><textarea id="fe-assign-notes" rows="2" placeholder="Reason for deployment…"></textarea></div>';
     html += '<div class="pm-err" id="fe-assign-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
@@ -1362,6 +1430,98 @@
     });
   }
 
+  /* ── Add Location (superadmin / admin / editor only) ────────────────
+     Reached from Relocate or Assign when the spot isn't in the
+     register yet. Adds one row to the FE Locations Register tab, then
+     returns to whichever screen it was opened from with the new
+     location pre-filled, so the person doesn't retype it. */
+  function goAddLocation(fromView){
+    var fieldId = fromView === 'assign' ? 'fe-assign-loc' : 'fe-reloc-loc';
+    var el = document.getElementById(fieldId);
+    _addLocationReturnView = fromView;
+    _pendingLocationText = el ? el.value.trim() : '';
+    _view = 'add_location';
+    render();
+  }
+  function cancelAddLocation(){
+    _view = _addLocationReturnView;
+    render();
+  }
+  function renderAddLocation(){
+    var plantDl = distinctDatalistHtml('fe-addloc-plant-dl', 'plant');
+    var unitDl = distinctDatalistHtml('fe-addloc-unit-dl', 'unit');
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.cancelAddLocation()">← Back</a>';
+    html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">Add a New Location</h2>';
+    html += '<div class="pm-mini-note">This adds a permanent row to the FE Locations Register. Check it isn\'t already there under a slightly different name before adding it.</div>';
+    html += '<div class="pm-field"><label>Location</label><input type="text" id="fe-addloc-name" value="' + esc(_pendingLocationText) + '" placeholder="e.g. Plant 2 Generator 3" autocomplete="off"></div>';
+    html += '<div class="pm-field"><label>Plant</label><input type="text" id="fe-addloc-plant" list="fe-addloc-plant-dl" placeholder="e.g. Plant 2" autocomplete="off">' + plantDl + '</div>';
+    html += '<div class="pm-field"><label>Unit</label><input type="text" id="fe-addloc-unit" list="fe-addloc-unit-dl" placeholder="e.g. Unit 56" autocomplete="off" onblur="FEM.suggestAddLocationCode()">' + unitDl + '</div>';
+    html += '<div class="pm-field"><label>Location Code</label><input type="text" id="fe-addloc-code" placeholder="e.g. U56-068" autocomplete="off"></div>';
+    html += '<div class="pm-mini-note" id="fe-addloc-suggest-note" style="display:none"></div>';
+    html += '<div class="pm-err" id="fe-addloc-err"></div>';
+    html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.cancelAddLocation()">Cancel</button>'
+      + '<button type="button" class="pm-btn-next" id="fe-addloc-save-btn" onclick="FEM.saveAddLocation(this)">Save</button></div>';
+    root.innerHTML = html;
+    _pendingLocationText = '';
+  }
+  function suggestAddLocationCode(){
+    var unitEl = document.getElementById('fe-addloc-unit');
+    var codeEl = document.getElementById('fe-addloc-code');
+    var noteEl = document.getElementById('fe-addloc-suggest-note');
+    if (!unitEl || !codeEl) return;
+    if (codeEl.value.trim()) return; // don't overwrite something they already typed
+    var suggestion = suggestLocationCode(unitEl.value);
+    if (suggestion){
+      codeEl.value = suggestion;
+      if (noteEl){ noteEl.textContent = 'Suggested from other entries under this Unit — check it before saving.'; noteEl.style.display = 'block'; }
+    }
+  }
+  function saveAddLocation(btnEl){
+    var btn = btnEl || document.getElementById('fe-addloc-save-btn');
+    var name = document.getElementById('fe-addloc-name').value.trim();
+    var plant = document.getElementById('fe-addloc-plant').value.trim();
+    var unit = document.getElementById('fe-addloc-unit').value.trim();
+    var code = document.getElementById('fe-addloc-code').value.trim();
+    var errEl = document.getElementById('fe-addloc-err');
+    if (!name || !plant || !unit || !code){
+      errEl.textContent = 'All four fields are required.';
+      errEl.style.display = 'block';
+      return;
+    }
+    var dupName = _locationIndex.some(function(e){ return e.location.toLowerCase() === name.toLowerCase(); });
+    if (dupName){
+      errEl.textContent = '"' + name + '" is already in the register — use that existing entry instead of adding a duplicate.';
+      errEl.style.display = 'block';
+      return;
+    }
+    var dupCode = _locationIndex.some(function(e){ return e.code.toLowerCase() === code.toLowerCase(); });
+    if (dupCode){
+      errEl.textContent = 'Location Code "' + code + '" is already used by "' + (_locationIndex.filter(function(e){ return e.code.toLowerCase() === code.toLowerCase(); })[0] || {}).location + '". Each spot needs its own code.';
+      errEl.style.display = 'block';
+      return;
+    }
+    errEl.style.display = 'none';
+    if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
+    var rec = { 'Location': name, 'Location Code': code, 'Plant': plant, 'Unit': unit };
+    postJSON('write', { tab: 'fe_locations' }, [rec]).then(function(res){
+      if (res && res.status === 'error'){
+        errEl.textContent = 'Save failed: ' + (res.message || 'unknown error');
+        errEl.style.display = 'block';
+        if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+        return;
+      }
+      _cache.locations.rows.push(buildRowFromRec(_cache.locations.headers, rec));
+      buildLocationIndex();
+      _pendingLocationText = name;
+      _view = _addLocationReturnView;
+      render();
+    }).catch(function(){
+      errEl.textContent = 'Could not save — check your connection.';
+      errEl.style.display = 'block';
+      if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+    });
+  }
+
   /* ── Saved confirmation ──────────────────────────────────────────── */
   function renderSaved(){
     var html = '<div class="pm-result-banner" style="background:rgba(79,203,158,.15); color:var(--pdw-grn); border:1px solid var(--pdw-grn)">✓ ' + esc(_savedMsg) + '</div>';
@@ -1411,6 +1571,7 @@
     if (_view === 'swap') return renderSwap();
     if (_view === 'assign') return renderAssign();
     if (_view === 'replace_prompt') return renderReplacePrompt();
+    if (_view === 'add_location') return renderAddLocation();
     if (_view === 'saved') return renderSaved();
     return renderSearch();
   }
@@ -1438,7 +1599,11 @@
     goSwap: goSwap,
     confirmSwap: confirmSwap,
     goAssign: goAssign,
-    saveAssign: saveAssign
+    saveAssign: saveAssign,
+    goAddLocation: goAddLocation,
+    cancelAddLocation: cancelAddLocation,
+    suggestAddLocationCode: suggestAddLocationCode,
+    saveAddLocation: saveAddLocation
   };
 
   window.addEventListener('pagehide', stopScan);

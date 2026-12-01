@@ -114,6 +114,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   <button class="fe-tab active" id="fe-tab-master" onclick="FE.switchTab('master')">FE Master Inventory <span id="fe-count-master" class="fe-jump-count"></span></button>
   <button class="fe-tab" id="fe-tab-inspection" onclick="FE.switchTab('inspection')">Monthly Inspection Log <span id="fe-count-inspection" class="fe-jump-count"></span></button>
   <button class="fe-tab" id="fe-tab-service" onclick="FE.switchTab('service')">Annual Service Log <span id="fe-count-service" class="fe-jump-count"></span></button>
+  <button class="fe-tab" id="fe-tab-locations" onclick="FE.switchTab('locations')">Locations <span id="fe-count-locations" class="fe-jump-count"></span></button>
 </div>
 
 <div class="fe-tabpanel" id="fe-tabpanel-master">
@@ -146,6 +147,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   <div class="fe-progress-board" id="fe-svc-progress-board"></div>
   <div id="fe-not-serviced-panel"></div>
   <div id="live-table-service" class="fe-open"></div>
+</div>
+
+<div class="fe-tabpanel" id="fe-tabpanel-locations" style="display:none">
+  <div style="font-weight:400;font-size:10px;opacity:.8;margin-bottom:4px">The single list of real, registered locations — this is what fire-extinguisher-mobile.html's Relocate / Assign to Location checks a typed spot against. A location has to exist here, with its own unique Location Code, before any unit can be moved to it.</div>
+  <div id="live-table-locations" class="fe-open"></div>
 </div>
 
 <div style="margin-top:16px;font-size:10px;color:var(--fdw-text-dim);text-align:right" id="fe-live-ts"></div>
@@ -300,6 +306,21 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       crossRef: {'FE Code': 'master'}, // suggest FE Codes from the Master Inventory list, not just this table's own history
       filterField: 'Inspector ID'
     },
+    locations: {
+      // Rev.108 (Issam, voice, 2026-12-01) — the FE Locations Register
+      // was previously only visible/editable in the raw Google Sheet
+      // and from the mobile page's "Add a new location" detour. This
+      // gives it a proper view on the classic page too: list, search,
+      // Plant/Unit filter, and full Add/Edit/Remove — same register
+      // fire-extinguisher-mobile.html validates Relocate/Assign
+      // against, so a location added or fixed here is immediately
+      // usable there, and vice versa. Location Code is the id (not
+      // Location text), since the code is the one field that's
+      // supposed to never change once assigned to a physical spot.
+      label: 'Location', tabKey: 'fe_locations', containerId: 'live-table-locations',
+      idCol: 'Location Code', idEditable: true,
+      fields: ['Location','Location Code','Plant','Unit']
+    },
     service: {
       label: 'Service Record', tabKey: 'fe_service_log', containerId: 'live-table-service',
       idCol: 'Service ID', idPrefix: 'SVC',
@@ -308,14 +329,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // left untouched when they come back (saveServiceBatchReturn
       // only updates Return Date / Expire Date), so one Batch ID
       // covers a unit's whole round trip. See genRoundId().
-      // Activity Type added (Issam, voice, 2026-11-29): the mobile
-      // Fire Extinguisher lookup page (fire-extinguisher-mobile.html)
-      // writes its on-the-spot Repair / Refill / Relocation entries
-      // into this same log rather than a separate one, tagged by this
-      // column (Batch ID left blank for those — "batch" only applies
-      // to a contractor send-out). Blank/old rows are the existing
-      // contractor Annual Service batches and need no backfill.
-      fields: ['Batch ID','FE Code','Activity Type','Expire Date','Pre-Service Pin','Pre-Service Hose','Pre-Service Pressure','Pre-Service Body','Notes','Delivery Date','Return Date'],
+      fields: ['Batch ID','FE Code','Expire Date','Pre-Service Pin','Pre-Service Hose','Pre-Service Pressure','Pre-Service Body','Notes','Delivery Date','Return Date'],
       crossRef: {'FE Code': 'master'},
       filterField: 'FE Code'
     }
@@ -433,6 +447,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     return out;
   }
 
+  // Rev.107 (Issam, voice, 2026-12-01) — added for the Supplier Link /
+  // QR Labels features. esc() escapes text dropped into innerHTML;
+  // fetchTab() reads one raw sheet tab by its TABS key, same shape as
+  // the generic helper already used on the mobile pages, for tabs
+  // (fe_service_links) that aren't one of this file's own TABLES.
+  function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function fetchTab(tabKey){
+    return fetch(SHEETS_URL + '?tab=' + encodeURIComponent(tabKey) + '&action=read')
+      .then(function(r){ return r.json(); })
+      .then(function(data){ return (data && data.headers && data.rows) ? data : {headers:[],rows:[]}; })
+      .catch(function(){ return {headers:[],rows:[]}; });
+  }
+
   // Rev.21 (Issam, voice, 2026-11-10) — CRITICAL FIX: formatCell was
   // called in several places in this file (the flat table renderer,
   // and now the new grouped inspection renderer) but was never
@@ -514,8 +541,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         toolbarHtml += ' <button class="fe-btn fe-btn-add" onclick="FE.openGroupInspection()">+ Add Inspection (by Group)</button>';
       } else if (tKeyName === 'service'){
         toolbarHtml += ' <button class="fe-btn fe-btn-add" onclick="FE.openServiceBatchOut()">+ Send for Service (Batch)</button>' +
-          ' <button class="fe-btn fe-btn-add" onclick="FE.openServiceBatchReturn()">+ Record Return (Batch)</button>';
+          ' <button class="fe-btn fe-btn-add" onclick="FE.openServiceBatchReturn()">+ Record Return (Batch)</button>' +
+          ' <button class="fe-btn" onclick="FE.openSupplierLinkModal()">🔗 Generate Supplier Link</button>' +
+          ' <button class="fe-btn" onclick="FE.openManageSupplierLinksModal()">📋 Manage Supplier Links</button>';
       }
+    }
+    if (tKeyName === 'master' && can('edit')){
+      toolbarHtml += ' <button class="fe-btn" onclick="FE.openQrLabelsModal()">🖨️ Print QR Labels</button>';
     }
 
     var categoryHtml = '';
@@ -543,7 +575,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // Service it joins each row back to its FE Code's Plant/Unit in
     // Master, since neither log repeats that column itself.
     var plantFilterHtml = '';
-    if (tKeyName === 'master' || tKeyName === 'inspection' || tKeyName === 'service'){
+    if (tKeyName === 'master' || tKeyName === 'inspection' || tKeyName === 'service' || tKeyName === 'locations'){
       var unitOptsHtml = '';
       if (f.plant && PLANT_UNITS[f.plant]){
         unitOptsHtml = '<option value="">All Units</option>' + PLANT_UNITS[f.plant].map(function(u){
@@ -606,8 +638,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // own Plant/Unit columns directly; Inspection and Service have no
     // Plant column of their own, so each row is joined back to Master
     // by FE Code first.
-    if (f.plant && (tKeyName === 'master' || tKeyName === 'inspection' || tKeyName === 'service')){
-      if (tKeyName === 'master'){
+    if (f.plant && (tKeyName === 'master' || tKeyName === 'inspection' || tKeyName === 'service' || tKeyName === 'locations')){
+      if (tKeyName === 'master' || tKeyName === 'locations'){
         var plantIdx = colIdx(data.headers, 'Plant');
         var unitIdx = colIdx(data.headers, 'Unit');
         visibleRows = visibleRows.filter(function(r){
@@ -676,6 +708,27 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       return;
     }
 
+    // Rev.108 (Issam, voice, 2026-12-01) — Locations gets one extra,
+    // computed column: how many FE Master Inventory rows currently
+    // carry that Location Code. Not stored anywhere — counted fresh
+    // from whatever Master has loaded, so it can never drift out of
+    // sync with the inventory the way a stored count could.
+    var showAssigned = (tKeyName === 'locations');
+    var assignedByCode = {};
+    if (showAssigned){
+      var mData = _cache['master'];
+      if (mData && mData.headers && mData.rows){
+        var mCodeIdx2 = colIdx(mData.headers, 'Location Code');
+        var mStatIdx2 = colIdx(mData.headers, STATUS_COL);
+        mData.rows.forEach(function(r){
+          if (mStatIdx2>-1 && String(r[mStatIdx2]||'').trim().toLowerCase()==='removed') return;
+          var c = mCodeIdx2>-1 ? String(r[mCodeIdx2]||'').trim() : '';
+          if (c) assignedByCode[c] = (assignedByCode[c]||0) + 1;
+        });
+      }
+    }
+    var locCodeIdxForCount = showAssigned ? colIdx(data.headers, 'Location Code') : -1;
+
     var wide = data.headers.length > 8;
     var html = '<div class="tbl-wrap"><table class="tbl-stripe' + (wide?' tbl-compact':'') + '">';
     html += '<thead><tr>';
@@ -683,11 +736,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       if (i === statusIdx) return;
       html += '<th>' + h + '</th>';
     });
+    if (showAssigned) html += '<th>Assigned Units</th>';
     if (showActions) html += '<th>Actions</th>';
     html += '</tr></thead><tbody>';
 
     if (!visibleRows.length){
-      var colspan = data.headers.length - (statusIdx>-1?1:0) + (showActions?1:0);
+      var colspan = data.headers.length - (statusIdx>-1?1:0) + (showAssigned?1:0) + (showActions?1:0);
       html += '<tr><td colspan="'+colspan+'"><div class="empty-state"><strong>No matching records</strong>Try a different search or clear the filter.</div></td></tr>';
     } else {
       visibleRows.forEach(function(row){
@@ -697,6 +751,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           if (ci === statusIdx) return;
           html += '<td>' + (ci===amberIdx ? amberTempId(cell) : formatCell(cell)) + '</td>';
         });
+        if (showAssigned){
+          var codeVal = locCodeIdxForCount>-1 ? String(row[locCodeIdxForCount]||'').trim() : '';
+          html += '<td>' + (assignedByCode[codeVal] || 0) + '</td>';
+        }
         if (showActions){
           html += '<td style="white-space:nowrap">';
           if (can('edit')) html += '<button class="fe-icon-btn" title="Edit" onclick="FE.openEdit(\''+tKeyName+'\',\''+String(idVal).replace(/'/g,"\\'")+'\')">✏️</button>';
@@ -1427,7 +1485,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var preColKeyMap = { Pin:'Pre-Service Pin', Hose:'Pre-Service Hose', Pressure:'Pre-Service Pressure', Body:'Pre-Service Body' };
     var records = idxs.map(function(idx){
       var u = _svcOutState.units[idx];
-      var rec = { 'Service ID': genId('SVC'), 'Batch ID': batchId, 'FE Code': u.code, 'Activity Type': 'Annual Service', 'Delivery Date': date, 'Record Status': 'Active' };
+      var rec = { 'Service ID': genId('SVC'), 'Batch ID': batchId, 'FE Code': u.code, 'Delivery Date': date, 'Record Status': 'Active' };
       preCols.forEach(function(c){
         var cb = document.querySelector('.fe-so-precb[data-idx="'+idx+'"][data-col="'+c+'"]');
         var ok = cb ? cb.checked : true;
@@ -1522,6 +1580,262 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       document.getElementById('fe-modal-root').innerHTML = '';
       reloadTabAndDashboard('service');
     }).catch(function(){ alert('Could not save — check your connection.'); btn.disabled=false; btn.textContent='Save Returns'; });
+  }
+
+  /* ── Supplier Link (Issam, voice, 2026-12-01) ────────────────────
+     A time-limited, no-login link for the third-party contractor to
+     record their own annual-service results for one open batch,
+     without needing an IMS account. Modeled on the Visitor/Contractor
+     invitation-token pattern already used elsewhere on this portal.
+     The link points at fire-extinguisher-supplier-portal.html, which
+     only reads fe_service_links (to validate the token) and
+     fe_service_log/fe_master (to show and update the batch's own
+     rows) — it cannot touch anything else. ──────────────────────── */
+  function generateToken(){
+    var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    var t = '';
+    for (var i=0;i<10;i++) t += chars.charAt(Math.floor(Math.random()*chars.length));
+    return t;
+  }
+  // Groups currently-out service rows (Delivery Date set, no Return
+  // Date yet) by Batch ID, so the modal can offer a real batch rather
+  // than asking the coordinator to pick units one by one again.
+  function getOpenServiceBatches(){
+    var s = _cache['service'];
+    var out = {};
+    if (!s || !s.headers || !s.rows) return [];
+    var statusIdx = colIdx(s.headers, STATUS_COL);
+    var batchIdx = colIdx(s.headers, 'Batch ID');
+    var delIdx = colIdx(s.headers, 'Delivery Date');
+    var retIdx = colIdx(s.headers, 'Return Date');
+    s.rows.forEach(function(r){
+      if (statusIdx>-1 && String(r[statusIdx]||'').trim().toLowerCase()==='removed') return;
+      var batch = batchIdx>-1 ? String(r[batchIdx]||'').trim() : '';
+      var del = delIdx>-1 ? String(r[delIdx]||'').trim() : '';
+      var ret = retIdx>-1 ? String(r[retIdx]||'').trim() : '';
+      if (!batch || !del || ret) return;
+      if (!out[batch]) out[batch] = { batchId: batch, count: 0, deliveryDate: del };
+      out[batch].count++;
+    });
+    return Object.keys(out).map(function(k){ return out[k]; }).sort(function(a,b){ return b.deliveryDate.localeCompare(a.deliveryDate); });
+  }
+  function openSupplierLinkModal(){
+    var root = document.getElementById('fe-modal-root');
+    var batches = getOpenServiceBatches();
+    var optsHtml = batches.map(function(b){
+      return '<option value="'+esc(b.batchId)+'">'+esc(b.batchId)+' — '+b.count+' unit'+(b.count===1?'':'s')+' (sent '+esc(b.deliveryDate)+')</option>';
+    }).join('');
+    root.innerHTML = '<div class="fe-modal-bg" id="fe-sl-bg"><div class="fe-modal" style="width:520px;max-width:95vw">' +
+      '<h3>Generate Supplier Link</h3>' +
+      (batches.length ? (
+        '<div class="fe-field"><label>Batch</label><select id="fe-sl-batch">'+optsHtml+'</select></div>' +
+        '<div class="fe-field"><label>Supplier Name</label><input type="text" id="fe-sl-supplier" placeholder="e.g. Al-Rashid Fire Safety Services"></div>' +
+        '<div class="fe-field"><label>Link valid for (days)</label><input type="number" id="fe-sl-days" value="14" min="1" max="90"></div>' +
+        '<div class="fe-note">The link lets the supplier record Return Date and New Expiry for every unit in this batch only. It stops working after it expires, or immediately if you revoke it from Manage Supplier Links.</div>' +
+        '<div id="fe-sl-result"></div>' +
+        '<div class="fe-modal-actions"><button class="fe-btn fe-btn-cancel" id="fe-sl-cancel">Close</button>' +
+        '<button class="fe-btn fe-btn-add" id="fe-sl-gen">Generate Link</button></div>'
+      ) : '<div class="empty-state"><strong>No open service batches.</strong> Send units out for service first, with "+ Send for Service (Batch)".</div>' +
+        '<div class="fe-modal-actions"><button class="fe-btn fe-btn-cancel" id="fe-sl-cancel">Close</button></div>') +
+      '</div></div>';
+    document.getElementById('fe-sl-cancel').onclick = function(){ root.innerHTML=''; };
+    document.getElementById('fe-sl-bg').onclick = function(e){ if (e.target.id==='fe-sl-bg') root.innerHTML=''; };
+    var genBtn = document.getElementById('fe-sl-gen');
+    if (genBtn) genBtn.onclick = saveSupplierLink;
+  }
+  function saveSupplierLink(){
+    var batchId = document.getElementById('fe-sl-batch').value;
+    var supplier = document.getElementById('fe-sl-supplier').value.trim();
+    var days = parseInt(document.getElementById('fe-sl-days').value, 10) || 14;
+    if (!supplier){ alert('Supplier Name is required.'); return; }
+    var token = generateToken();
+    var created = new Date();
+    var expiry = new Date(created.getTime() + days*24*60*60*1000);
+    var rec = {
+      'Token': token, 'Batch ID': batchId, 'Supplier Name': supplier,
+      'Created Date': created.toISOString().slice(0,10),
+      'Expiry Date': expiry.toISOString().slice(0,10),
+      'Status': 'Active'
+    };
+    var btn = document.getElementById('fe-sl-gen'); btn.disabled = true; btn.textContent = 'Generating…';
+    postJSON('write', {tab: 'fe_service_links'}, [rec]).then(function(res){
+      if (res && res.status === 'error'){
+        alert('Could not generate the link: ' + (res.message||'unknown error') + '\n\nMake sure the "FE Service Links" tab exists in the Google Sheet with headers on row 3: Token, Batch ID, Supplier Name, Created Date, Expiry Date, Status.');
+        btn.disabled=false; btn.textContent='Generate Link';
+        return;
+      }
+      var url = location.origin + location.pathname.replace(/[^\/]*$/, '') + 'fire-extinguisher-supplier-portal.html?token=' + token;
+      document.getElementById('fe-sl-result').innerHTML =
+        '<div class="fe-note" style="margin-top:10px"><strong>Link generated — valid until ' + rec['Expiry Date'] + '.</strong></div>' +
+        '<div class="fe-field"><input type="text" readonly value="' + url + '" id="fe-sl-url" onclick="this.select()"></div>' +
+        '<button type="button" class="fe-btn" onclick="navigator.clipboard.writeText(document.getElementById(\'fe-sl-url\').value)">Copy Link</button>';
+      btn.style.display = 'none';
+    }).catch(function(){
+      alert('Could not save — check your connection.');
+      btn.disabled=false; btn.textContent='Generate Link';
+    });
+  }
+  function openManageSupplierLinksModal(){
+    var root = document.getElementById('fe-modal-root');
+    root.innerHTML = '<div class="fe-modal-bg" id="fe-ml-bg"><div class="fe-modal" style="width:720px;max-width:95vw">' +
+      '<h3>Manage Supplier Links</h3><div id="fe-ml-body"><div class="loading">Loading…</div></div>' +
+      '<div class="fe-modal-actions"><button class="fe-btn fe-btn-cancel" id="fe-ml-cancel">Close</button></div></div></div>';
+    document.getElementById('fe-ml-cancel').onclick = function(){ root.innerHTML=''; };
+    document.getElementById('fe-ml-bg').onclick = function(e){ if (e.target.id==='fe-ml-bg') root.innerHTML=''; };
+    fetchTab('fe_service_links').then(function(data){
+      var body = document.getElementById('fe-ml-body');
+      if (!body) return; // modal already closed
+      if (!data.headers.length){
+        body.innerHTML = '<div class="empty-state"><strong>No links yet, or the "FE Service Links" tab does not exist.</strong></div>';
+        return;
+      }
+      var tokIdx = colIdx(data.headers,'Token'), batchIdx = colIdx(data.headers,'Batch ID'),
+          supIdx = colIdx(data.headers,'Supplier Name'), expIdx = colIdx(data.headers,'Expiry Date'),
+          statIdx = colIdx(data.headers,'Status');
+      if (!data.rows.length){
+        body.innerHTML = '<div class="empty-state"><strong>No supplier links generated yet.</strong></div>';
+        return;
+      }
+      var today = new Date().toISOString().slice(0,10);
+      body.innerHTML = '<div class="tbl-wrap" style="max-height:360px"><table class="tbl-stripe"><thead><tr>' +
+        '<th>Batch</th><th>Supplier</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>' +
+        data.rows.map(function(r, idx){
+          var status = statIdx>-1 ? String(r[statIdx]||'').trim() : 'Active';
+          var exp = expIdx>-1 ? String(r[expIdx]||'').trim() : '';
+          var effective = status.toLowerCase()==='revoked' ? 'Revoked' : (exp && exp < today ? 'Expired' : (status || 'Active'));
+          var canRevoke = effective === 'Active';
+          return '<tr><td>'+esc(batchIdx>-1?r[batchIdx]:'')+'</td><td>'+esc(supIdx>-1?r[supIdx]:'')+'</td>' +
+            '<td>'+esc(exp)+'</td><td>'+esc(effective)+'</td>' +
+            '<td>'+(canRevoke ? '<button class="fe-btn fe-btn-cancel" onclick="FE.revokeSupplierLink(\''+esc(tokIdx>-1?r[tokIdx]:'')+'\', this)">Revoke</button>' : '')+'</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    });
+  }
+  function revokeSupplierLink(token, btnEl){
+    if (!confirm('Revoke this supplier link? It will stop working immediately.')) return;
+    btnEl.disabled = true; btnEl.textContent = 'Revoking…';
+    postJSON('update', {tab: 'fe_service_links', idCol: 'Token', id: token}, {'Status': 'Revoked'}).then(function(res){
+      if (res && res.status === 'error'){ alert('Could not revoke: ' + (res.message||'unknown error')); btnEl.disabled=false; btnEl.textContent='Revoke'; return; }
+      openManageSupplierLinksModal();
+    }).catch(function(){ alert('Could not revoke — check your connection.'); btnEl.disabled=false; btnEl.textContent='Revoke'; });
+  }
+
+  /* ── Print QR Labels (Issam, voice, 2026-12-01) ──────────────────
+     One label per unit — QR holds just the FE Code, exactly what
+     fire-extinguisher-mobile.html's scanner and the PTW scanner
+     already read. Opens a separate print-ready window built with the
+     same qrcodejs library already used elsewhere on this portal
+     (visitor-induction.html), so nothing new needs approving on the
+     network side. ──────────────────────────────────────────────── */
+  function openQrLabelsModal(){
+    var root = document.getElementById('fe-modal-root');
+    var f = _filters['master'] || {search:'', category:'', special:null, plant:'', unit:''};
+    var isFiltered = !!(f.search.trim() || f.category || f.plant || f.special);
+    root.innerHTML = '<div class="fe-modal-bg" id="fe-qr-bg"><div class="fe-modal" style="width:480px;max-width:95vw">' +
+      '<h3>Print QR Labels</h3>' +
+      '<div class="fe-field"><label>Label size</label>' +
+        '<select id="fe-qr-size"><option value="50">50 × 50 mm (standard cylinder body)</option>' +
+        '<option value="70">70 × 70 mm (larger / rough surfaces)</option></select></div>' +
+      '<div class="fe-field"><label>Which units</label>' +
+        '<select id="fe-qr-scope">' +
+        (isFiltered ? '<option value="filtered">Currently filtered list</option>' : '') +
+        '<option value="all">All active units</option>' +
+        '</select></div>' +
+      '<div class="fe-note">Each label shows a QR code (the unit\'s FE Code), the FE Code printed below it, and the Location Code in smaller text. Opens in a new tab ready to print.</div>' +
+      '<div class="fe-modal-actions"><button class="fe-btn fe-btn-cancel" id="fe-qr-cancel">Cancel</button>' +
+      '<button class="fe-btn fe-btn-add" id="fe-qr-go">Generate</button></div>' +
+      '</div></div>';
+    document.getElementById('fe-qr-cancel').onclick = function(){ root.innerHTML=''; };
+    document.getElementById('fe-qr-bg').onclick = function(e){ if (e.target.id==='fe-qr-bg') root.innerHTML=''; };
+    document.getElementById('fe-qr-go').onclick = function(){
+      var size = document.getElementById('fe-qr-size').value;
+      var scope = document.getElementById('fe-qr-scope').value;
+      generateQrLabels(size, scope);
+      root.innerHTML = '';
+    };
+  }
+  function getMasterRowsForQr(scope){
+    var data = _cache['master'];
+    if (!data || !data.headers || !data.rows) return [];
+    var statusIdx = colIdx(data.headers, STATUS_COL);
+    var codeIdx = colIdx(data.headers, 'FE Code');
+    var locCodeIdx = colIdx(data.headers, 'Location Code');
+    var locIdx = colIdx(data.headers, 'Current Location');
+    var rows = data.rows.filter(function(r){
+      if (statusIdx<0) return true;
+      return String(r[statusIdx]||'').trim().toLowerCase() !== 'removed';
+    });
+    if (scope === 'filtered'){
+      // Re-apply the same filters renderTableArea uses for 'master', so
+      // "currently filtered list" really means what's on screen.
+      var f = _filters['master'] || {search:'', category:'', special:null, plant:'', unit:''};
+      var filterFieldIdx = colIdx(data.headers, 'Location Code');
+      if (f.category && filterFieldIdx > -1){
+        rows = rows.filter(function(r){ return String(r[filterFieldIdx]||'').trim() === f.category; });
+      }
+      if (f.plant){
+        var plantIdx = colIdx(data.headers, 'Plant'), unitIdx = colIdx(data.headers, 'Unit');
+        rows = rows.filter(function(r){
+          if (plantIdx > -1 && String(r[plantIdx]||'').trim() !== f.plant) return false;
+          if (f.unit && unitIdx > -1 && String(r[unitIdx]||'').trim() !== f.unit) return false;
+          return true;
+        });
+      }
+      var searchLower = f.search.trim().toLowerCase();
+      if (searchLower){
+        rows = rows.filter(function(r){ return r.some(function(cell){ return String(cell||'').toLowerCase().indexOf(searchLower) > -1; }); });
+      }
+    }
+    return rows.map(function(r){
+      return {
+        code: codeIdx>-1 ? String(r[codeIdx]||'').trim() : '',
+        locCode: locCodeIdx>-1 ? String(r[locCodeIdx]||'').trim() : '',
+        loc: locIdx>-1 ? String(r[locIdx]||'').trim() : ''
+      };
+    }).filter(function(u){ return u.code; });
+  }
+  function generateQrLabels(size, scope){
+    var units = getMasterRowsForQr(scope);
+    var mm = parseInt(size, 10) || 50;
+    // Rev.107c (Issam, voice, 2026-12-01) — FIX: document.write() into a
+    // window.open('','_blank') popup proved unreliable for loading an
+    // external <script> — whether written inline (parser quirks) or
+    // appended afterward with createElement (it silently never fired a
+    // network request in testing). A real navigation doesn't have
+    // either problem, so the page is built as a Blob and the popup is
+    // opened directly at its URL — this behaves exactly like any
+    // ordinary page load, external scripts included.
+    var html = '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>FE QR Labels</title>' +
+      '<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"><\/script>' +
+      '<style>' +
+      '@page{ size:auto; margin:8mm; }' +
+      'body{ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; margin:0; }' +
+      '.grid{ display:flex; flex-wrap:wrap; gap:4mm; }' +
+      '.label{ width:' + mm + 'mm; height:' + mm + 'mm; border:0.3mm dashed #999; box-sizing:border-box; ' +
+        'display:flex; flex-direction:column; align-items:center; justify-content:center; padding:2mm; page-break-inside:avoid; }' +
+      '.label .qr{ width:' + Math.round(mm*0.62) + 'mm; height:' + Math.round(mm*0.62) + 'mm; }' +
+      '.label .code{ font-weight:700; font-size:' + Math.max(8, Math.round(mm*0.16)) + 'pt; margin-top:1mm; text-align:center; }' +
+      '.label .locc{ font-size:' + Math.max(6, Math.round(mm*0.1)) + 'pt; color:#555; text-align:center; }' +
+      '.toolbar{ padding:4mm; } .toolbar button{ padding:6px 14px; font-size:13px; cursor:pointer; }' +
+      '@media print{ .toolbar{ display:none; } }' +
+      '</style></head><body>' +
+      '<div class="toolbar"><button onclick="window.print()">Print</button> ' + units.length + ' label(s), ' + mm + 'mm</div>' +
+      '<div class="grid" id="grid"></div>' +
+      '<script>' +
+      'var UNITS = ' + JSON.stringify(units) + ';' +
+      'var grid = document.getElementById("grid");' +
+      'UNITS.forEach(function(u){' +
+      '  var cell = document.createElement("div"); cell.className = "label";' +
+      '  var qrDiv = document.createElement("div"); qrDiv.className = "qr"; cell.appendChild(qrDiv);' +
+      '  var codeDiv = document.createElement("div"); codeDiv.className = "code"; codeDiv.textContent = u.code; cell.appendChild(codeDiv);' +
+      '  if (u.locCode){ var locDiv = document.createElement("div"); locDiv.className = "locc"; locDiv.textContent = u.locCode; cell.appendChild(locDiv); }' +
+      '  grid.appendChild(cell);' +
+      '  new QRCode(qrDiv, { text: u.code, width: 300, height: 300, correctLevel: QRCode.CorrectLevel.M });' +
+      '});' +
+      '<\/script></body></html>';
+    var blob = new Blob([html], { type: 'text/html' });
+    var blobUrl = URL.createObjectURL(blob);
+    var win = window.open(blobUrl, '_blank');
+    if (!win){ alert('Pop-up blocked — please allow pop-ups for this site and try again.'); return; }
   }
 
   /* ── Annual Service progress board (Issam, voice, 2026-11-08) ──
@@ -1863,7 +2177,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   // Tabs (Issam, voice, 2026-11-08), replacing the old collapsible
   // sections this function used to expand/collapse.
   function switchTab(tKeyName){
-    ['master','inspection','service'].forEach(function(t){
+    ['master','inspection','service','locations'].forEach(function(t){
       var panel = document.getElementById('fe-tabpanel-' + t);
       var btn = document.getElementById('fe-tab-' + t);
       if (panel) panel.style.display = (t === tKeyName) ? '' : 'none';
@@ -1934,6 +2248,36 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         locCodeInput.addEventListener('change', fillLocationFromCode);
       }
     }
+  }
+
+  /* Same uniqueness rule fire-extinguisher-mobile.html's "Add a new
+     location" enforces: no two rows may share a Location name, and no
+     two rows may share a Location Code — whichever table someone adds
+     from, the register stays one clean list. excludeCode is the row's
+     OWN current Location Code when editing (so it doesn't flag itself
+     as a duplicate of itself), or null when adding. */
+  function checkLocationDuplicate(values, excludeCode){
+    var data = _cache['locations'];
+    if (!data || !data.headers || !data.rows) return null;
+    var lLocIdx = colIdx(data.headers, 'Location');
+    var lCodeIdx = colIdx(data.headers, 'Location Code');
+    var name = String(values['Location'] || '').trim().toLowerCase();
+    var code = String(values['Location Code'] || '').trim().toLowerCase();
+    if (!name) return 'Location is required.';
+    if (!code) return 'Location Code is required.';
+    var dup = data.rows.find(function(r){
+      var rCode = lCodeIdx>-1 ? String(r[lCodeIdx]||'').trim().toLowerCase() : '';
+      if (excludeCode && rCode === String(excludeCode).trim().toLowerCase()) return false; // skip itself
+      var rName = lLocIdx>-1 ? String(r[lLocIdx]||'').trim().toLowerCase() : '';
+      return rName === name || rCode === code;
+    });
+    if (!dup) return null;
+    var dupName = lLocIdx>-1 ? dup[lLocIdx] : '';
+    var dupCode = lCodeIdx>-1 ? dup[lCodeIdx] : '';
+    if (String(dupName).trim().toLowerCase() === name){
+      return '"' + values['Location'] + '" is already in the register (Location Code ' + dupCode + ') — use that existing entry instead of adding a duplicate.';
+    }
+    return 'Location Code "' + values['Location Code'] + '" is already used by "' + dupName + '". Each spot needs its own code.';
   }
 
   /* Looks up the most recently recorded Current Location for a given
@@ -2121,6 +2465,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var cfg = TABLES[tKeyName];
       if (!can('add')) return;
       showModal(tKeyName, 'Add ' + cfg.label, cfg.fields, {}, function(values, close){
+        if (tKeyName === 'locations'){
+          var dupErr = checkLocationDuplicate(values, null);
+          if (dupErr){ alert(dupErr); return; }
+        }
         if (cfg.idPrefix) values[cfg.idCol] = genId(cfg.idPrefix);
         values[STATUS_COL] = 'Active';
         postJSON('write', {tab: cfg.tabKey}, [values]).then(function(res){
@@ -2139,6 +2487,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var initial = {};
       data.headers.forEach(function(h,i){ initial[h] = row[i]; });
       showModal(tKeyName, 'Edit ' + cfg.label + ' — ' + idVal, cfg.fields, initial, function(values, close){
+        if (tKeyName === 'locations'){
+          var dupErr = checkLocationDuplicate(values, idVal);
+          if (dupErr){ alert(dupErr); return; }
+        }
         // Rev.24 (Issam, photo, 2026-11-10) — BUG FIX: postJSON already
         // URL-encodes every param value itself (see postJSON below).
         // Pre-encoding idCol/id here meant it was encoded TWICE: e.g.
@@ -2202,7 +2554,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       };
       try { sessionStorage.setItem('incomingFireExtinguisherContext', JSON.stringify(ctx)); } catch(e){ /* not fatal */ }
       window.open('action-register.html?fromFireExtinguisher=' + encodeURIComponent(idVal) + '&lane=ACT', '_blank');
-    }
+    },
+    openSupplierLinkModal: openSupplierLinkModal,
+    openManageSupplierLinksModal: openManageSupplierLinksModal,
+    revokeSupplierLink: revokeSupplierLink,
+    openQrLabelsModal: openQrLabelsModal
   };
 
   document.addEventListener('DOMContentLoaded', function(){
