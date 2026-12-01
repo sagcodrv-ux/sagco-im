@@ -435,7 +435,9 @@
                                               ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Pipeline (LPG / Oil) Checklist <strong>' + esc(state.sourcePipelineId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
                                               : (state.sourcePatrolId
                                                 ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Security Patrol Tour <strong>' + esc(state.sourcePatrolId) + '</strong> — a plain Action: no root cause analysis, no approval gate.</div>'
-                                                : '')))))))))))))))))))));
+                                                : (state.sourceFireExtinguisherRoundId
+                                                  ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Fire Extinguisher Round <strong>' + esc(state.sourceFireExtinguisherRoundId) + '</strong> — one Action covering every unit with a finding in that round (Monthly Inspection or Annual Service): no root cause analysis, no approval gate. Closing this Action automatically closes that round too.</div>'
+                                                  : ''))))))))))))))))))))));
     /* Point 4 — RA Residual Level, required before closing an
        incident-linked Action. Shown whenever this record is linked to
        an incident (sourceIncidentId set) — not just when Status is
@@ -638,6 +640,9 @@
               notifyContractorComplianceActionCompleted();
               notifyOhSurveillanceActionCompleted();
               notifyChemicalSdsActionCompleted();
+              notifyForkliftInspectionActionCompleted();
+              notifyLotoJobActionCompleted();
+              notifyFireExtinguisherRoundActionCompleted();
               alert(state.capaId + ' marked Closed.'); closeWizard(); if (global.reloadLive) reloadLive();
             })
             .catch(function (err) { restoreButtons(); alert('Log saved, but status update failed to reach the live sheet: ' + err); });
@@ -1533,6 +1538,34 @@
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
   }
 
+  /* Rev.110 (Issam, voice, 2026-12-01) — Fire Extinguisher ROUND
+     hand-off. Option A, agreed 2026-12-01: one Action per round (not
+     one per defective unit), so the source record this writes back to
+     is the one 'fe_rounds' row for that round, idCol 'Round ID' — not
+     any individual fe_inspection_log/fe_service_log row. Mirrors
+     notifySourceForkliftInspection() exactly otherwise. Only fires on
+     first save. */
+  function notifySourceFireExtinguisherRound() {
+    if (!state.sourceFireExtinguisherRoundId) return;
+    fetch(SHEETS_URL + '?action=update&tab=fe_rounds&idCol=' + encodeURIComponent('Round ID') + '&id=' + encodeURIComponent(state.sourceFireExtinguisherRoundId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+
+  /* Rev.110 (Issam, voice, 2026-12-01) — mirrors
+     notifyForkliftInspectionActionCompleted() exactly: once this
+     ACT-lane record reaches Closed, the fe_rounds row for that round
+     has its own Status set to Closed too (it was 'Escalated' from the
+     moment Close Round ran on fire-extinguisher-log.html). */
+  function notifyFireExtinguisherRoundActionCompleted() {
+    if (!state.sourceFireExtinguisherRoundId || state.lane !== 'ACT' || state.status !== 'Closed') return;
+    fetch(SHEETS_URL + '?action=update&tab=fe_rounds&idCol=' + encodeURIComponent('Round ID') + '&id=' + encodeURIComponent(state.sourceFireExtinguisherRoundId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Status': 'Closed' }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+
   /* Rev.18–23 (Issam, voice, 2026-11-17) — the six new PTW-linked
      Source-stamp writers, same pattern as every one above: write the
      durable "Action Reference" back to the one record that escalated,
@@ -1731,6 +1764,7 @@
             notifySourcePainting();
             notifySourceCivilWork();
             notifySourcePipeline();
+            notifySourceFireExtinguisherRound();
             notifyIncidentActionCompleted();
             notifyIncidentResidual();
             notifyLotoAuditActionCompleted();
@@ -1746,6 +1780,7 @@
             notifyChemicalSdsActionCompleted();
             notifyForkliftInspectionActionCompleted();
             notifyLotoJobActionCompleted();
+            notifyFireExtinguisherRoundActionCompleted();
             carryOverObservationPhoto(state.capaId, state.sourceObservationCaseId);
             alert(state.capaId + ' saved.');
             closeWizard();
@@ -1787,6 +1822,7 @@
             notifyChemicalSdsActionCompleted();
             notifyForkliftInspectionActionCompleted();
             notifyLotoJobActionCompleted();
+            notifyFireExtinguisherRoundActionCompleted();
             alert(state.capaId + ' saved.');
             closeWizard();
             if (global.reloadLive) reloadLive();
@@ -2919,6 +2955,26 @@
     loadUserDirectory(render);
   }
 
+  /* Rev.110 (Issam, voice, 2026-12-01) — Fire Extinguisher ROUND
+     hand-off — action-register.html?fromFireExtinguisherRound=
+     FE-R-2026-0XX&lane=ACT, opened by fire-extinguisher-log.html's
+     "Close Round" button once at least one unit in the round has an
+     open finding (Option A: one Action for the whole round, listing
+     every defective unit — not one Action per unit). Same
+     sessionStorage-plus-URL-verification pattern as every hand-off
+     above, context key 'incomingFireExtinguisherRoundContext'. */
+  function openFromFireExtinguisherRound(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceFireExtinguisherRoundId = ctx.roundId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Fire Extinguisher Round';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+
   /* Rev.09 (Issam, 2026-10-14) — Fire Pump Test Log hand-off —
      action-register.html?fromFirePump=FPL-2026-0XX&lane=ACT, opened
      by fire-pump.html's "⚡ Escalate to Action" button. Same
@@ -3341,6 +3397,24 @@
         loadUserDirectory(function () { openFromScaffold(sciCtx); });
       } else {
         loadUserDirectory(function () { openFromScaffold({ inspectionId: fromScaffold }); });
+      }
+      return;
+    }
+
+    /* Rev.110 (Issam, voice, 2026-12-01) — Fire Extinguisher ROUND
+       hand-off — action-register.html?fromFireExtinguisherRound=
+       FE-R-2026-0XX&lane=ACT, opened by fire-extinguisher-log.html's
+       "Close Round" button. Same sessionStorage-plus-URL-verification
+       pattern as every hand-off above. */
+    var fromFeRound = params.get('fromFireExtinguisherRound');
+    if (fromFeRound) {
+      showLoadingWizard();
+      var feRoundCtx = null;
+      try { feRoundCtx = JSON.parse(sessionStorage.getItem('incomingFireExtinguisherRoundContext') || 'null'); } catch (e) { feRoundCtx = null; }
+      if (feRoundCtx && String(feRoundCtx.roundId) === String(fromFeRound)) {
+        loadUserDirectory(function () { openFromFireExtinguisherRound(feRoundCtx); });
+      } else {
+        loadUserDirectory(function () { openFromFireExtinguisherRound({ roundId: fromFeRound }); });
       }
       return;
     }

@@ -59,7 +59,7 @@
   @media (max-width: 480px) { .row2 { grid-template-columns: 1fr; } }
   .unit-list { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 18px; }
   .unit-row {
-    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px; flex-wrap: wrap;
     border-bottom: 1px solid var(--border); font-size: 13px;
   }
   .unit-row:last-child { border-bottom: none; }
@@ -67,6 +67,20 @@
   .unit-row .ucode { font-weight: 700; color: var(--gold-lt); min-width: 130px; }
   .unit-row .uloc { color: var(--text-muted); flex: 1; }
   .unit-row .utag { font-size: 11px; color: var(--grn); font-weight: 700; }
+  /* Rev.110 (Issam, voice, 2026-12-01) — per-unit "Any Issues Found?"
+     toggle, same OK-default idea as the desktop checklist: No Issue is
+     the default, and ticking Issue Found opens a required note. A unit
+     reported here feeds the same round the desktop side uses, via
+     Finding Status, so the supplier's own findings show up in the
+     coordinator's Close Round summary exactly like a desktop entry. */
+  .u-issue { width: 100%; margin-top: 6px; }
+  .u-issue-toggle { display: inline-flex; border-radius: 7px; overflow: hidden; border: 1px solid var(--border); }
+  .u-issue-btn { padding: 5px 13px; font-size: 11px; font-weight: 700; border: none; cursor: pointer;
+    background: var(--bg3); color: var(--text-muted); font-family: inherit; }
+  .u-issue-btn.u-issue-no-active { background: var(--grn); color: #06231a; }
+  .u-issue-btn.u-issue-yes-active { background: var(--red); color: #2a0a07; }
+  .u-issue-note { width: 100%; margin-top: 6px; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--red);
+    background: var(--bg3); color: var(--text); font-family: inherit; font-size: 12px; min-height: 44px; resize: vertical; }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; width: 100%;
     background: var(--gold); color: #0D1B35; border: none; border-radius: 8px;
@@ -277,12 +291,42 @@ function renderForm(){
       return '<div class="unit-row done"><span class="ucode">' + esc(u.code) + '</span>' +
         '<span class="uloc">' + esc(u.loc) + '</span><span class="utag">✓ already recorded</span></div>';
     }
+    var issueFound = !!u.issueFound;
     return '<div class="unit-row">' +
       '<input type="checkbox" class="u-cb" data-idx="' + idx + '" checked>' +
       '<span class="ucode">' + esc(u.code) + '</span>' +
       '<span class="uloc">' + esc(u.loc) + (u.agent ? ' — ' + esc(u.agent) : '') + (u.capacity ? ' ' + esc(u.capacity) : '') + '</span>' +
+      '<div class="u-issue">' +
+        '<div class="u-issue-toggle">' +
+          '<button type="button" class="u-issue-btn'+(!issueFound?' u-issue-no-active':'')+'" data-issue-btn="'+idx+'" data-val="no">No Issue</button>' +
+          '<button type="button" class="u-issue-btn'+(issueFound?' u-issue-yes-active':'')+'" data-issue-btn="'+idx+'" data-val="yes">Issue Found</button>' +
+        '</div>' +
+        '<textarea class="u-issue-note" data-issue-note="'+idx+'" placeholder="What did you find?" ' +
+          'style="display:'+(issueFound?'block':'none')+'">' + esc(u.issueNote||'') + '</textarea>' +
+      '</div>' +
       '</div>';
   }).join('');
+
+  document.querySelectorAll('[data-issue-btn]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var idx = parseInt(btn.getAttribute('data-issue-btn'), 10);
+      var isYes = btn.getAttribute('data-val') === 'yes';
+      _batch.units[idx].issueFound = isYes;
+      var row = btn.closest('.u-issue');
+      row.querySelectorAll('[data-issue-btn]').forEach(function(b){
+        b.classList.remove('u-issue-no-active','u-issue-yes-active');
+      });
+      btn.classList.add(isYes ? 'u-issue-yes-active' : 'u-issue-no-active');
+      var note = row.querySelector('.u-issue-note');
+      if (note) note.style.display = isYes ? 'block' : 'none';
+    });
+  });
+  document.querySelectorAll('[data-issue-note]').forEach(function(ta){
+    ta.addEventListener('input', function(){
+      var idx = parseInt(ta.getAttribute('data-issue-note'), 10);
+      _batch.units[idx].issueNote = ta.value;
+    });
+  });
 }
 
 function saveResults(){
@@ -303,12 +347,30 @@ function saveResults(){
     msgEl.className = 'msg err';
     return;
   }
+  // Rev.110 (Issam, voice, 2026-12-01) — a unit marked "Issue Found"
+  // needs its note before saving, same rule as the desktop checklist.
+  var missingNote = idxs.find(function(idx){
+    var u = _batch.units[idx];
+    return u.issueFound && !String(u.issueNote||'').trim();
+  });
+  if (missingNote !== undefined){
+    msgEl.textContent = 'Please describe the issue found on ' + _batch.units[missingNote].code + ' before saving.';
+    msgEl.className = 'msg err';
+    return;
+  }
   var btn = document.getElementById('save-btn');
   btn.disabled = true; btn.textContent = 'Saving…';
   var updates = idxs.map(function(idx){
     var u = _batch.units[idx];
     var fields = { 'Return Date': retDate, 'Expire Date': expDate };
     if (notes) fields['Notes'] = notes;
+    // A reported issue only ever turns Finding Status ON — it never
+    // clears a finding already set when the unit was sent out, and a
+    // "No Issue" tick here is simply left out of the update entirely.
+    if (u.issueFound){
+      fields['Finding Status'] = 'Open';
+      fields['Supplier Finding Note'] = String(u.issueNote||'').trim();
+    }
     return postJSON('update', { tab: 'fe_service_log', idCol: 'Service ID', id: u.serviceId }, fields);
   });
   Promise.all(updates).then(function(results){
