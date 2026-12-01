@@ -869,8 +869,48 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // the "Finding" badge column below.
     var findingIdx = -1;
     if (cfg.checkFields) findingIdx = colIdx(data.headers, 'Finding Status');
-    var hiddenIdxs = [findingIdx].filter(function(i){ return i > -1; });
     var showFinding = !!cfg.checkFields;
+
+    // Rev.122 (Issam, voice, 2026-12-01) — computed "Action ID" column
+    // for Monthly Inspection and Annual Service: Issam escalated a round
+    // (Close Round) and, back in the log, had no way to see which Action
+    // that round's findings landed in — the Action Reference only ever
+    // lives on the fe_rounds row, not on each unit's own inspection row.
+    // This looks each row's Round ID up in fe_rounds (already cached by
+    // loadRounds()) and shows that round's Action Reference if any; a
+    // row escalated on its own (outside a round, via the ⚡ button) still
+    // shows ITS OWN Action Reference column first, same as before. Either
+    // way it's a live link straight to that Action via the existing
+    // action-register.html?capa= deep link (capa-wizard.js initWizardPage).
+    var showActionId = !!cfg.roundIdField;
+    var rowActionRefIdx = showActionId ? colIdx(data.headers, 'Action Reference') : -1;
+    var rowRoundIdIdx = showActionId ? colIdx(data.headers, cfg.roundIdField) : -1;
+    var roundActionByRoundId = {};
+    if (showActionId){
+      var rdata2 = _cache['rounds'];
+      if (rdata2 && rdata2.headers && rdata2.rows){
+        var rrIdIdx = colIdx(rdata2.headers, 'Round ID');
+        var rrArIdx = colIdx(rdata2.headers, 'Action Reference');
+        if (rrIdIdx > -1 && rrArIdx > -1){
+          rdata2.rows.forEach(function(rr){
+            var rid = String(rr[rrIdIdx]||'').trim();
+            var ar = String(rr[rrArIdx]||'').trim();
+            if (rid && ar) roundActionByRoundId[rid] = ar;
+          });
+        }
+      }
+    }
+    function actionIdForRow(row){
+      if (!showActionId) return '';
+      var own = rowActionRefIdx>-1 ? String(row[rowActionRefIdx]||'').trim() : '';
+      if (own) return own;
+      var rid = rowRoundIdIdx>-1 ? String(row[rowRoundIdIdx]||'').trim() : '';
+      return rid ? (roundActionByRoundId[rid] || '') : '';
+    }
+    // The raw "Action Reference" cell is now redundant once the Action ID
+    // link column exists — hidden the same way Finding Status is hidden
+    // in favour of the computed "Finding" badge above.
+    var hiddenIdxs = [findingIdx, (showActionId ? rowActionRefIdx : -1)].filter(function(i){ return i > -1; });
 
     var wide = data.headers.length > 8;
     var html = '<div class="tbl-wrap"><table class="tbl-stripe' + (wide?' tbl-compact':'') + '">';
@@ -881,11 +921,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     });
     if (showAssigned) html += '<th>Assigned Units</th>';
     if (showFinding) html += '<th>Finding</th>';
+    if (showActionId) html += '<th>Action ID</th>';
     if (showActions) html += '<th>Actions</th>';
     html += '</tr></thead><tbody>';
 
     if (!visibleRows.length){
-      var colspan = data.headers.length - (statusIdx>-1?1:0) - hiddenIdxs.length + (showAssigned?1:0) + (showFinding?1:0) + (showActions?1:0);
+      var colspan = data.headers.length - (statusIdx>-1?1:0) - hiddenIdxs.length + (showAssigned?1:0) + (showFinding?1:0) + (showActionId?1:0) + (showActions?1:0);
       html += '<tr><td colspan="'+colspan+'"><div class="empty-state"><strong>No matching records</strong>Try a different search or clear the filter.</div></td></tr>';
     } else {
       visibleRows.forEach(function(row){
@@ -907,6 +948,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
             : fv === 'Escalated' ? '<span class="nb nb-gold">→ Escalated</span>'
             : '<span class="nb nb-grn">OK</span>';
           html += '<td>' + fBadge + '</td>';
+        }
+        if (showActionId){
+          var actId = actionIdForRow(row);
+          html += '<td>' + (actId
+            ? '<a href="action-register.html?capa=' + encodeURIComponent(actId) + '" target="_blank">' + formatCell(actId) + '</a>'
+            : '<span style="opacity:.4">—</span>') + '</td>';
         }
         if (showActions){
           var idValEsc2 = String(idVal).replace(/'/g,"\\'");
@@ -1964,12 +2011,22 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       '<style>' +
       '@page{ size:auto; margin:8mm; }' +
       'body{ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; margin:0; }' +
-      '.grid{ display:flex; flex-wrap:wrap; gap:4mm; }' +
-      '.label{ width:' + mm + 'mm; height:' + mm + 'mm; border:0.3mm dashed #999; box-sizing:border-box; ' +
+      // Rev.122 (Issam, voice, 2026-12-01) — FIX: labels were overlapping /
+      // touching so the QR codes couldn't be told apart. Cause: the QR
+      // library always draws its canvas/img at a fixed 300x300 PIXEL size,
+      // far larger than the .qr box's mm size at print resolution, so it
+      // was spilling out of its own label and over the neighbour. Fix
+      // below pins the canvas/img to 100% of its box so it can never
+      // exceed it, lays labels out two-per-row (left/right) with a wide
+      // explicit gap and a solid border so each pair is clearly separated,
+      // and clips any residual overflow with overflow:hidden.
+      '.grid{ display:grid; grid-template-columns:repeat(2, ' + mm + 'mm); column-gap:12mm; row-gap:8mm; justify-content:start; }' +
+      '.label{ width:' + mm + 'mm; height:' + mm + 'mm; border:0.6mm solid #999; border-radius:2mm; box-sizing:border-box; overflow:hidden; ' +
         'display:flex; flex-direction:column; align-items:center; justify-content:center; padding:2mm; page-break-inside:avoid; }' +
-      '.label .qr{ width:' + Math.round(mm*0.62) + 'mm; height:' + Math.round(mm*0.62) + 'mm; }' +
-      '.label .code{ font-weight:700; font-size:' + Math.max(8, Math.round(mm*0.16)) + 'pt; margin-top:1mm; text-align:center; }' +
-      '.label .locc{ font-size:' + Math.max(6, Math.round(mm*0.1)) + 'pt; color:#555; text-align:center; }' +
+      '.label .qr{ width:' + Math.round(mm*0.62) + 'mm; height:' + Math.round(mm*0.62) + 'mm; overflow:hidden; display:flex; align-items:center; justify-content:center; }' +
+      '.label .qr img, .label .qr canvas, .label .qr table{ width:100% !important; height:100% !important; max-width:100%; max-height:100%; display:block; }' +
+      '.label .code{ font-weight:700; font-size:' + Math.max(8, Math.round(mm*0.16)) + 'pt; margin-top:1.5mm; text-align:center; letter-spacing:0.3pt; }' +
+      '.label .locc{ font-size:' + Math.max(6, Math.round(mm*0.1)) + 'pt; color:#555; text-align:center; margin-top:0.5mm; }' +
       '.toolbar{ padding:4mm; } .toolbar button{ padding:6px 14px; font-size:13px; cursor:pointer; }' +
       '@media print{ .toolbar{ display:none; } }' +
       '</style></head><body>' +

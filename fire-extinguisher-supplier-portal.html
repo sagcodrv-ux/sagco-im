@@ -97,6 +97,28 @@
   .loading { text-align: center; padding: 40px 20px; color: var(--text-muted); }
   .footer { text-align: center; margin-top: 28px; font-size: 11px; color: var(--text-dim); }
   .hidden { display: none !important; }
+  /* Rev.111 (Issam, voice, 2026-12-01) — Annual Service round, supplier
+     side: same Start/Close Round concept as the IMS Coordinator's own
+     Monthly Inspection and Annual Service tabs, so a visit's units are
+     grouped under one Round ID and the coordinator can review/escalate
+     it the same way. The supplier starts it here, works through the
+     unit list, and closes it themselves with a summary shown first —
+     the coordinator can also close it from their side if it's left
+     open (same fe_rounds row, either side can update it). */
+  .round-banner {
+    background: var(--bg3); border: 1px solid var(--border-gold); border-radius: 10px;
+    padding: 14px 16px; margin-bottom: 18px; font-size: 13px;
+  }
+  .round-banner .rb-title { font-weight: 700; color: var(--gold-lt); margin-bottom: 4px; }
+  .round-banner .rb-sub { color: var(--text-muted); font-size: 12px; }
+  .round-banner .rb-none { color: var(--text-muted); margin-bottom: 10px; }
+  .btn-outline {
+    display: inline-flex; align-items: center; justify-content: center; width: 100%;
+    background: transparent; color: var(--gold-lt); border: 1px solid var(--border-gold); border-radius: 8px;
+    padding: 10px 18px; font-size: 13px; font-weight: 700; cursor: pointer; margin-top: 8px; font-family: inherit;
+  }
+  .btn-outline:hover { background: rgba(201,168,76,.08); }
+  .btn-outline:disabled { opacity: .55; cursor: not-allowed; }
 </style>
 </head>
 <body>
@@ -130,6 +152,8 @@
   <div id="state-form" class="card hidden">
     <h2>Record Service Results</h2>
     <p class="sub">Enter the return date and new expiry for the units below, then tick off each one that was serviced and returned.</p>
+
+    <div class="round-banner" id="round-banner"></div>
 
     <div class="batch-info" id="batch-summary"></div>
 
@@ -191,6 +215,185 @@ function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace
 function todayStr(){ return new Date().toISOString().slice(0,10); }
 
 var _batch = null; // {supplierName, expiryDate, units:[{serviceId, code, loc, agent, capacity, done}]}
+var _activeRound = null; // {roundId, startedBy, startedDate} — this visit's Annual Service round, or null
+
+/* ── Annual Service round, supplier side (Rev.111, Issam, voice,
+   2026-12-01) — the same fe_rounds sheet and Round ID scheme the
+   coordinator's own Monthly Inspection / Annual Service tabs use
+   (fire-extinguisher-log.html), so Start Round here, Close Round
+   there, and the Round Detail / Create Action hand-off all work on
+   the identical row regardless of which side started or closed it. */
+function findActiveServiceRound(data){
+  if (!data || !data.headers || !data.rows) return null;
+  var ridIdx = colIdx(data.headers, 'Round ID'), regIdx = colIdx(data.headers, 'Register'),
+      statIdx = colIdx(data.headers, 'Status'), byIdx = colIdx(data.headers, 'Started By'),
+      dateIdx = colIdx(data.headers, 'Started Date');
+  var found = null;
+  data.rows.forEach(function(r){
+    if (found) return;
+    var reg = regIdx > -1 ? String(r[regIdx] || '').trim() : '';
+    var status = statIdx > -1 ? String(r[statIdx] || '').trim() : '';
+    if (reg === 'Service' && status === 'In Progress'){
+      found = {
+        roundId: ridIdx > -1 ? String(r[ridIdx] || '').trim() : '',
+        startedBy: byIdx > -1 ? String(r[byIdx] || '').trim() : '',
+        startedDate: dateIdx > -1 ? String(r[dateIdx] || '').trim() : ''
+      };
+    }
+  });
+  return found;
+}
+function genServiceRoundId(data, period){
+  var full = 'FE-R-' + period + '-';
+  var maxN = 0;
+  if (data && data.headers && data.rows){
+    var idIdx = colIdx(data.headers, 'Round ID');
+    if (idIdx > -1){
+      data.rows.forEach(function(r){
+        var v = String(r[idIdx] || '').trim();
+        if (v.indexOf(full) !== 0) return;
+        var n = parseInt(v.slice(full.length), 10);
+        if (!isNaN(n) && n > maxN) maxN = n;
+      });
+    }
+  }
+  var numStr = String(maxN + 1);
+  while (numStr.length < 3) numStr = '0' + numStr;
+  return full + numStr;
+}
+function loadActiveRound(){
+  return fetchTab('fe_rounds').then(function(data){
+    _activeRound = findActiveServiceRound(data);
+  });
+}
+function renderRoundBanner(){
+  var el = document.getElementById('round-banner');
+  if (!el) return;
+  if (!_activeRound){
+    el.innerHTML =
+      '<div class="rb-none">No round in progress for this visit yet — press Start Round, then record units below.</div>' +
+      '<button type="button" class="btn-outline" id="rb-start-btn" onclick="startSupplierRound()">▶ Start Round</button>';
+  } else {
+    el.innerHTML =
+      '<div class="rb-title">Round ' + esc(_activeRound.roundId) + ' — in progress</div>' +
+      '<div class="rb-sub">Started ' + esc(_activeRound.startedDate || '') + ' by ' + esc(_activeRound.startedBy || 'you') + '</div>' +
+      '<button type="button" class="btn-outline" id="rb-close-btn" onclick="closeSupplierRound()">⏹ Close Round</button>';
+  }
+}
+function startSupplierRound(){
+  var btn = document.getElementById('rb-start-btn');
+  if (btn){ btn.disabled = true; btn.textContent = 'Starting…'; }
+  // Same fix as the coordinator's own startRound() (Rev.118 there):
+  // re-read FE Rounds fresh immediately before computing the next ID,
+  // so a supplier tab and the coordinator starting at the same moment
+  // can't both compute the same "next" number.
+  fetchTab('fe_rounds').then(function(data){
+    var already = findActiveServiceRound(data);
+    if (already){ _activeRound = already; renderForm(); return; } // someone else just started one
+    var period = String(new Date().getFullYear());
+    var roundId = genServiceRoundId(data, period);
+    var row = {
+      'Round ID': roundId, 'Register': 'Service', 'Status': 'In Progress',
+      'Started By': (_batch && _batch.supplierName) || 'Supplier', 'Started Date': todayStr()
+    };
+    return postJSON('write', {tab: 'fe_rounds'}, [row]).then(function(res){
+      if (res && res.status === 'error'){
+        alert('Could not start the round: ' + (res.message || 'unknown error'));
+        if (btn){ btn.disabled = false; btn.textContent = '▶ Start Round'; }
+        return;
+      }
+      return fetchTab('fe_rounds').then(function(rdata){
+        var ridIdx = colIdx(rdata.headers, 'Round ID');
+        var matches = rdata.rows.filter(function(r){ return String(r[ridIdx] || '').trim() === roundId; });
+        if (matches.length > 1){
+          alert('Round ID ' + roundId + ' was created twice at the same moment (likely two people starting a visit together). Please tell the IMS Coordinator.');
+        }
+        _activeRound = findActiveServiceRound(rdata);
+        renderForm();
+      });
+    });
+  }).catch(function(){
+    alert('Could not start the round — check your connection and try again.');
+    if (btn){ btn.disabled = false; btn.textContent = '▶ Start Round'; }
+  });
+}
+function closeSupplierRound(){
+  if (!_activeRound) return;
+  var btn = document.getElementById('rb-close-btn');
+  if (btn){ btn.disabled = true; btn.textContent = 'Checking…'; }
+  var roundId = _activeRound.roundId;
+  fetchTab('fe_service_log').then(function(data){
+    var batchIdx = colIdx(data.headers, 'Batch ID'), svcIdIdx = colIdx(data.headers, 'Service ID'),
+        codeIdx = colIdx(data.headers, 'FE Code'), findIdx = colIdx(data.headers, 'Finding Status'),
+        noteIdx = colIdx(data.headers, 'Supplier Finding Note'), statIdx = colIdx(data.headers, 'Record Status');
+    var rows = (data.rows || []).filter(function(r){
+      if (statIdx > -1 && String(r[statIdx] || '').trim().toLowerCase() === 'removed') return false;
+      return batchIdx > -1 && String(r[batchIdx] || '').trim() === roundId;
+    });
+    var total = rows.length;
+    var openRows = rows.filter(function(r){ return findIdx > -1 && String(r[findIdx] || '').trim() === 'Open'; });
+    var escalatedAlready = rows.filter(function(r){ return findIdx > -1 && String(r[findIdx] || '').trim() === 'Escalated'; });
+    var defectiveCount = openRows.length + escalatedAlready.length;
+    var okCount = total - defectiveCount;
+    var lines = ['Round ' + roundId, total + ' unit(s) recorded: ' + okCount + ' OK, ' + defectiveCount + ' with findings.'];
+    if (openRows.length || escalatedAlready.length){
+      lines.push('');
+      lines.push('Findings:');
+      openRows.concat(escalatedAlready).forEach(function(r){
+        lines.push('• ' + (codeIdx > -1 ? r[codeIdx] : '') + ' — ' + (noteIdx > -1 ? r[noteIdx] : ''));
+      });
+    }
+    lines.push('');
+    lines.push('Close this round now?');
+    var proceed = window.confirm(lines.join('\n'));
+    if (!proceed){
+      if (btn){ btn.disabled = false; btn.textContent = '⏹ Close Round'; }
+      return;
+    }
+    if (btn){ btn.disabled = true; btn.textContent = 'Closing…'; }
+    var escalatePromises = openRows.map(function(r){
+      var sid = svcIdIdx > -1 ? r[svcIdIdx] : '';
+      return postJSON('update', {tab: 'fe_service_log', idCol: 'Service ID', id: sid}, {'Finding Status': 'Escalated'});
+    });
+    Promise.all(escalatePromises).then(function(results){
+      var failed = results.find(function(r){ return r && r.status === 'error'; });
+      if (failed){
+        alert('Could not mark the findings Escalated: ' + (failed.message || 'unknown error') + '\n\nThe round was NOT closed — please tell the IMS Coordinator.');
+        if (btn){ btn.disabled = false; btn.textContent = '⏹ Close Round'; }
+        return Promise.reject('handled');
+      }
+      var roundUpdates = {
+        'Status': defectiveCount ? 'Escalated' : 'Closed',
+        'Closed Date': todayStr(),
+        'Units Checked': String(total),
+        'Units OK': String(okCount),
+        'Units Defective': String(defectiveCount)
+      };
+      return postJSON('update', {tab: 'fe_rounds', idCol: 'Round ID', id: roundId}, roundUpdates);
+    }).then(function(res){
+      if (res && res.status === 'error'){
+        alert('Could not close the round: ' + (res.message || 'unknown error') + '\n\nAny findings were still marked Escalated — the round itself was NOT closed. Please tell the IMS Coordinator.');
+        if (btn){ btn.disabled = false; btn.textContent = '⏹ Close Round'; }
+        return Promise.reject('handled');
+      }
+      _activeRound = null;
+      var remaining = _batch ? _batch.units.filter(function(u){ return !u.done; }).length : 0;
+      if (remaining === 0){
+        showState('state-complete');
+        return;
+      }
+      renderForm();
+      var msgEl = document.getElementById('form-msg');
+      msgEl.textContent = 'Round closed — thank you. ' + total + ' unit(s) recorded (' + okCount + ' OK, ' + defectiveCount + ' with findings).';
+      msgEl.className = 'msg ok';
+    }).catch(function(err){
+      if (err !== 'handled') alert('Could not close the round — check your connection.');
+    });
+  }).catch(function(){
+    if (btn){ btn.disabled = false; btn.textContent = '⏹ Close Round'; }
+    alert('Could not check the round — check your connection and try again.');
+  });
+}
 
 function init(){
   if (!TOKEN){
@@ -272,12 +475,22 @@ function loadUnits(serviceIds, supplierName, expiry){
       return;
     }
     _batch = { supplierName: supplierName, expiryDate: expiry, units: units };
-    renderForm();
-    showState('state-form');
+    loadActiveRound().then(function(){
+      renderForm();
+      showState('state-form');
+    });
   });
 }
 
 function renderForm(){
+  renderRoundBanner();
+  // Rev.111 (Issam, voice, 2026-12-01) — results can't be saved until the
+  // supplier has pressed Start Round: Save stays disabled, and saveResults()
+  // itself refuses too (defensive, in case the button is re-enabled some
+  // other way), same "ask first, never silently proceed" pattern as the
+  // rest of the round workflow.
+  var saveBtn = document.getElementById('save-btn');
+  if (saveBtn) saveBtn.disabled = !_activeRound;
   var openCount = _batch.units.filter(function(u){ return !u.done; }).length;
   document.getElementById('batch-summary').innerHTML =
     '<div class="row"><span class="label">Supplier</span><span class="value">' + esc(_batch.supplierName || '—') + '</span></div>' +
@@ -335,6 +548,11 @@ function saveResults(){
   var notes = document.getElementById('f-notes').value.trim();
   var msgEl = document.getElementById('form-msg');
   msgEl.className = 'msg';
+  if (!_activeRound){
+    msgEl.textContent = 'Please press Start Round above before recording results.';
+    msgEl.className = 'msg err';
+    return;
+  }
   if (!retDate || !expDate){
     msgEl.textContent = 'Both Return Date and New Expiry Date are required.';
     msgEl.className = 'msg err';
@@ -362,7 +580,11 @@ function saveResults(){
   btn.disabled = true; btn.textContent = 'Saving…';
   var updates = idxs.map(function(idx){
     var u = _batch.units[idx];
-    var fields = { 'Return Date': retDate, 'Expire Date': expDate };
+    // Batch ID stamps this unit with the round the supplier is working
+    // through — same column the coordinator's own Annual Service tab
+    // uses (cfg.roundIdField = 'Batch ID'), so Round Detail / Close
+    // Round on either side sees the identical set of units.
+    var fields = { 'Return Date': retDate, 'Expire Date': expDate, 'Batch ID': _activeRound.roundId };
     if (notes) fields['Notes'] = notes;
     // A reported issue only ever turns Finding Status ON — it never
     // clears a finding already set when the unit was sent out, and a
@@ -383,14 +605,21 @@ function saveResults(){
     }
     idxs.forEach(function(idx){ _batch.units[idx].done = true; });
     var remaining = _batch.units.filter(function(u){ return !u.done; }).length;
-    if (remaining === 0){
+    // Rev.111 (Issam, voice, 2026-12-01) — a round still open takes
+    // priority over the "all recorded" card: finishing the last unit
+    // doesn't mean the VISIT is finished — the supplier still needs to
+    // press Close Round above so the coordinator sees a proper summary,
+    // not an open round with no Closed Date.
+    if (remaining === 0 && !_activeRound){
       showState('state-complete');
       return;
     }
     renderForm();
-    msgEl.textContent = 'Saved. ' + remaining + ' unit(s) still remaining in this batch.';
+    msgEl.textContent = remaining === 0
+      ? 'All units in this link are recorded. Press Close Round above to finish this visit.'
+      : 'Saved. ' + remaining + ' unit(s) still remaining in this batch.';
     msgEl.className = 'msg ok';
-    btn.disabled = false; btn.textContent = 'Save Results for Ticked Units';
+    btn.disabled = (remaining === 0); btn.textContent = 'Save Results for Ticked Units';
   }).catch(function(){
     msgEl.textContent = 'Could not save — check your connection and try again.';
     msgEl.className = 'msg err';
