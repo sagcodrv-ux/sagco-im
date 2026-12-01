@@ -1814,45 +1814,109 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     });
     return out.sort(function(a,b){ return b.deliveryDate.localeCompare(a.deliveryDate); });
   }
+  // Rev.123 (Issam, voice, 2026-12-01) — BUG/DESIGN FIX: the link used to
+  // offer only units already sent OUT for repair/refill (Delivery Date
+  // set, no Return Date). That's wrong for what this link is actually
+  // for: a third-party ANNUAL SERVICE INSPECTOR who visits and checks
+  // units on site — they were never "sent out" anywhere, they're active
+  // units in place. Issam, voice, 2026-12-01: "no need to highlight the
+  // one for repair and refill... focus on the third party only, that
+  // they will check the annual inspection" — so the repair/refill idea
+  // is dropped entirely, not offered as a second option. The list now
+  // offers every active unit (same exclusions as the progress board:
+  // not Removed, not already in Spare Storage / Out for Repair / Out
+  // for Refill), with a filter box since this list can be long.
+  function getActiveUnitsForSupplierLink(){
+    var m = _cache['master'];
+    var out = [];
+    if (!m || !m.headers || !m.rows) return out;
+    var statusIdx = colIdx(m.headers, STATUS_COL);
+    var codeIdx = colIdx(m.headers, 'FE Code');
+    var locIdx = colIdx(m.headers, 'Current Location');
+    var plantIdx = colIdx(m.headers, 'Plant');
+    var unitIdx = colIdx(m.headers, 'Unit');
+    m.rows.forEach(function(r){
+      var status = statusIdx>-1 ? String(r[statusIdx]||'').trim() : '';
+      if (status.toLowerCase() === 'removed') return;
+      if (EXCLUDE_FROM_PENDING_LISTS.indexOf(status) > -1) return;
+      var code = codeIdx>-1 ? String(r[codeIdx]||'').trim() : '';
+      if (!code) return;
+      out.push({
+        code: code,
+        loc: locIdx>-1 ? String(r[locIdx]||'').trim() : '',
+        plant: plantIdx>-1 ? String(r[plantIdx]||'').trim() : '',
+        unit: unitIdx>-1 ? String(r[unitIdx]||'').trim() : ''
+      });
+    });
+    out.sort(function(a,b){ return a.code < b.code ? -1 : (a.code > b.code ? 1 : 0); });
+    return out;
+  }
   function openSupplierLinkModal(){
     var root = document.getElementById('fe-modal-root');
-    var units = getOpenServiceUnits();
+    var units = getActiveUnitsForSupplierLink();
     var rowsHtml = units.map(function(u){
-      return '<label style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px">' +
-        '<input type="checkbox" class="fe-sl-unit-cb" value="'+esc(u.serviceId)+'" checked>' +
-        esc(u.code) + ' <span style="opacity:.6">(sent '+esc(u.deliveryDate)+')</span></label>';
+      var search = (u.code + ' ' + u.loc + ' ' + u.plant + ' ' + u.unit).toLowerCase();
+      return '<label class="fe-sl-row" data-search="'+esc(search)+'" style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px">' +
+        '<input type="checkbox" class="fe-sl-unit-cb" value="'+esc(u.code)+'">' +
+        esc(u.code) + (u.loc ? ' <span style="opacity:.6">— '+esc(u.loc)+'</span>' : '') + '</label>';
     }).join('');
     root.innerHTML = '<div class="fe-modal-bg" id="fe-sl-bg"><div class="fe-modal" style="width:520px;max-width:95vw">' +
-      '<h3>Generate Supplier Link</h3>' +
+      '<h3>Generate Supplier Link — Annual Service (Third-Party)</h3>' +
       (units.length ? (
-        '<div class="fe-field"><label>Units currently out for service — tick which this supplier is handling</label>' +
-        '<div style="max-height:180px;overflow-y:auto;border:1px solid var(--fdw-border);border-radius:6px;padding:4px 10px">'+rowsHtml+'</div></div>' +
+        '<div class="fe-field"><label>Active units — tick which ones this inspector will check</label>' +
+        '<input type="text" id="fe-sl-filter" placeholder="Filter by code or location…" style="margin-bottom:6px;width:100%">' +
+        '<div style="margin-bottom:6px"><button type="button" class="fe-btn fe-btn-cancel" id="fe-sl-all" style="padding:4px 10px;font-size:11px">Select Visible</button> ' +
+        '<button type="button" class="fe-btn fe-btn-cancel" id="fe-sl-none" style="padding:4px 10px;font-size:11px">Clear</button></div>' +
+        '<div id="fe-sl-list" style="max-height:220px;overflow-y:auto;border:1px solid var(--fdw-border);border-radius:6px;padding:4px 10px">'+rowsHtml+'</div></div>' +
         '<div class="fe-field"><label>Supplier Name</label><input type="text" id="fe-sl-supplier" placeholder="e.g. Al-Rashid Fire Safety Services"></div>' +
         '<div class="fe-field"><label>Link valid for (days)</label><input type="number" id="fe-sl-days" value="14" min="1" max="90"></div>' +
-        '<div class="fe-note">The link lets the supplier record Return Date and New Expiry for just the ticked units. It stops working after it expires, or immediately if you revoke it from Manage Supplier Links.</div>' +
+        '<div class="fe-note">The inspector opens this link, presses Start Round, checks each ticked unit on site (No Issue / Issue Found), and presses Close Round when done. It stops working after it expires, or immediately if you revoke it from Manage Supplier Links.</div>' +
         '<div id="fe-sl-result"></div>' +
         '<div class="fe-modal-actions"><button class="fe-btn fe-btn-cancel" id="fe-sl-cancel">Close</button>' +
         '<button class="fe-btn fe-btn-add" id="fe-sl-gen">Generate Link</button></div>'
-      ) : '<div class="empty-state"><strong>No units currently out for service.</strong> Send a unit out first, with "+ Add Record" (fill in Delivery Date, leave Return Date blank).</div>' +
+      ) : '<div class="empty-state"><strong>No active units found.</strong></div>' +
         '<div class="fe-modal-actions"><button class="fe-btn fe-btn-cancel" id="fe-sl-cancel">Close</button></div>') +
       '</div></div>';
     document.getElementById('fe-sl-cancel').onclick = function(){ root.innerHTML=''; };
     document.getElementById('fe-sl-bg').onclick = function(e){ if (e.target.id==='fe-sl-bg') root.innerHTML=''; };
+    var filterEl = document.getElementById('fe-sl-filter');
+    if (filterEl) filterEl.oninput = function(){
+      var q = filterEl.value.trim().toLowerCase();
+      document.querySelectorAll('.fe-sl-row').forEach(function(row){
+        row.style.display = (!q || row.getAttribute('data-search').indexOf(q) > -1) ? '' : 'none';
+      });
+    };
+    var allBtn = document.getElementById('fe-sl-all');
+    if (allBtn) allBtn.onclick = function(){
+      document.querySelectorAll('.fe-sl-row').forEach(function(row){
+        if (row.style.display !== 'none') row.querySelector('.fe-sl-unit-cb').checked = true;
+      });
+    };
+    var noneBtn = document.getElementById('fe-sl-none');
+    if (noneBtn) noneBtn.onclick = function(){
+      document.querySelectorAll('.fe-sl-unit-cb').forEach(function(cb){ cb.checked = false; });
+    };
     var genBtn = document.getElementById('fe-sl-gen');
     if (genBtn) genBtn.onclick = saveSupplierLink;
   }
   function saveSupplierLink(){
-    var ids = [];
-    document.querySelectorAll('.fe-sl-unit-cb:checked').forEach(function(cb){ if (cb.value) ids.push(cb.value); });
+    var codes = [];
+    document.querySelectorAll('.fe-sl-unit-cb:checked').forEach(function(cb){ if (cb.value) codes.push(cb.value); });
     var supplier = document.getElementById('fe-sl-supplier').value.trim();
     var days = parseInt(document.getElementById('fe-sl-days').value, 10) || 14;
-    if (!ids.length){ alert('Tick at least one unit.'); return; }
+    if (!codes.length){ alert('Tick at least one unit.'); return; }
     if (!supplier){ alert('Supplier Name is required.'); return; }
     var token = generateToken();
     var created = new Date();
     var expiry = new Date(created.getTime() + days*24*60*60*1000);
+    // Rev.123 — the 'Service IDs' column (name kept as-is so no sheet
+    // schema change is needed) now holds FE CODES, not existing Service
+    // ID row ids: the inspector is checking active units directly, not
+    // returning pre-existing out-for-service rows, so there's no
+    // existing Service ID to reference yet — see
+    // fire-extinguisher-supplier-portal.html's loadUnits().
     var rec = {
-      'Token': token, 'Service IDs': ids.join(','), 'Supplier Name': supplier,
+      'Token': token, 'Service IDs': codes.join(','), 'Supplier Name': supplier,
       'Created Date': created.toISOString().slice(0,10),
       'Expiry Date': expiry.toISOString().slice(0,10),
       'Status': 'Active'

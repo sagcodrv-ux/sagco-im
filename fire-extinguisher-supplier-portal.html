@@ -151,7 +151,7 @@
   <!-- Main form -->
   <div id="state-form" class="card hidden">
     <h2>Record Service Results</h2>
-    <p class="sub">Enter the return date and new expiry for the units below, then tick off each one that was serviced and returned.</p>
+    <p class="sub">Enter the date checked and the new expiry for the units below, then tick off each one you've checked on site.</p>
 
     <div class="round-banner" id="round-banner"></div>
 
@@ -159,7 +159,7 @@
 
     <div class="row2">
       <div class="field">
-        <label>Return Date <span class="req">*</span></label>
+        <label>Date Checked <span class="req">*</span></label>
         <input type="date" id="f-return-date">
       </div>
       <div class="field">
@@ -403,10 +403,10 @@ function init(){
   }
   fetchTab('fe_service_links').then(function(links){
     var h = links.headers;
-    // Rev.109 (Issam, voice, 2026-12-01) — "Service IDs" (a comma list)
-    // replaces "Batch ID": Annual Service no longer groups units into
-    // batches, so a link is tied to whichever individual rows the
-    // coordinator ticked when generating it.
+    // Rev.123 (Issam, voice, 2026-12-01) — "Service IDs" is read here as
+    // a comma list of FE CODES (third-party annual-service inspector),
+    // not ids of pre-existing fe_service_log rows — see loadUnits().
+    // Column name kept as-is so no sheet schema change was needed.
     var tokIdx = colIdx(h, 'Token'), idsIdx = colIdx(h, 'Service IDs'), supIdx = colIdx(h, 'Supplier Name'),
         expIdx = colIdx(h, 'Expiry Date'), statIdx = colIdx(h, 'Status');
     if (tokIdx < 0){
@@ -432,50 +432,66 @@ function init(){
       showState('state-error');
       return;
     }
-    var serviceIds = (idsIdx > -1 ? String(row[idsIdx] || '') : '').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
+    var codes = (idsIdx > -1 ? String(row[idsIdx] || '') : '').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
     var supplierName = supIdx > -1 ? String(row[supIdx] || '').trim() : '';
-    loadUnits(serviceIds, supplierName, expiry);
+    loadUnits(codes, supplierName, expiry);
   });
 }
 
-function loadUnits(serviceIds, supplierName, expiry){
-  var wanted = {};
-  serviceIds.forEach(function(id){ wanted[id] = true; });
-  Promise.all([fetchTab('fe_service_log'), fetchTab('fe_master')]).then(function(res){
-    var svc = res[0], master = res[1];
-    var sSvcIdIdx = colIdx(svc.headers, 'Service ID'), sCodeIdx = colIdx(svc.headers, 'FE Code'),
-        sRetIdx = colIdx(svc.headers, 'Return Date'),
-        sStatIdx = colIdx(svc.headers, 'Record Status');
-    var mCodeIdx = colIdx(master.headers, 'FE Code'), mLocIdx = colIdx(master.headers, 'Current Location'),
-        mAgentIdx = colIdx(master.headers, 'Agent'), mCapIdx = colIdx(master.headers, 'Capacity');
-    var masterByCode = {};
-    master.rows.forEach(function(r){
-      var c = mCodeIdx > -1 ? String(r[mCodeIdx] || '').trim() : '';
-      if (c) masterByCode[c] = r;
-    });
-    var units = [];
-    svc.rows.forEach(function(r){
-      if (sStatIdx > -1 && String(r[sStatIdx] || '').trim().toLowerCase() === 'removed') return;
-      var svcId = sSvcIdIdx > -1 ? String(r[sSvcIdIdx] || '').trim() : '';
-      if (!svcId || !wanted[svcId]) return;
-      var ret = sRetIdx > -1 ? String(r[sRetIdx] || '').trim() : '';
-      var code = sCodeIdx > -1 ? String(r[sCodeIdx] || '').trim() : '';
-      var mRow = masterByCode[code];
-      units.push({
-        serviceId: svcId,
-        code: code,
-        loc: mRow && mLocIdx > -1 ? mRow[mLocIdx] : '',
-        agent: mRow && mAgentIdx > -1 ? mRow[mAgentIdx] : '',
-        capacity: mRow && mCapIdx > -1 ? mRow[mCapIdx] : '',
-        done: !!ret
+// Rev.123 (Issam, voice, 2026-12-01) — rebuilt for the third-party
+// annual-service inspector: the link's "Service IDs" field now holds
+// FE CODES of active units to check on site (see openSupplierLinkModal
+// in fire-extinguisher-log.html), not ids of pre-existing fe_service_log
+// rows to update — there's nothing to update yet, the inspector creates
+// a fresh service record for each unit they check. "done" (already
+// recorded) is worked out per VISIT (this round), by checking which of
+// these codes already have a row stamped with the active round's Batch
+// ID — not by any Return Date, since nothing was ever "sent out".
+function loadUnits(codes, supplierName, expiry){
+  loadActiveRound().then(function(){
+    var fetches = [fetchTab('fe_master'), _activeRound ? fetchTab('fe_service_log') : Promise.resolve({headers:[],rows:[]})];
+    Promise.all(fetches).then(function(res){
+      var master = res[0], svc = res[1];
+      var mCodeIdx = colIdx(master.headers, 'FE Code'), mLocIdx = colIdx(master.headers, 'Current Location'),
+          mAgentIdx = colIdx(master.headers, 'Agent'), mCapIdx = colIdx(master.headers, 'Capacity'),
+          mStatIdx = colIdx(master.headers, 'Record Status');
+      var masterByCode = {};
+      master.rows.forEach(function(r){
+        var c = mCodeIdx > -1 ? String(r[mCodeIdx] || '').trim() : '';
+        if (c) masterByCode[c] = r;
       });
-    });
-    if (!units.length){
-      showState('state-complete');
-      return;
-    }
-    _batch = { supplierName: supplierName, expiryDate: expiry, units: units };
-    loadActiveRound().then(function(){
+      var doneThisRound = {};
+      if (_activeRound && svc.headers && svc.headers.length){
+        var sBatchIdx = colIdx(svc.headers, 'Batch ID'), sCodeIdx2 = colIdx(svc.headers, 'FE Code'),
+            sStatIdx2 = colIdx(svc.headers, 'Record Status');
+        svc.rows.forEach(function(r){
+          if (sStatIdx2 > -1 && String(r[sStatIdx2] || '').trim().toLowerCase() === 'removed') return;
+          if (sBatchIdx > -1 && String(r[sBatchIdx] || '').trim() === _activeRound.roundId){
+            var c = sCodeIdx2 > -1 ? String(r[sCodeIdx2] || '').trim() : '';
+            if (c) doneThisRound[c] = true;
+          }
+        });
+      }
+      var units = [];
+      codes.forEach(function(code){
+        var mRow = masterByCode[code];
+        // A code no longer in Master, or removed since the link was
+        // generated, has nothing left to check on site — skip it.
+        if (!mRow) return;
+        if (mStatIdx > -1 && String(mRow[mStatIdx] || '').trim().toLowerCase() === 'removed') return;
+        units.push({
+          code: code,
+          loc: mLocIdx > -1 ? mRow[mLocIdx] : '',
+          agent: mAgentIdx > -1 ? mRow[mAgentIdx] : '',
+          capacity: mCapIdx > -1 ? mRow[mCapIdx] : '',
+          done: !!doneThisRound[code]
+        });
+      });
+      if (!units.length){
+        showState('state-complete');
+        return;
+      }
+      _batch = { supplierName: supplierName, expiryDate: expiry, units: units };
       renderForm();
       showState('state-form');
     });
@@ -554,14 +570,14 @@ function saveResults(){
     return;
   }
   if (!retDate || !expDate){
-    msgEl.textContent = 'Both Return Date and New Expiry Date are required.';
+    msgEl.textContent = 'Both Date Checked and New Expiry Date are required.';
     msgEl.className = 'msg err';
     return;
   }
   var idxs = [];
   document.querySelectorAll('.u-cb:checked').forEach(function(cb){ idxs.push(parseInt(cb.getAttribute('data-idx'), 10)); });
   if (!idxs.length){
-    msgEl.textContent = 'Tick at least one unit that was actually serviced and returned.';
+    msgEl.textContent = 'Tick at least one unit that was actually checked.';
     msgEl.className = 'msg err';
     return;
   }
@@ -578,27 +594,36 @@ function saveResults(){
   }
   var btn = document.getElementById('save-btn');
   btn.disabled = true; btn.textContent = 'Saving…';
-  var updates = idxs.map(function(idx){
+  // Rev.123 (Issam, voice, 2026-12-01) — this is now a WRITE, not an
+  // update: the inspector is checking an active unit on site, so there
+  // is no pre-existing fe_service_log row for it yet. One new row per
+  // ticked unit, same fields the desktop "+ Add Record" would set, plus
+  // Batch ID so Round Detail / Close Round on either side (here or the
+  // coordinator's own Annual Service tab) sees the identical set of
+  // units. Delivery Date and Date Checked are the same day — nothing is
+  // physically sent anywhere, the inspector is on site the whole visit.
+  var records = idxs.map(function(idx){
     var u = _batch.units[idx];
-    // Batch ID stamps this unit with the round the supplier is working
-    // through — same column the coordinator's own Annual Service tab
-    // uses (cfg.roundIdField = 'Batch ID'), so Round Detail / Close
-    // Round on either side sees the identical set of units.
-    var fields = { 'Return Date': retDate, 'Expire Date': expDate, 'Batch ID': _activeRound.roundId };
+    var fields = {
+      'Service ID': 'SVC-' + Date.now().toString().slice(-8) + '-' + idx,
+      'FE Code': u.code,
+      'Batch ID': _activeRound.roundId,
+      'Delivery Date': retDate,
+      'Return Date': retDate,
+      'Expire Date': expDate
+    };
     if (notes) fields['Notes'] = notes;
-    // A reported issue only ever turns Finding Status ON — it never
-    // clears a finding already set when the unit was sent out, and a
-    // "No Issue" tick here is simply left out of the update entirely.
+    // A reported issue only ever turns Finding Status ON — a "No Issue"
+    // tick here is simply left out of the record entirely.
     if (u.issueFound){
       fields['Finding Status'] = 'Open';
       fields['Supplier Finding Note'] = String(u.issueNote||'').trim();
     }
-    return postJSON('update', { tab: 'fe_service_log', idCol: 'Service ID', id: u.serviceId }, fields);
+    return fields;
   });
-  Promise.all(updates).then(function(results){
-    var failed = results.find(function(r){ return r && r.status === 'error'; });
-    if (failed){
-      msgEl.textContent = 'Some updates failed: ' + (failed.message || 'unknown error');
+  postJSON('write', { tab: 'fe_service_log' }, records).then(function(res){
+    if (res && res.status === 'error'){
+      msgEl.textContent = 'Could not save: ' + (res.message || 'unknown error');
       msgEl.className = 'msg err';
       btn.disabled = false; btn.textContent = 'Save Results for Ticked Units';
       return;
