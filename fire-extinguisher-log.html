@@ -2372,9 +2372,31 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Units OK': String(summary.ok.length + summary.dismissed.length),
       'Units Defective': String(summary.open.length)
     };
-    Promise.all(escalatePromises).then(function(){
+    // Rev.117 (Issam, voice, 2026-12-01) — BUG FIX: neither of the two
+    // writes below ever checked its own result for res.status ===
+    // 'error'. A failed write (e.g. a column missing on FE Rounds, the
+    // same kind of gap the missing-columns banner already warns about
+    // for Inspection/Service) still resolves its fetch normally — it
+    // does NOT reject — so .catch() never fired, and the code sailed
+    // straight on to reloadTabAndDashboard() and done(): the modal
+    // closed and everything LOOKED like it worked, while the actual
+    // sheet was never updated. That matches exactly what Issam saw:
+    // no error, but the round stayed "In Progress" and its findings
+    // stayed Open rather than Escalated. Both writes now check their
+    // result and stop, with the modal left open and the real server
+    // message shown, before anything else happens.
+    Promise.all(escalatePromises).then(function(results){
+      var failed = results.find(function(res){ return res && res.status === 'error'; });
+      if (failed){
+        alert('Could not mark the findings Escalated: ' + (failed.message||'unknown error') + '\n\nThe round was NOT closed — nothing else was changed.');
+        return Promise.reject('handled');
+      }
       return postJSON('update', {tab: 'fe_rounds', idCol: 'Round ID', id: a.roundId}, roundUpdates);
-    }).then(function(){
+    }).then(function(res){
+      if (res && res.status === 'error'){
+        alert('Could not close the round: ' + (res.message||'unknown error') + '\n\nCheck that FE Rounds has all of: Closed Date, Units Checked, Units OK, Units Defective. Any findings were still marked Escalated — the round itself was NOT closed.');
+        return Promise.reject('handled');
+      }
       if (summary.open.length){
         var lines = summary.open.map(function(item){ return '• ' + item.code + ' — ' + item.notes; });
         var ctx = {
@@ -2389,7 +2411,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       return reloadTabAndDashboard(tKeyName);
     }).then(function(){
       done();
-    }).catch(function(){ alert('Could not close the round — check your connection.'); });
+    }).catch(function(err){
+      if (err !== 'handled') alert('Could not close the round — check your connection.');
+    });
   }
 
   /* Rev.111 (Issam, voice, 2026-12-01) — read-only detail view for ANY
