@@ -395,7 +395,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       roundRegister: 'Service', roundIdField: 'Batch ID'
     }
   };
-  var _filters = {}; // tKeyName -> {search:'', category:'', special:null, plant:'', unit:''}
+  var _filters = {}; // tKeyName -> {search:'', category:'', special:null, plant:'', unit:'', round:''}
   var STATUS_COL = 'Record Status';
   // Rev.115 (Issam, voice, 2026-12-01) — printed QR labels now encode
   // this public, no-login status page's URL (plus ?code=FE-xxx) so a
@@ -594,7 +594,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       return;
     }
     _cache[tKeyName] = data;
-    if (!_filters[tKeyName]) _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:''};
+    if (!_filters[tKeyName]) _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:'', round:''};
     var f = _filters[tKeyName];
 
     // Rev.23 (Issam, voice, 2026-11-10) — the Pressure/Body column gap
@@ -679,6 +679,27 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var roundAreaHtml = (tKeyName === 'inspection' || tKeyName === 'service')
       ? '<div id="fe-round-area-' + tKeyName + '"></div>' : '';
 
+    // Round / Batch filter (Issam, voice, 2026-12-01) — browsing a
+    // single round used to mean typing its date or ID into the free-
+    // text search. This lists every round/batch recorded for this
+    // register, newest first, so one pick shows just that round's
+    // units; "All rounds" shows the full history as before. Defaults
+    // to the register's currently in-progress round, if any, the
+    // first time this tab is shown this session.
+    var roundFilterHtml = '';
+    if (cfg.roundIdField){
+      var roundOptions = getRoundOptionsFor(cfg.roundRegister);
+      if (!f.round && _activeRounds[cfg.roundRegister]){
+        f.round = _activeRounds[cfg.roundRegister].roundId;
+      }
+      roundFilterHtml = '<select class="fe-filter-select" onchange="FE.onRoundChange(\''+tKeyName+'\', this.value)">' +
+        '<option value="">All rounds</option>' +
+        roundOptions.map(function(r){
+          var sel = (r.roundId === f.round) ? ' selected' : '';
+          return '<option value="'+esc(r.roundId)+'"'+sel+'>'+esc(r.label)+'</option>';
+        }).join('') + '</select>';
+    }
+
     var html =
       missingColsBannerHtml +
       roundAreaHtml +
@@ -686,7 +707,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       specialPillHtml +
       '<div class="fe-filterbar">' +
         '<input type="text" class="fe-search-input" placeholder="Search this table…" value="'+String(f.search).replace(/"/g,'&quot;')+'" oninput="FE.onSearchInput(\''+tKeyName+'\', this.value)">' +
-        categoryHtml + plantFilterHtml +
+        categoryHtml + plantFilterHtml + roundFilterHtml +
         '<button class="fe-btn" onclick="FE.clearFilters(\''+tKeyName+'\')">Clear</button>' +
         '<span class="fe-filter-status" id="fe-filter-status-'+tKeyName+'"></span>' +
       '</div>' +
@@ -708,7 +729,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var amberIdx = cfg.amberCol ? colIdx(data.headers, cfg.amberCol) : -1;
     var filterFieldIdx = cfg.filterField ? colIdx(data.headers, cfg.filterField) : -1;
     var showActions = can('edit') || can('delete');
-    var f = _filters[tKeyName] || {search:'', category:'', special:null, plant:'', unit:''};
+    var f = _filters[tKeyName] || {search:'', category:'', special:null, plant:'', unit:'', round:''};
     var searchMatcher = buildSearchMatcher(f.search);
 
     // 1. exclude soft-deleted
@@ -735,6 +756,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         if (f.unit && unitIdx > -1 && String(r[unitIdx]||'').trim() !== f.unit) return false;
         return true;
       });
+    }
+    // 2c. Round / Batch filter (Issam, voice, 2026-12-01) — Inspection
+    // and Service only, via each table's own roundIdField.
+    if (f.round && cfg.roundIdField){
+      var roundFieldIdx = colIdx(data.headers, cfg.roundIdField);
+      visibleRows = visibleRows.filter(function(r){ return roundFieldIdx>-1 && String(r[roundFieldIdx]||'').trim() === f.round; });
     }
     // 3. free-text search (any column contains, case-insensitive)
     if (searchMatcher){
@@ -822,10 +849,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // hidden as before; Finding Status joins them (it's shown instead
     // as the computed "Finding" badge column below, same pattern as
     // Locations' computed "Assigned Units" column).
-    var roundColIdx = -1, findingIdx = -1;
-    if (cfg.roundIdField) roundColIdx = colIdx(data.headers, cfg.roundIdField);
+    // Rev.116 (Issam, voice, 2026-12-01) — Round ID / Batch ID is
+    // shown again: with the Round filter above now letting you pick
+    // one round to browse, seeing which round a row belongs to is
+    // exactly the context that makes the filter useful, not noise.
+    // Finding Status stays hidden — it's already shown, computed, as
+    // the "Finding" badge column below.
+    var findingIdx = -1;
     if (cfg.checkFields) findingIdx = colIdx(data.headers, 'Finding Status');
-    var hiddenIdxs = [roundColIdx, findingIdx].filter(function(i){ return i > -1; });
+    var hiddenIdxs = [findingIdx].filter(function(i){ return i > -1; });
     var showFinding = !!cfg.checkFields;
 
     var wide = data.headers.length > 8;
@@ -1839,7 +1871,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      network side. ──────────────────────────────────────────────── */
   function openQrLabelsModal(){
     var root = document.getElementById('fe-modal-root');
-    var f = _filters['master'] || {search:'', category:'', special:null, plant:'', unit:''};
+    var f = _filters['master'] || {search:'', category:'', special:null, plant:'', unit:'', round:''};
     var isFiltered = !!(f.search.trim() || f.category || f.plant || f.special);
     root.innerHTML = '<div class="fe-modal-bg" id="fe-qr-bg"><div class="fe-modal" style="width:480px;max-width:95vw">' +
       '<h3>Print QR Labels</h3>' +
@@ -1878,7 +1910,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (scope === 'filtered'){
       // Re-apply the same filters renderTableArea uses for 'master', so
       // "currently filtered list" really means what's on screen.
-      var f = _filters['master'] || {search:'', category:'', special:null, plant:'', unit:''};
+      var f = _filters['master'] || {search:'', category:'', special:null, plant:'', unit:'', round:''};
       var filterFieldIdx = colIdx(data.headers, 'Location Code');
       if (f.category && filterFieldIdx > -1){
         rows = rows.filter(function(r){ return String(r[filterFieldIdx]||'').trim() === f.category; });
@@ -2047,6 +2079,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var keys = Object.keys(TABLES);
     _plantUnitByCode = null; // force a fresh Master→Plant/Unit index once the new data is in
     Promise.all(keys.map(loadTab).concat([loadZoneList(), loadRounds()])).then(function(){
+      // Rev.116 (Issam, voice, 2026-12-01) — BUG FIX: loadTab() already
+      // called renderShell() for 'inspection'/'service' as soon as
+      // THEIR OWN fetch resolved, which can easily be before
+      // loadRounds() above has finished (all of these run in
+      // parallel) — so the Round filter dropdown it built could end
+      // up with no rounds listed yet, and no round picked as default,
+      // even though fe_rounds has since loaded. Rebuilding both shells
+      // here, now that rounds are guaranteed loaded, is what actually
+      // populates the dropdown and pre-selects the in-progress round.
+      if (_cache['inspection']) renderShell('inspection', _cache['inspection']);
+      if (_cache['service']) renderShell('service', _cache['service']);
       renderDashboard();
       renderProgressBoard();
       renderRoundArea('inspection');
@@ -2072,6 +2115,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       if (_cache['master'] && _cache['inspection'] && _cache['service']) renderDashboard();
       if (document.getElementById('fe-progress-board')) renderProgressBoard();
       if (document.getElementById('fe-svc-progress-board')) renderServiceProgressBoard();
+      // Same reasoning as loadAll() above: rounds just finished
+      // (re)loading for this tab, so rebuild its shell to refresh the
+      // Round filter's option list and default selection.
+      if ((tKeyName === 'inspection' || tKeyName === 'service') && _cache[tKeyName]){
+        renderShell(tKeyName, _cache[tKeyName]);
+      }
       renderRoundArea(tKeyName);
     });
   }
@@ -2141,6 +2190,34 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }).then(function(){
       renderRoundArea(tKeyName);
     }).catch(function(){ alert('Could not start the round — check your connection.'); });
+  }
+
+  /* Every round/batch ever recorded for one register (Inspection or
+     Service), newest first, for the Round filter dropdown. Label
+     shows the date and, for the one still open, says so, so it's
+     easy to spot without opening it. */
+  function getRoundOptionsFor(register){
+    var rdata = _cache['rounds'];
+    if (!rdata || !rdata.headers || !rdata.rows) return [];
+    var ridIdx = colIdx(rdata.headers, 'Round ID');
+    var regIdx = colIdx(rdata.headers, 'Register');
+    var statIdx = colIdx(rdata.headers, 'Status');
+    var sdIdx = colIdx(rdata.headers, 'Started Date');
+    var out = [];
+    rdata.rows.forEach(function(r){
+      var reg = regIdx>-1 ? String(r[regIdx]||'').trim() : '';
+      if (reg !== register) return;
+      var roundId = ridIdx>-1 ? String(r[ridIdx]||'').trim() : '';
+      if (!roundId) return;
+      var status = statIdx>-1 ? String(r[statIdx]||'').trim() : '';
+      var started = sdIdx>-1 ? String(r[sdIdx]||'').trim() : '';
+      out.push({
+        roundId: roundId,
+        label: roundId + (started ? ' — ' + started : '') + (status === 'In Progress' ? ' (in progress)' : '')
+      });
+    });
+    out.sort(function(a,b){ return a.roundId < b.roundId ? 1 : -1; }); // newest (highest number) first
+    return out;
   }
 
   /* Everything this register's active round has collected so far:
@@ -2857,17 +2934,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     updateGiRoundIdPreview: function(){ updateGiRoundIdPreview(); },
     updateSoBatchIdPreview: function(){ updateSoBatchIdPreview(); },
     onSearchInput: function(tKeyName, val){
-      if (!_filters[tKeyName]) _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:''};
+      if (!_filters[tKeyName]) _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:'', round:''};
       _filters[tKeyName].search = val;
       renderTableArea(tKeyName);
     },
     onCategoryChange: function(tKeyName, val){
-      if (!_filters[tKeyName]) _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:''};
+      if (!_filters[tKeyName]) _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:'', round:''};
       _filters[tKeyName].category = val;
       renderTableArea(tKeyName);
     },
     clearFilters: function(tKeyName){
-      _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:''};
+      _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:'', round:''};
       renderShell(tKeyName, _cache[tKeyName]); // rebuild shell so the select resets to "All" too
     },
     /* Dashboard card click-through: jumps to the relevant register, already
@@ -2876,7 +2953,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
        you land on are guaranteed to match the number you clicked. */
     cardClick: function(cardName){
       if (cardName === 'total'){
-        _filters['master'] = {search:'', category:'', special:null, plant:'', unit:''};
+        _filters['master'] = {search:'', category:'', special:null, plant:'', unit:'', round:''};
         renderShell('master', _cache['master']);
         switchTab('master');
       } else if (cardName === 'coverage'){
@@ -2895,17 +2972,22 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     },
     switchTab: switchTab,
     onPlantChange: function(tKeyName, val){
-      if (!_filters[tKeyName]) _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:''};
+      if (!_filters[tKeyName]) _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:'', round:''};
       _filters[tKeyName].plant = val;
       _filters[tKeyName].unit = ''; // plant changed, so any previously chosen unit no longer applies
       renderShell(tKeyName, _cache[tKeyName]); // rebuild shell so the Unit dropdown's options refresh too
     },
     onUnitChange: function(tKeyName, val){
-      if (!_filters[tKeyName]) _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:''};
+      if (!_filters[tKeyName]) _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:'', round:''};
       _filters[tKeyName].unit = val;
       renderTableArea(tKeyName);
     },
     onProgressMonthChange: function(val){ renderProgressBoard(); },
+    onRoundChange: function(tKeyName, val){
+      if (!_filters[tKeyName]) _filters[tKeyName] = {search:'', category:'', special:null, plant:'', unit:'', round:''};
+      _filters[tKeyName].round = val;
+      renderTableArea(tKeyName);
+    },
     printMonthly: function(){ openPrintMonthlyModal(); },
     openGroupInspection: function(){ if (can('add')) openGroupInspectionModal(); },
     renderGiUnitTable: renderGiUnitTable,
