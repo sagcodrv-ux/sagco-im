@@ -176,7 +176,7 @@ function colIdx(headers, name){ return headers.indexOf(name); }
 function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function todayStr(){ return new Date().toISOString().slice(0,10); }
 
-var _batch = null; // {batchId, supplierName, expiryDate, units:[{serviceId, code, loc, agent, capacity, done}]}
+var _batch = null; // {supplierName, expiryDate, units:[{serviceId, code, loc, agent, capacity, done}]}
 
 function init(){
   if (!TOKEN){
@@ -186,7 +186,11 @@ function init(){
   }
   fetchTab('fe_service_links').then(function(links){
     var h = links.headers;
-    var tokIdx = colIdx(h, 'Token'), batchIdx = colIdx(h, 'Batch ID'), supIdx = colIdx(h, 'Supplier Name'),
+    // Rev.109 (Issam, voice, 2026-12-01) — "Service IDs" (a comma list)
+    // replaces "Batch ID": Annual Service no longer groups units into
+    // batches, so a link is tied to whichever individual rows the
+    // coordinator ticked when generating it.
+    var tokIdx = colIdx(h, 'Token'), idsIdx = colIdx(h, 'Service IDs'), supIdx = colIdx(h, 'Supplier Name'),
         expIdx = colIdx(h, 'Expiry Date'), statIdx = colIdx(h, 'Status');
     if (tokIdx < 0){
       document.getElementById('error-sub').textContent = 'The service links register could not be read. Please contact the IMS Coordinator.';
@@ -211,17 +215,19 @@ function init(){
       showState('state-error');
       return;
     }
-    var batchId = batchIdx > -1 ? String(row[batchIdx] || '').trim() : '';
+    var serviceIds = (idsIdx > -1 ? String(row[idsIdx] || '') : '').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
     var supplierName = supIdx > -1 ? String(row[supIdx] || '').trim() : '';
-    loadBatch(batchId, supplierName, expiry);
+    loadUnits(serviceIds, supplierName, expiry);
   });
 }
 
-function loadBatch(batchId, supplierName, expiry){
+function loadUnits(serviceIds, supplierName, expiry){
+  var wanted = {};
+  serviceIds.forEach(function(id){ wanted[id] = true; });
   Promise.all([fetchTab('fe_service_log'), fetchTab('fe_master')]).then(function(res){
     var svc = res[0], master = res[1];
-    var sBatchIdx = colIdx(svc.headers, 'Batch ID'), sCodeIdx = colIdx(svc.headers, 'FE Code'),
-        sSvcIdIdx = colIdx(svc.headers, 'Service ID'), sRetIdx = colIdx(svc.headers, 'Return Date'),
+    var sSvcIdIdx = colIdx(svc.headers, 'Service ID'), sCodeIdx = colIdx(svc.headers, 'FE Code'),
+        sRetIdx = colIdx(svc.headers, 'Return Date'),
         sStatIdx = colIdx(svc.headers, 'Record Status');
     var mCodeIdx = colIdx(master.headers, 'FE Code'), mLocIdx = colIdx(master.headers, 'Current Location'),
         mAgentIdx = colIdx(master.headers, 'Agent'), mCapIdx = colIdx(master.headers, 'Capacity');
@@ -233,13 +239,13 @@ function loadBatch(batchId, supplierName, expiry){
     var units = [];
     svc.rows.forEach(function(r){
       if (sStatIdx > -1 && String(r[sStatIdx] || '').trim().toLowerCase() === 'removed') return;
-      var rowBatch = sBatchIdx > -1 ? String(r[sBatchIdx] || '').trim() : '';
-      if (rowBatch !== batchId) return;
+      var svcId = sSvcIdIdx > -1 ? String(r[sSvcIdIdx] || '').trim() : '';
+      if (!svcId || !wanted[svcId]) return;
       var ret = sRetIdx > -1 ? String(r[sRetIdx] || '').trim() : '';
       var code = sCodeIdx > -1 ? String(r[sCodeIdx] || '').trim() : '';
       var mRow = masterByCode[code];
       units.push({
-        serviceId: sSvcIdIdx > -1 ? r[sSvcIdIdx] : '',
+        serviceId: svcId,
         code: code,
         loc: mRow && mLocIdx > -1 ? mRow[mLocIdx] : '',
         agent: mRow && mAgentIdx > -1 ? mRow[mAgentIdx] : '',
@@ -251,7 +257,7 @@ function loadBatch(batchId, supplierName, expiry){
       showState('state-complete');
       return;
     }
-    _batch = { batchId: batchId, supplierName: supplierName, expiryDate: expiry, units: units };
+    _batch = { supplierName: supplierName, expiryDate: expiry, units: units };
     renderForm();
     showState('state-form');
   });
@@ -260,7 +266,6 @@ function loadBatch(batchId, supplierName, expiry){
 function renderForm(){
   var openCount = _batch.units.filter(function(u){ return !u.done; }).length;
   document.getElementById('batch-summary').innerHTML =
-    '<div class="row"><span class="label">Batch</span><span class="value">' + esc(_batch.batchId) + '</span></div>' +
     '<div class="row"><span class="label">Supplier</span><span class="value">' + esc(_batch.supplierName || '—') + '</span></div>' +
     '<div class="row"><span class="label">Units remaining</span><span class="value">' + openCount + ' of ' + _batch.units.length + '</span></div>' +
     '<div class="row"><span class="label">Link valid until</span><span class="value">' + esc(_batch.expiryDate || '—') + '</span></div>';

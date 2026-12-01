@@ -302,7 +302,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // Round ID added (Issam, voice, 2026-11-10): one ID per inspection
       // ROUND (a Plant/Unit + Date + Inspector group), stamped on every
       // per-unit row saved together by Group entry — see genRoundId().
-      fields: ['Round ID','FE Code','Inspection Date','Inspector ID','Anti-Tamper Seal','Pin','Hose','Pressure','Body','Handle','Notes'],
+      // Rev.109 (Issam, voice, 2026-12-01) — Round ID dropped from the
+      // Add/Edit fields: inspection is entered one unit at a time now,
+      // not by group/round. The column can stay on the sheet for old
+      // history; new rows just leave it blank.
+      fields: ['FE Code','Inspection Date','Inspector ID','Anti-Tamper Seal','Pin','Hose','Pressure','Body','Handle','Notes'],
       crossRef: {'FE Code': 'master'}, // suggest FE Codes from the Master Inventory list, not just this table's own history
       filterField: 'Inspector ID'
     },
@@ -329,7 +333,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // left untouched when they come back (saveServiceBatchReturn
       // only updates Return Date / Expire Date), so one Batch ID
       // covers a unit's whole round trip. See genRoundId().
-      fields: ['Batch ID','FE Code','Expire Date','Pre-Service Pin','Pre-Service Hose','Pre-Service Pressure','Pre-Service Body','Notes','Delivery Date','Return Date'],
+      // Rev.109 (Issam, voice, 2026-12-01) — Batch ID dropped from the
+      // Add/Edit fields: service is entered one unit at a time now, by
+      // FE Code, not by contractor batch. The column can stay on the
+      // sheet for old history; new rows just leave it blank. Supplier
+      // Link no longer depends on it either — see openSupplierLinkModal.
+      fields: ['FE Code','Delivery Date','Expire Date','Pre-Service Pin','Pre-Service Hose','Pre-Service Pressure','Pre-Service Body','Notes','Return Date'],
       crossRef: {'FE Code': 'master'},
       filterField: 'FE Code'
     }
@@ -453,6 +462,29 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   // the generic helper already used on the mobile pages, for tabs
   // (fe_service_links) that aren't one of this file's own TABLES.
   function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+  // Rev.109 (Issam, voice, 2026-12-01) — a trailing space on the typed
+  // search term now means "whole word only": typing "ACL " matches a
+  // cell that is exactly ACL, or that contains ACL as a separate word
+  // (space/punctuation on both sides), but not ACL2 or ACLX. Typing
+  // without a trailing space keeps the old plain-substring behavior,
+  // so this only changes something for people who deliberately add
+  // the space. Returns null for an empty/whitespace-only search (no
+  // filtering), or a function(cell) -> bool otherwise. Shared by every
+  // table's search box and by the QR Labels "currently filtered" scope.
+  function buildSearchMatcher(rawSearch){
+    var raw = String(rawSearch || '');
+    var trimmed = raw.trim();
+    if (!trimmed) return null;
+    var wholeWord = /\s$/.test(raw);
+    if (wholeWord){
+      var escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var re = new RegExp('(^|[^a-z0-9])' + escaped + '([^a-z0-9]|$)', 'i');
+      return function(cell){ return re.test(String(cell||'')); };
+    }
+    var lower = trimmed.toLowerCase();
+    return function(cell){ return String(cell||'').toLowerCase().indexOf(lower) > -1; };
+  }
   function fetchTab(tabKey){
     return fetch(SHEETS_URL + '?tab=' + encodeURIComponent(tabKey) + '&action=read')
       .then(function(r){ return r.json(); })
@@ -528,21 +560,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 
     var toolbarHtml = '';
     if (can('add')){
-      // Rev.21 (Issam, voice, 2026-11-10) — the single one-off "+ Add
-      // Record" button is removed for Inspection specifically: every
-      // monthly round now goes through Group entry, so there's no
-      // longer a route that adds one extinguisher's inspection on its
-      // own. Master and Service keep their own "+ Add Record" as
-      // before — this change is scoped to Inspection only.
-      if (tKeyName !== 'inspection'){
-        toolbarHtml = '<button class="fe-btn fe-btn-add" onclick="FE.openAdd(\'' + tKeyName + '\')">+ Add Record</button>';
-      }
-      if (tKeyName === 'inspection'){
-        toolbarHtml += ' <button class="fe-btn fe-btn-add" onclick="FE.openGroupInspection()">+ Add Inspection (by Group)</button>';
-      } else if (tKeyName === 'service'){
-        toolbarHtml += ' <button class="fe-btn fe-btn-add" onclick="FE.openServiceBatchOut()">+ Send for Service (Batch)</button>' +
-          ' <button class="fe-btn fe-btn-add" onclick="FE.openServiceBatchReturn()">+ Record Return (Batch)</button>' +
-          ' <button class="fe-btn" onclick="FE.openSupplierLinkModal()">🔗 Generate Supplier Link</button>' +
+      // Rev.109 (Issam, voice, 2026-12-01) — reverses Rev.21: Inspection
+      // goes back to the plain "+ Add Record" base button like every
+      // other table, since entry is per-unit again, not by group round.
+      toolbarHtml = '<button class="fe-btn fe-btn-add" onclick="FE.openAdd(\'' + tKeyName + '\')">+ Add Record</button>';
+      if (tKeyName === 'service'){
+        toolbarHtml += ' <button class="fe-btn" onclick="FE.openSupplierLinkModal()">🔗 Generate Supplier Link</button>' +
           ' <button class="fe-btn" onclick="FE.openManageSupplierLinksModal()">📋 Manage Supplier Links</button>';
       }
     }
@@ -620,7 +643,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var filterFieldIdx = cfg.filterField ? colIdx(data.headers, cfg.filterField) : -1;
     var showActions = can('edit') || can('delete');
     var f = _filters[tKeyName] || {search:'', category:'', special:null, plant:'', unit:''};
-    var searchLower = f.search.trim().toLowerCase();
+    var searchMatcher = buildSearchMatcher(f.search);
 
     // 1. exclude soft-deleted
     var visibleRows = data.rows.filter(function(r){
@@ -659,10 +682,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       }
     }
     // 3. free-text search (any column contains, case-insensitive)
-    if (searchLower){
-      visibleRows = visibleRows.filter(function(r){
-        return r.some(function(cell){ return String(cell||'').toLowerCase().indexOf(searchLower) > -1; });
-      });
+    if (searchMatcher){
+      visibleRows = visibleRows.filter(function(r){ return r.some(function(cell){ return searchMatcher(cell); }); });
     }
     // 4. special drill-down filters, triggered by clicking a dashboard card.
     //    These aren't simple text matches, so they're handled separately from
@@ -703,10 +724,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // still drive the progress boards and Flagged Items KPI untouched
     // — this only changes how they're DISPLAYED, grouped, with the
     // full per-unit detail one click away.
-    if (tKeyName === 'inspection'){
-      renderGroupedInspectionTable(data, visibleRows, areaEl, idIdx, statusIdx, showActions);
-      return;
-    }
+    // Rev.109 (Issam, voice, 2026-12-01) — Monthly Inspection is no
+    // longer grouped by round/area; every row is its own unit's
+    // inspection, same flat table every other tab uses. The old
+    // renderGroupedInspectionTable()/renderInspGroupDetail() functions
+    // are left in the file, unused, rather than deleted outright, in
+    // case grouping needs to come back.
 
     // Rev.108 (Issam, voice, 2026-12-01) — Locations gets one extra,
     // computed column: how many FE Master Inventory rows currently
@@ -729,11 +752,22 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }
     var locCodeIdxForCount = showAssigned ? colIdx(data.headers, 'Location Code') : -1;
 
+    // Rev.109 (Issam, voice, 2026-12-01) — Round ID (Inspection) and
+    // Batch ID (Service) are vestigial now that both tables are flat,
+    // per-unit lists: old rows may still carry a value (kept on the
+    // sheet for history), but showing an empty column to everyone
+    // going forward would just look like the grouping is still there.
+    // Hidden the same way STATUS_COL always has been — not deleted,
+    // just not displayed.
+    var hiddenIdx = -1;
+    if (tKeyName === 'inspection') hiddenIdx = colIdx(data.headers, 'Round ID');
+    else if (tKeyName === 'service') hiddenIdx = colIdx(data.headers, 'Batch ID');
+
     var wide = data.headers.length > 8;
     var html = '<div class="tbl-wrap"><table class="tbl-stripe' + (wide?' tbl-compact':'') + '">';
     html += '<thead><tr>';
     data.headers.forEach(function(h,i){
-      if (i === statusIdx) return;
+      if (i === statusIdx || i === hiddenIdx) return;
       html += '<th>' + h + '</th>';
     });
     if (showAssigned) html += '<th>Assigned Units</th>';
@@ -741,14 +775,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     html += '</tr></thead><tbody>';
 
     if (!visibleRows.length){
-      var colspan = data.headers.length - (statusIdx>-1?1:0) + (showAssigned?1:0) + (showActions?1:0);
+      var colspan = data.headers.length - (statusIdx>-1?1:0) - (hiddenIdx>-1?1:0) + (showAssigned?1:0) + (showActions?1:0);
       html += '<tr><td colspan="'+colspan+'"><div class="empty-state"><strong>No matching records</strong>Try a different search or clear the filter.</div></td></tr>';
     } else {
       visibleRows.forEach(function(row){
         var idVal = idIdx>-1 ? row[idIdx] : '';
         html += '<tr>';
         row.forEach(function(cell,ci){
-          if (ci === statusIdx) return;
+          if (ci === statusIdx || ci === hiddenIdx) return;
           html += '<td>' + (ci===amberIdx ? amberTempId(cell) : formatCell(cell)) + '</td>';
         });
         if (showAssigned){
@@ -756,9 +790,24 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           html += '<td>' + (assignedByCode[codeVal] || 0) + '</td>';
         }
         if (showActions){
+          var idValEsc2 = String(idVal).replace(/'/g,"\\'");
           html += '<td style="white-space:nowrap">';
-          if (can('edit')) html += '<button class="fe-icon-btn" title="Edit" onclick="FE.openEdit(\''+tKeyName+'\',\''+String(idVal).replace(/'/g,"\\'")+'\')">✏️</button>';
-          if (can('delete')) html += '<button class="fe-icon-btn" title="Remove" onclick="FE.remove(\''+tKeyName+'\',\''+String(idVal).replace(/'/g,"\\'")+'\')">🗑️</button>';
+          if (can('edit')) html += '<button class="fe-icon-btn" title="Edit" onclick="FE.openEdit(\''+tKeyName+'\',\''+idValEsc2+'\')">✏️</button>';
+          // Rev.109 (Issam, voice, 2026-12-01) — Escalate moves here from
+          // the old grouped-round renderer now that Inspection is a flat,
+          // one-row-per-unit list like every other table. Same rule as
+          // before: available on any row, not just failed ones, unless
+          // already escalated.
+          if (tKeyName === 'inspection'){
+            var actionRefIdx2 = colIdx(data.headers, 'Action Reference');
+            var existingRef2 = actionRefIdx2>-1 ? String(row[actionRefIdx2]||'').trim() : '';
+            if (existingRef2){
+              html += '<button class="fe-icon-btn" disabled title="Already escalated — see Action Register '+existingRef2.replace(/"/g,'&quot;')+'">✓</button>';
+            } else {
+              html += '<button class="fe-icon-btn" title="Escalate to Action" onclick="FE.escalateToAction(\''+idValEsc2+'\')">⚡</button>';
+            }
+          }
+          if (can('delete')) html += '<button class="fe-icon-btn" title="Remove" onclick="FE.remove(\''+tKeyName+'\',\''+idValEsc2+'\')">🗑️</button>';
           html += '</td>';
         }
         html += '</tr>';
@@ -1597,45 +1646,54 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     for (var i=0;i<10;i++) t += chars.charAt(Math.floor(Math.random()*chars.length));
     return t;
   }
-  // Groups currently-out service rows (Delivery Date set, no Return
-  // Date yet) by Batch ID, so the modal can offer a real batch rather
-  // than asking the coordinator to pick units one by one again.
-  function getOpenServiceBatches(){
+  // Rev.109 (Issam, voice, 2026-12-01) — rebuilt without Batch ID:
+  // Annual Service is a flat per-unit list now, so the coordinator
+  // picks any set of currently-out units (Delivery Date set, no
+  // Return Date yet) directly by ticking them, rather than picking a
+  // pre-existing batch. Returns one row per open unit, newest send
+  // first.
+  function getOpenServiceUnits(){
     var s = _cache['service'];
-    var out = {};
-    if (!s || !s.headers || !s.rows) return [];
+    var out = [];
+    if (!s || !s.headers || !s.rows) return out;
     var statusIdx = colIdx(s.headers, STATUS_COL);
-    var batchIdx = colIdx(s.headers, 'Batch ID');
+    var svcIdIdx = colIdx(s.headers, 'Service ID');
+    var codeIdx = colIdx(s.headers, 'FE Code');
     var delIdx = colIdx(s.headers, 'Delivery Date');
     var retIdx = colIdx(s.headers, 'Return Date');
     s.rows.forEach(function(r){
       if (statusIdx>-1 && String(r[statusIdx]||'').trim().toLowerCase()==='removed') return;
-      var batch = batchIdx>-1 ? String(r[batchIdx]||'').trim() : '';
       var del = delIdx>-1 ? String(r[delIdx]||'').trim() : '';
       var ret = retIdx>-1 ? String(r[retIdx]||'').trim() : '';
-      if (!batch || !del || ret) return;
-      if (!out[batch]) out[batch] = { batchId: batch, count: 0, deliveryDate: del };
-      out[batch].count++;
+      if (!del || ret) return;
+      out.push({
+        serviceId: svcIdIdx>-1 ? String(r[svcIdIdx]||'').trim() : '',
+        code: codeIdx>-1 ? String(r[codeIdx]||'').trim() : '',
+        deliveryDate: del
+      });
     });
-    return Object.keys(out).map(function(k){ return out[k]; }).sort(function(a,b){ return b.deliveryDate.localeCompare(a.deliveryDate); });
+    return out.sort(function(a,b){ return b.deliveryDate.localeCompare(a.deliveryDate); });
   }
   function openSupplierLinkModal(){
     var root = document.getElementById('fe-modal-root');
-    var batches = getOpenServiceBatches();
-    var optsHtml = batches.map(function(b){
-      return '<option value="'+esc(b.batchId)+'">'+esc(b.batchId)+' — '+b.count+' unit'+(b.count===1?'':'s')+' (sent '+esc(b.deliveryDate)+')</option>';
+    var units = getOpenServiceUnits();
+    var rowsHtml = units.map(function(u){
+      return '<label style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px">' +
+        '<input type="checkbox" class="fe-sl-unit-cb" value="'+esc(u.serviceId)+'" checked>' +
+        esc(u.code) + ' <span style="opacity:.6">(sent '+esc(u.deliveryDate)+')</span></label>';
     }).join('');
     root.innerHTML = '<div class="fe-modal-bg" id="fe-sl-bg"><div class="fe-modal" style="width:520px;max-width:95vw">' +
       '<h3>Generate Supplier Link</h3>' +
-      (batches.length ? (
-        '<div class="fe-field"><label>Batch</label><select id="fe-sl-batch">'+optsHtml+'</select></div>' +
+      (units.length ? (
+        '<div class="fe-field"><label>Units currently out for service — tick which this supplier is handling</label>' +
+        '<div style="max-height:180px;overflow-y:auto;border:1px solid var(--fdw-border);border-radius:6px;padding:4px 10px">'+rowsHtml+'</div></div>' +
         '<div class="fe-field"><label>Supplier Name</label><input type="text" id="fe-sl-supplier" placeholder="e.g. Al-Rashid Fire Safety Services"></div>' +
         '<div class="fe-field"><label>Link valid for (days)</label><input type="number" id="fe-sl-days" value="14" min="1" max="90"></div>' +
-        '<div class="fe-note">The link lets the supplier record Return Date and New Expiry for every unit in this batch only. It stops working after it expires, or immediately if you revoke it from Manage Supplier Links.</div>' +
+        '<div class="fe-note">The link lets the supplier record Return Date and New Expiry for just the ticked units. It stops working after it expires, or immediately if you revoke it from Manage Supplier Links.</div>' +
         '<div id="fe-sl-result"></div>' +
         '<div class="fe-modal-actions"><button class="fe-btn fe-btn-cancel" id="fe-sl-cancel">Close</button>' +
         '<button class="fe-btn fe-btn-add" id="fe-sl-gen">Generate Link</button></div>'
-      ) : '<div class="empty-state"><strong>No open service batches.</strong> Send units out for service first, with "+ Send for Service (Batch)".</div>' +
+      ) : '<div class="empty-state"><strong>No units currently out for service.</strong> Send a unit out first, with "+ Add Record" (fill in Delivery Date, leave Return Date blank).</div>' +
         '<div class="fe-modal-actions"><button class="fe-btn fe-btn-cancel" id="fe-sl-cancel">Close</button></div>') +
       '</div></div>';
     document.getElementById('fe-sl-cancel').onclick = function(){ root.innerHTML=''; };
@@ -1644,15 +1702,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (genBtn) genBtn.onclick = saveSupplierLink;
   }
   function saveSupplierLink(){
-    var batchId = document.getElementById('fe-sl-batch').value;
+    var ids = [];
+    document.querySelectorAll('.fe-sl-unit-cb:checked').forEach(function(cb){ if (cb.value) ids.push(cb.value); });
     var supplier = document.getElementById('fe-sl-supplier').value.trim();
     var days = parseInt(document.getElementById('fe-sl-days').value, 10) || 14;
+    if (!ids.length){ alert('Tick at least one unit.'); return; }
     if (!supplier){ alert('Supplier Name is required.'); return; }
     var token = generateToken();
     var created = new Date();
     var expiry = new Date(created.getTime() + days*24*60*60*1000);
     var rec = {
-      'Token': token, 'Batch ID': batchId, 'Supplier Name': supplier,
+      'Token': token, 'Service IDs': ids.join(','), 'Supplier Name': supplier,
       'Created Date': created.toISOString().slice(0,10),
       'Expiry Date': expiry.toISOString().slice(0,10),
       'Status': 'Active'
@@ -1660,7 +1720,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var btn = document.getElementById('fe-sl-gen'); btn.disabled = true; btn.textContent = 'Generating…';
     postJSON('write', {tab: 'fe_service_links'}, [rec]).then(function(res){
       if (res && res.status === 'error'){
-        alert('Could not generate the link: ' + (res.message||'unknown error') + '\n\nMake sure the "FE Service Links" tab exists in the Google Sheet with headers on row 3: Token, Batch ID, Supplier Name, Created Date, Expiry Date, Status.');
+        alert('Could not generate the link: ' + (res.message||'unknown error') + '\n\nMake sure the "FE Service Links" tab exists in the Google Sheet with headers on row 3: Token, Service IDs, Supplier Name, Created Date, Expiry Date, Status.');
         btn.disabled=false; btn.textContent='Generate Link';
         return;
       }
@@ -1689,7 +1749,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         body.innerHTML = '<div class="empty-state"><strong>No links yet, or the "FE Service Links" tab does not exist.</strong></div>';
         return;
       }
-      var tokIdx = colIdx(data.headers,'Token'), batchIdx = colIdx(data.headers,'Batch ID'),
+      var tokIdx = colIdx(data.headers,'Token'), idsIdx = colIdx(data.headers,'Service IDs'),
           supIdx = colIdx(data.headers,'Supplier Name'), expIdx = colIdx(data.headers,'Expiry Date'),
           statIdx = colIdx(data.headers,'Status');
       if (!data.rows.length){
@@ -1698,13 +1758,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       }
       var today = new Date().toISOString().slice(0,10);
       body.innerHTML = '<div class="tbl-wrap" style="max-height:360px"><table class="tbl-stripe"><thead><tr>' +
-        '<th>Batch</th><th>Supplier</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>' +
+        '<th>Units</th><th>Supplier</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>' +
         data.rows.map(function(r, idx){
           var status = statIdx>-1 ? String(r[statIdx]||'').trim() : 'Active';
           var exp = expIdx>-1 ? String(r[expIdx]||'').trim() : '';
           var effective = status.toLowerCase()==='revoked' ? 'Revoked' : (exp && exp < today ? 'Expired' : (status || 'Active'));
           var canRevoke = effective === 'Active';
-          return '<tr><td>'+esc(batchIdx>-1?r[batchIdx]:'')+'</td><td>'+esc(supIdx>-1?r[supIdx]:'')+'</td>' +
+          var idsVal = idsIdx>-1 ? String(r[idsIdx]||'') : '';
+          var unitCount = idsVal ? idsVal.split(',').filter(function(s){return s.trim();}).length : 0;
+          return '<tr><td>'+unitCount+' unit'+(unitCount===1?'':'s')+'</td><td>'+esc(supIdx>-1?r[supIdx]:'')+'</td>' +
             '<td>'+esc(exp)+'</td><td>'+esc(effective)+'</td>' +
             '<td>'+(canRevoke ? '<button class="fe-btn fe-btn-cancel" onclick="FE.revokeSupplierLink(\''+esc(tokIdx>-1?r[tokIdx]:'')+'\', this)">Revoke</button>' : '')+'</td></tr>';
         }).join('') + '</tbody></table></div>';
@@ -1780,9 +1842,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           return true;
         });
       }
-      var searchLower = f.search.trim().toLowerCase();
-      if (searchLower){
-        rows = rows.filter(function(r){ return r.some(function(cell){ return String(cell||'').toLowerCase().indexOf(searchLower) > -1; }); });
+      var searchMatcherQr = buildSearchMatcher(f.search);
+      if (searchMatcherQr){
+        rows = rows.filter(function(r){ return r.some(function(cell){ return searchMatcherQr(cell); }); });
       }
     }
     return rows.map(function(r){
