@@ -2221,6 +2221,27 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }).catch(function(){ alert('Could not start the round — check your connection.'); });
   }
 
+  // Rev.119 (Issam, voice, 2026-12-01) — true for a unit already
+  // stamped with THIS register's currently in-progress round, so
+  // openAdd() can warn before letting the same FE Code be checked
+  // twice in one round by mistake. Re-checking the same unit on
+  // purpose (inspected, fixed, re-inspected) is still allowed — this
+  // only asks first, it never blocks.
+  function isAlreadyInActiveRound(tKeyName, feCode){
+    var cfg = TABLES[tKeyName];
+    if (!cfg.roundIdField || !feCode) return false;
+    var active = _activeRounds[cfg.roundRegister];
+    if (!active) return false;
+    var data = _cache[tKeyName];
+    if (!data || !data.headers || !data.rows) return false;
+    var ridIdx = colIdx(data.headers, cfg.roundIdField);
+    var codeIdx = colIdx(data.headers, 'FE Code');
+    if (ridIdx < 0 || codeIdx < 0) return false;
+    return data.rows.some(function(r){
+      return String(r[ridIdx]||'').trim() === active.roundId && String(r[codeIdx]||'').trim() === feCode;
+    });
+  }
+
   /* Every round/batch ever recorded for one register (Inspection or
      Service), newest first, for the Round filter dropdown. Label
      shows the date and, for the one still open, says so, so it's
@@ -3081,6 +3102,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         if (tKeyName === 'locations'){
           var dupErr = checkLocationDuplicate(values, null);
           if (dupErr){ alert(dupErr); return; }
+        }
+        // Rev.119 (Issam, voice, 2026-12-01) — warn, don't block: the
+        // same unit really can need a second check in one round (found
+        // defective, fixed on the spot, re-checked), so this asks for
+        // confirmation rather than refusing the save outright.
+        if (isAlreadyInActiveRound(tKeyName, values['FE Code'])){
+          var active = _activeRounds[cfg.roundRegister];
+          if (!confirm('"' + values['FE Code'] + '" was already checked in this round (' + active.roundId + '). Save this as a second check for it anyway?')) return;
         }
         if (cfg.idPrefix) values[cfg.idCol] = genId(cfg.idPrefix);
         values[STATUS_COL] = 'Active';
