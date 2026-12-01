@@ -103,6 +103,17 @@
   .fe-action-btn .ic{font-size:22px}
   .fe-action-btn .lb{font-size:12px; font-weight:700}
   .pm-mini-note{font-size:11px; color:var(--pdw-text-dim); margin:4px 2px 14px}
+
+  /* Rev.2 (Issam, voice, 2026-12-01) — Monthly Inspection round, mobile
+     side: the inspector who does the rounds on the phone can now start
+     and close them from here too (previously only the desktop coordinator
+     page and the Annual Service supplier link could), same fe_rounds row
+     and Round ID scheme as both of those. */
+  .fe-round-banner{background:var(--pdw-bg2); border:1px solid var(--pdw-border-gold); border-radius:12px;
+    padding:14px; margin-bottom:14px}
+  .fe-round-title{font-size:13px; font-weight:700; color:var(--pdw-gold-lt); margin-bottom:3px}
+  .fe-round-sub{font-size:11px; color:var(--pdw-text-muted); margin-bottom:10px}
+  .fe-round-none{font-size:12px; color:var(--pdw-text-muted); margin-bottom:10px}
 </style>
 </head>
 <body>
@@ -350,21 +361,179 @@
   // running — same as the desktop's own _activeRounds, and same "leave
   // it blank if nothing's running" rule as mergeCheckNotesAndRound()
   // there.
-  function getActiveRoundId(register){
+  function getActiveRound(register){
     var data = _cache.rounds;
-    if (!data || !data.headers || !data.rows) return '';
+    if (!data || !data.headers || !data.rows) return null;
     var ridIdx = colIdx(data.headers, 'Round ID'), regIdx = colIdx(data.headers, 'Register'),
-        statIdx = colIdx(data.headers, 'Status');
-    var found = '';
+        statIdx = colIdx(data.headers, 'Status'), byIdx = colIdx(data.headers, 'Started By'),
+        dateIdx = colIdx(data.headers, 'Started Date');
+    var found = null;
     data.rows.forEach(function(r){
       if (found) return;
       var reg = regIdx > -1 ? String(r[regIdx] || '').trim() : '';
       var status = statIdx > -1 ? String(r[statIdx] || '').trim() : '';
       if (reg === register && status === 'In Progress'){
-        found = ridIdx > -1 ? String(r[ridIdx] || '').trim() : '';
+        found = {
+          roundId: ridIdx > -1 ? String(r[ridIdx] || '').trim() : '',
+          startedBy: byIdx > -1 ? String(r[byIdx] || '').trim() : '',
+          startedDate: dateIdx > -1 ? String(r[dateIdx] || '').trim() : ''
+        };
       }
     });
     return found;
+  }
+  function getActiveRoundId(register){
+    var a = getActiveRound(register);
+    return a ? a.roundId : '';
+  }
+  function roundBannerHtml(){
+    if (!_canEdit) return '';
+    var active = getActiveRound('Inspection');
+    if (!active){
+      return '<div class="fe-round-banner"><div class="fe-round-none">No monthly round in progress.</div>' +
+        '<button type="button" class="fe-action-btn" style="width:100%" onclick="FEM.startInspectionRound(this)">' +
+        '<span class="ic">▶</span><span class="lb">Start Monthly Round</span></button></div>';
+    }
+    return '<div class="fe-round-banner"><div class="fe-round-title">Round ' + esc(active.roundId) + ' — in progress</div>' +
+      '<div class="fe-round-sub">Started ' + esc(active.startedDate || '') + ' by ' + esc(active.startedBy || 'you') + '</div>' +
+      '<button type="button" class="fe-action-btn" style="width:100%" id="fe-round-close-btn" onclick="FEM.closeInspectionRound(this)">' +
+      '<span class="ic">⏹</span><span class="lb">Close Round</span></button></div>';
+  }
+  // Rev.2 (Issam, voice, 2026-12-01) — same re-read-fresh-then-write
+  // safety as the desktop's own startRound(): two people (or two tabs)
+  // starting a round at the same moment can't compute the same "next"
+  // number, since this reads FE Rounds fresh immediately before picking
+  // one, and checks again right after writing.
+  function startInspectionRound(btnEl){
+    if (!_canEdit) return;
+    if (btnEl){ btnEl.disabled = true; btnEl.textContent = 'Starting…'; }
+    fetchTab('fe_rounds').then(function(data){
+      _cache.rounds = data;
+      if (getActiveRound('Inspection')){ render(); return; } // someone else just started one
+      var period = String(new Date().getFullYear());
+      var roundId = genRoundId('FE-R', 'rounds', 'Round ID', period);
+      var row = {
+        'Round ID': roundId, 'Register': 'Inspection', 'Status': 'In Progress',
+        'Started By': formatInspectorLabel(resolveSignedInUser()) || _me, 'Started Date': todayStr()
+      };
+      return postJSON('write', { tab: 'fe_rounds' }, [row]).then(function(res){
+        if (res && res.status === 'error'){
+          alert('Could not start the round: ' + (res.message || 'unknown error'));
+          render();
+          return;
+        }
+        return fetchTab('fe_rounds').then(function(rdata){
+          _cache.rounds = rdata;
+          var ridIdx = colIdx(rdata.headers, 'Round ID');
+          var matches = (rdata.rows || []).filter(function(r){ return String(r[ridIdx] || '').trim() === roundId; });
+          if (matches.length > 1){
+            alert('Round ID ' + roundId + ' was created twice at the same moment (likely two people starting a round together). Please tell the IMS Coordinator.');
+          }
+          render();
+        });
+      });
+    }).catch(function(){
+      alert('Could not start the round — check your connection and try again.');
+      render();
+    });
+  }
+  // Rev.2 (Issam, voice, 2026-12-01) — the same inspector who closes the
+  // round on the phone also raises the Action for it (Issam, voice:
+  // "from the same person... he is the same person that will escalate
+  // the action"), so this mirrors the desktop's closeRound() end to
+  // end: a confirm summary first, then mark findings Escalated, close
+  // the fe_rounds row, and — only if there's at least one finding —
+  // open action-register.html with the round's context, exactly the
+  // same hand-off action-register.html's fromFireExtinguisherRound
+  // already understands, whichever page sent the inspector there.
+  function closeInspectionRound(btnEl){
+    if (!_canEdit) return;
+    var active = getActiveRound('Inspection');
+    if (!active) return;
+    if (btnEl){ btnEl.disabled = true; btnEl.textContent = 'Checking…'; }
+    fetchTab('fe_inspection_log').then(function(data){
+      _cache.inspection = data;
+      var ridIdx = colIdx(data.headers, 'Round ID'), idIdx = colIdx(data.headers, 'Inspection ID'),
+          codeIdx = colIdx(data.headers, 'FE Code'), findIdx = colIdx(data.headers, 'Finding Status'),
+          notesIdx = colIdx(data.headers, 'Notes'), statIdx = colIdx(data.headers, 'Record Status');
+      var rows = (data.rows || []).filter(function(r){
+        if (statIdx > -1 && String(r[statIdx] || '').trim().toLowerCase() === 'removed') return false;
+        return ridIdx > -1 && String(r[ridIdx] || '').trim() === active.roundId;
+      });
+      var total = rows.length;
+      var openRows = rows.filter(function(r){ return findIdx > -1 && String(r[findIdx] || '').trim() === 'Open'; });
+      var escalatedAlready = rows.filter(function(r){ return findIdx > -1 && String(r[findIdx] || '').trim() === 'Escalated'; });
+      var defectiveCount = openRows.length + escalatedAlready.length;
+      var okCount = total - defectiveCount;
+      function findingLine(r){
+        var failed = INSP_ITEMS.filter(function(f){
+          var i = colIdx(data.headers, f);
+          return i > -1 && String(r[i] || '').trim() === 'Not OK';
+        });
+        var note = notesIdx > -1 ? String(r[notesIdx] || '').trim() : '';
+        var text = failed.join(', ') + (note ? ' — ' + note : '');
+        return '• ' + (codeIdx > -1 ? r[codeIdx] : '') + ' — ' + text;
+      }
+      var lines = ['Round ' + active.roundId, total + ' unit(s) checked: ' + okCount + ' OK, ' + defectiveCount + ' with findings.'];
+      if (openRows.length || escalatedAlready.length){
+        lines.push('');
+        lines.push('Findings:');
+        openRows.concat(escalatedAlready).forEach(function(r){ lines.push(findingLine(r)); });
+      }
+      lines.push('');
+      lines.push(openRows.length ? 'Close this round and open an Action for the findings?' : 'Close this round now?');
+      var proceed = window.confirm(lines.join('\n'));
+      if (!proceed){
+        if (btnEl){ btnEl.disabled = false; btnEl.textContent = 'Close Round'; }
+        return;
+      }
+      if (btnEl){ btnEl.disabled = true; btnEl.textContent = 'Closing…'; }
+      var escalatePromises = openRows.map(function(r){
+        var iid = idIdx > -1 ? r[idIdx] : '';
+        return postJSON('update', { tab: 'fe_inspection_log', idCol: 'Inspection ID', id: iid }, { 'Finding Status': 'Escalated' });
+      });
+      Promise.all(escalatePromises).then(function(results){
+        var failed = results.find(function(res){ return res && res.status === 'error'; });
+        if (failed){
+          alert('Could not mark the findings Escalated: ' + (failed.message || 'unknown error') + '\n\nThe round was NOT closed — nothing else was changed.');
+          if (btnEl){ btnEl.disabled = false; btnEl.textContent = 'Close Round'; }
+          return Promise.reject('handled');
+        }
+        var roundUpdates = {
+          'Status': defectiveCount ? 'Escalated' : 'Closed',
+          'Closed Date': todayStr(),
+          'Units Checked': String(total),
+          'Units OK': String(okCount),
+          'Units Defective': String(defectiveCount)
+        };
+        return postJSON('update', { tab: 'fe_rounds', idCol: 'Round ID', id: active.roundId }, roundUpdates);
+      }).then(function(res){
+        if (res && res.status === 'error'){
+          alert('Could not close the round: ' + (res.message || 'unknown error') + '\n\nAny findings were still marked Escalated — the round itself was NOT closed.');
+          if (btnEl){ btnEl.disabled = false; btnEl.textContent = 'Close Round'; }
+          return Promise.reject('handled');
+        }
+        if (openRows.length){
+          var ctx = {
+            roundId: active.roundId,
+            description: 'Inspection Round ' + active.roundId + ' (' + total + ' units checked, ' +
+              openRows.length + ' with findings):\n' + openRows.map(findingLine).join('\n'),
+            date: todayStr()
+          };
+          try { sessionStorage.setItem('incomingFireExtinguisherRoundContext', JSON.stringify(ctx)); } catch(e){ /* not fatal */ }
+          window.open('action-register.html?fromFireExtinguisherRound=' + encodeURIComponent(active.roundId) + '&lane=ACT', '_blank');
+        }
+        return fetchTab('fe_rounds');
+      }).then(function(rdata){
+        if (rdata) _cache.rounds = rdata;
+        render();
+      }).catch(function(err){
+        if (err !== 'handled') alert('Could not close the round — check your connection.');
+      });
+    }).catch(function(){
+      if (btnEl){ btnEl.disabled = false; btnEl.textContent = 'Close Round'; }
+      alert('Could not check the round — check your connection and try again.');
+    });
   }
   function genRoundId(prefix, tKeyName, idFieldName, period){
     var full = prefix + '-' + period + '-';
@@ -512,6 +681,7 @@
     var shown = results.slice(0, 40);
     var html = '<div class="pm-header"><div><h1>Fire Extinguisher</h1><div class="pm-sub">Search or scan a unit</div></div>'
       + '<a class="pm-full-link" href="' + esc(RETURN_URL) + '">' + esc(RETURN_LABEL) + ' ↗</a></div>';
+    html += roundBannerHtml();
     html += '<div class="fe-search-box">'
       + '<input type="text" id="fe-search-input" placeholder="FE Code, location, agent…" value="' + esc(_searchText) + '">'
       + '<button type="button" class="fe-scan-btn" onclick="FEM.goScan()">📷 Scan QR</button>'
@@ -1783,6 +1953,8 @@
     backToRecord: backToRecord,
     goScan: goScan,
     goScanForInspect: goScanForInspect,
+    startInspectionRound: startInspectionRound,
+    closeInspectionRound: closeInspectionRound,
     extractFeCodeFromScan: extractFeCodeFromScan,
     cancelScan: cancelScan,
     goInspect: goInspect,
