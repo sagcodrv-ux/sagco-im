@@ -133,7 +133,7 @@
   var OUT_STATUS_VALUES = ['Out for Refill','Out for Repair'];
   var OFFSITE_LOCATION = 'Off-Site (Service)';
 
-  var _cache = { master:{headers:[],rows:[]}, inspection:{headers:[],rows:[]}, service:{headers:[],rows:[]}, locations:{headers:[],rows:[]} };
+  var _cache = { master:{headers:[],rows:[]}, inspection:{headers:[],rows:[]}, service:{headers:[],rows:[]}, locations:{headers:[],rows:[]}, rounds:{headers:[],rows:[]} };
   var _zoneList = [];
   // Rev.105 (Issam, voice, 2026-12-01) — a single authoritative list of
   // real locations, each with one fixed Location Code, sourced ONLY
@@ -337,6 +337,35 @@
     }).then(function(r){ return r.json(); });
   }
   function genId(prefix){ return prefix + '-' + Date.now().toString().slice(-8); }
+  // Rev.1 (Issam, voice, 2026-12-01) — BUG FIX: a mobile inspection was
+  // stamping its OWN ad-hoc 'Round ID' (genRoundId('MI', ...), scoped by
+  // month) instead of whichever round the coordinator actually has
+  // running on fire-extinguisher-log.html. That round id never matched
+  // a real fe_rounds row, so a mobile-entered unit never showed up in
+  // the Round filter, Round Detail, or Close Round for the round it was
+  // physically checked during. This reads the real fe_rounds data
+  // (fetched at load, same tab the desktop page's own loadRounds()
+  // reads) and returns the Round ID of whichever round is 'In Progress'
+  // for the given Register ('Inspection' here), or '' if none is
+  // running — same as the desktop's own _activeRounds, and same "leave
+  // it blank if nothing's running" rule as mergeCheckNotesAndRound()
+  // there.
+  function getActiveRoundId(register){
+    var data = _cache.rounds;
+    if (!data || !data.headers || !data.rows) return '';
+    var ridIdx = colIdx(data.headers, 'Round ID'), regIdx = colIdx(data.headers, 'Register'),
+        statIdx = colIdx(data.headers, 'Status');
+    var found = '';
+    data.rows.forEach(function(r){
+      if (found) return;
+      var reg = regIdx > -1 ? String(r[regIdx] || '').trim() : '';
+      var status = statIdx > -1 ? String(r[statIdx] || '').trim() : '';
+      if (reg === register && status === 'In Progress'){
+        found = ridIdx > -1 ? String(r[ridIdx] || '').trim() : '';
+      }
+    });
+    return found;
+  }
   function genRoundId(prefix, tKeyName, idFieldName, period){
     var full = prefix + '-' + period + '-';
     var maxN = 0;
@@ -941,19 +970,48 @@
       errEl.style.display = 'block';
       return;
     }
+    // Rev.1 (Issam, voice, 2026-12-01) — same "describe what's wrong"
+    // requirement the desktop page enforces per failed check; mobile has
+    // one shared Notes field rather than one box per item, so it's
+    // required here instead whenever any item is marked Issue.
+    if (INSP_ITEMS.some(function(f){ return _insp[f] === 'Issue'; }) && !notes){
+      errEl.textContent = 'Please describe the issue found in Notes before saving.';
+      errEl.style.display = 'block';
+      return;
+    }
     errEl.style.display = 'none';
     function finishSave(photoUrl){
+      // Rev.1 (Issam, voice, 2026-12-01) — Round ID now comes from
+      // whichever round the coordinator actually has running (see
+      // getActiveRoundId() above), left blank if none is — not a
+      // self-generated id disconnected from fe_rounds. Finding Status is
+      // now derived the same way the desktop page derives it
+      // (mergeCheckNotesAndRound): 'Open' if any item below is marked
+      // Issue, else blank — without this, an Issue entered here never
+      // showed up as a finding the coordinator's Close Round could see,
+      // escalate, or hand off to an Action.
+      var anyIssue = INSP_ITEMS.some(function(f){ return _insp[f] === 'Issue'; });
       var rec = {
-        'Round ID': genRoundId('MI', 'inspection', 'Round ID', date.slice(0, 7)),
+        'Round ID': getActiveRoundId('Inspection'),
         'FE Code': _selectedCode,
         'Inspection Date': date,
         'Inspector ID': inspector,
         'Notes': notes,
+        'Finding Status': anyIssue ? 'Open' : '',
         'Entry Method': isManual ? 'Manual' : 'Scanned',
         'Damaged Label Photo': photoUrl || '',
         'Record Status': 'Active'
       };
-      INSP_ITEMS.forEach(function(f){ rec[f] = (_insp[f] === 'Issue') ? 'Issue' : ''; });
+      // Rev.1 (Issam, voice, 2026-12-01) — BUG FIX: this wrote the
+      // mobile toggle's own internal value, 'Issue', straight into each
+      // check column. The desktop side (composeFindingText,
+      // mergeCheckNotesAndRound) reads these same columns expecting the
+      // literal 'OK' / 'Not OK' it writes itself — 'Issue' matched
+      // neither, so a mobile-reported failed check never appeared in
+      // the Close Round summary, Round Detail, or the Action's
+      // description text, even once Finding Status correctly flagged
+      // the row as Open. Values now match the desktop's exactly.
+      INSP_ITEMS.forEach(function(f){ rec[f] = (_insp[f] === 'Issue') ? 'Not OK' : 'OK'; });
       postJSON('write', { tab: 'fe_inspection_log' }, [rec]).then(function(res){
         if (res && res.status === 'error'){
           errEl.textContent = 'Save failed: ' + (res.message || 'unknown error');
@@ -1762,12 +1820,14 @@
     fetchTab('fe_master'),
     fetchTab('fe_inspection_log'),
     fetchTab('fe_service_log'),
-    fetchTab('fe_locations')
+    fetchTab('fe_locations'),
+    fetchTab('fe_rounds')
   ]).then(function(results){
     _cache.master = results[0];
     _cache.inspection = results[1];
     _cache.service = results[2];
     _cache.locations = results[3];
+    _cache.rounds = results[4];
     var locIdx = colIdx(_cache.master.headers, 'Current Location');
     if (locIdx > -1){
       var seen = {};
