@@ -2173,22 +2173,51 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 
   function todayISO(){ return new Date().toISOString().slice(0,10); }
 
+  // Rev.118 (Issam, voice, 2026-12-01) — BUG FIX: genRoundId() only
+  // ever scanned whatever was sitting in the browser's own _cache,
+  // which can be minutes or hours old if the tab was left open — so
+  // two people (or two tabs) starting a round without both doing a
+  // fresh hard refresh first could easily compute the SAME "next"
+  // number and both write a round with the identical Round ID, one of
+  // them silently shadowing the other. This is exactly what Issam
+  // found: two FE-R-2026-002 rows in FE Rounds, one closed, one still
+  // open, with the real findings split between them. startRound() now
+  // re-reads FE Rounds fresh immediately before computing the ID —
+  // closing almost all of that window — and, as a backstop, re-reads
+  // it again right after writing: if a second row with the exact same
+  // ID somehow still turns up (two people clicking within the same
+  // instant), it says so plainly instead of leaving a silent, split
+  // duplicate for someone to discover later the way Issam did.
   function startRound(tKeyName){
     var cfg = TABLES[tKeyName];
     if (!cfg || !cfg.roundRegister) return;
     if (!can('add')) return;
     var register = cfg.roundRegister;
     if (_activeRounds[register]) return; // already one running
-    var period = String(new Date().getFullYear());
-    var roundId = genRoundId('FE-R', 'rounds', 'Round ID', period);
-    var row = {
-      'Round ID': roundId, 'Register': register, 'Status': 'In Progress',
-      'Started By': currentUserLabel(), 'Started Date': todayISO()
-    };
-    postJSON('write', {tab: 'fe_rounds'}, [row]).then(function(){
-      return loadRounds();
-    }).then(function(){
-      renderRoundArea(tKeyName);
+    loadRounds().then(function(){
+      if (_activeRounds[register]) { renderRoundArea(tKeyName); return; } // someone else just started one
+      var period = String(new Date().getFullYear());
+      var roundId = genRoundId('FE-R', 'rounds', 'Round ID', period);
+      var row = {
+        'Round ID': roundId, 'Register': register, 'Status': 'In Progress',
+        'Started By': currentUserLabel(), 'Started Date': todayISO()
+      };
+      return postJSON('write', {tab: 'fe_rounds'}, [row]).then(function(res){
+        if (res && res.status === 'error'){
+          alert('Could not start the round: ' + (res.message||'unknown error'));
+          return;
+        }
+        return loadRounds().then(function(){
+          var rdata = _cache['rounds'];
+          var ridIdx = colIdx(rdata.headers, 'Round ID');
+          var matches = rdata.rows.filter(function(r){ return String(r[ridIdx]||'').trim() === roundId; });
+          if (matches.length > 1){
+            alert('Round ID ' + roundId + ' was created twice at the same moment (likely two people starting a round together). ' +
+              'Open the FE Rounds sheet, delete one of the two ' + roundId + ' rows, then refresh this page.');
+          }
+          renderRoundArea(tKeyName);
+        });
+      });
     }).catch(function(){ alert('Could not start the round — check your connection.'); });
   }
 
