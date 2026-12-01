@@ -130,9 +130,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     <label style="font-size:10px;color:var(--fdw-text-muted);font-weight:600">MONTH</label>
     <input type="month" class="fe-month-picker" id="fe-progress-month" onchange="FE.onProgressMonthChange(this.value)">
     <button class="fe-btn" onclick="FE.printMonthly()">🖨 Print Monthly Inspection Sheet</button>
-    <span style="font-size:10px;color:var(--fdw-text-dim);margin-left:auto" id="fe-progress-overdue-warn"></span>
   </div>
-  <div class="fe-progress-board" id="fe-progress-board"></div>
   <div id="fe-not-inspected-panel"></div>
   <div style="font-weight:400;font-size:10px;opacity:.8;margin:10px 0 4px">One row per inspection event, appended — never overwritten.</div>
   <div id="live-table-inspection" class="fe-open"></div>
@@ -144,7 +142,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     <label style="font-size:10px;color:var(--fdw-text-muted);font-weight:600">YEAR</label>
     <select class="fe-month-picker" id="fe-svc-year" onchange="FE.onSvcYearChange(this.value)"></select>
   </div>
-  <div class="fe-progress-board" id="fe-svc-progress-board"></div>
   <div id="fe-not-serviced-panel"></div>
   <div id="live-table-service" class="fe-open"></div>
 </div>
@@ -1088,12 +1085,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      Clicking a card filters the register below to that group and
      opens the "not yet inspected" list for exactly that group+month,
      so the inspector knows which units are still outstanding. */
-  var _progressSelectedPlant = null;
-  // Same idea, kept separate (Issam, voice, 2026-11-24): the Annual
-  // Service board's own "which plant card is picked" state, so
-  // selecting a card there doesn't fight with the Monthly Inspection
-  // board's own selection.
-  var _progressSelectedPlantSvc = null;
+  // Rev.112 (Issam, voice, 2026-12-01) — removed the per-Plant/Group
+  // progress cards from both the Monthly Inspection and Annual
+  // Service tabs: now that entry is per-unit by FE Code, grouping by
+  // plant no longer matched how the work is actually done, and the
+  // cards just hid units rather than helping find them. Each tab now
+  // shows one flat, ungrouped list of units still pending, found by
+  // FE Code, with its current location pulled live from FE Master
+  // Inventory — see renderNotInspectedPanel()/renderNotServicedPanel()
+  // below. Units parked in Spare Storage or already out for repair/
+  // refill are left off both lists; they aren't on site to inspect or
+  // service anyway.
+  var EXCLUDE_FROM_PENDING_LISTS = ['Spare Storage', 'Out for Repair', 'Out for Refill'];
   function getSelectedProgressMonth(){
     var el = document.getElementById('fe-progress-month');
     if (el && el.value) return el.value; // 'YYYY-MM'
@@ -1101,99 +1104,28 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
   }
   function renderProgressBoard(){
-    var boardEl = document.getElementById('fe-progress-board');
-    if (!boardEl) return; // not on this tab yet
+    var panelEl = document.getElementById('fe-not-inspected-panel');
+    if (!panelEl) return; // not on this tab yet
     var monthEl = document.getElementById('fe-progress-month');
     if (monthEl && !monthEl.value) monthEl.value = getSelectedProgressMonth();
-    var ym = getSelectedProgressMonth();
-
-    var m = _cache['master'];
-    var insp = _cache['inspection'];
-    if (!m || !m.headers || !m.rows){ boardEl.innerHTML = ''; return; }
-    var statusIdx = colIdx(m.headers, STATUS_COL);
-    var plantIdx = colIdx(m.headers, 'Plant');
-    var codeIdxM = colIdx(m.headers, 'FE Code');
-
-    // Which FE Codes have an inspection logged in the selected month
-    var inspectedThisMonth = {};
-    if (insp && insp.headers && insp.rows){
-      var codeIdxI = colIdx(insp.headers, 'FE Code');
-      var dateIdxI = colIdx(insp.headers, 'Inspection Date');
-      insp.rows.forEach(function(r){
-        var d = dateIdxI > -1 ? String(r[dateIdxI]||'').trim() : '';
-        if (d.indexOf(ym) === 0) { // 'YYYY-MM-DD'.indexOf('YYYY-MM') === 0
-          var code = codeIdxI > -1 ? String(r[codeIdxI]||'').trim() : '';
-          if (code) inspectedThisMonth[code] = true;
-        }
-      });
-    }
-
-    // Tally total + inspected per Plant group
-    var totals = {}, done = {};
-    PLANT_GROUPS.forEach(function(p){ totals[p] = 0; done[p] = 0; });
-    m.rows.forEach(function(r){
-      if (statusIdx > -1 && String(r[statusIdx]||'').trim().toLowerCase() === 'removed') return;
-      var plant = plantIdx > -1 ? String(r[plantIdx]||'').trim() : '';
-      if (!plant || totals[plant] === undefined) plant = 'Unassigned';
-      totals[plant] = (totals[plant]||0) + 1;
-      var code = codeIdxM > -1 ? String(r[codeIdxM]||'').trim() : '';
-      if (code && inspectedThisMonth[code]) done[plant] = (done[plant]||0) + 1;
-    });
-
-    // Rev.21 (Issam, voice, 2026-11-10) — a group with zero units on
-    // file is just clutter (Warehouse, Spare today), so it's hidden
-    // here rather than shown as a permanent "0 of 0" card. Marbael
-    // Acc. is the one exception: it's a real site with no units
-    // logged *yet*, so its card stays visible as a standing reminder
-    // that it still needs to be added to the master inventory — and
-    // it will show real counts automatically the moment it is,
-    // without any further page change.
-    var ALWAYS_SHOW_EVEN_IF_EMPTY = ['Marbael Acc.'];
-    boardEl.innerHTML = PLANT_GROUPS.filter(function(p){
-      return (totals[p] || 0) > 0 || ALWAYS_SHOW_EVEN_IF_EMPTY.indexOf(p) > -1;
-    }).map(function(p){
-      var total = totals[p] || 0;
-      var doneCount = done[p] || 0;
-      var pct = total ? Math.round((doneCount/total)*100) : 0;
-      var colorClass = total === 0 ? 'amb' : (pct >= 100 ? 'grn' : (pct > 0 ? 'amb' : 'red'));
-      var sel = (_progressSelectedPlant === p) ? ' selected' : '';
-      return '<div class="fe-progress-card'+sel+'" onclick="FE.onProgressCardClick(\''+p+'\')">' +
-        '<div class="fe-progress-name">' + p + '</div>' +
-        '<div class="fe-progress-count">' + doneCount + ' of ' + total + ' inspected' + (total===0?' (none on file)':'') + '</div>' +
-        '<div class="fe-progress-bar-track"><div class="fe-progress-bar-fill ' + colorClass + '" style="width:' + pct + '%"></div></div>' +
-      '</div>';
-    }).join('');
-
-    // Overdue warning: inside the last 5 days of the selected month
-    // (and only if it's the current month, not a past one being
-    // reviewed), list any group still below 100%.
-    var warnEl = document.getElementById('fe-progress-overdue-warn');
-    if (warnEl){
-      var now = new Date();
-      var nowYm = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0');
-      var daysInMonth = new Date(now.getFullYear(), now.getMonth()+1, 0).getDate();
-      var daysLeft = daysInMonth - now.getDate();
-      if (ym === nowYm && daysLeft <= 5){
-        var incomplete = PLANT_GROUPS.filter(function(p){ return (totals[p]||0) > 0 && (done[p]||0) < (totals[p]||0); });
-        warnEl.textContent = incomplete.length
-          ? ('⚠ ' + daysLeft + ' day' + (daysLeft===1?'':'s') + ' left this month — not yet complete: ' + incomplete.join(', '))
-          : '✓ All groups complete for this month';
-        warnEl.style.color = incomplete.length ? 'var(--fdw-red)' : 'var(--fdw-grn)';
-      } else {
-        warnEl.textContent = '';
-      }
-    }
-    renderNotInspectedPanel(ym);
+    renderNotInspectedPanel(getSelectedProgressMonth());
   }
+
+  /* Rev.112 (Issam, voice, 2026-12-01) — flat, ungrouped replacement
+     for the old per-Plant progress cards: every active unit not yet
+     inspected in the selected month, found by FE Code, sorted by
+     code, with its current location read live from FE Master
+     Inventory each time (not stored, so a relocation shows up here
+     immediately). Units in Spare Storage or already out for repair/
+     refill are left off — see EXCLUDE_FROM_PENDING_LISTS. Turns red
+     as an overdue warning in the last 5 days of the current month. */
   function renderNotInspectedPanel(ym){
     var panelEl = document.getElementById('fe-not-inspected-panel');
     if (!panelEl) return;
-    if (!_progressSelectedPlant){ panelEl.innerHTML = ''; return; }
     var m = _cache['master'];
     var insp = _cache['inspection'];
     if (!m || !m.headers || !m.rows){ panelEl.innerHTML = ''; return; }
     var statusIdx = colIdx(m.headers, STATUS_COL);
-    var plantIdx = colIdx(m.headers, 'Plant');
     var codeIdxM = colIdx(m.headers, 'FE Code');
     var locIdxM = colIdx(m.headers, 'Current Location');
     var inspectedThisMonth = {};
@@ -1210,22 +1142,36 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }
     var missing = [];
     m.rows.forEach(function(r){
-      if (statusIdx > -1 && String(r[statusIdx]||'').trim().toLowerCase() === 'removed') return;
-      var plant = plantIdx > -1 ? String(r[plantIdx]||'').trim() : '';
-      if (!plant) plant = 'Unassigned';
-      if (plant !== _progressSelectedPlant) return;
+      var status = statusIdx > -1 ? String(r[statusIdx]||'').trim() : '';
+      if (status.toLowerCase() === 'removed') return;
+      if (EXCLUDE_FROM_PENDING_LISTS.indexOf(status) > -1) return;
       var code = codeIdxM > -1 ? String(r[codeIdxM]||'').trim() : '';
       if (code && !inspectedThisMonth[code]){
         missing.push({ code: code, loc: locIdxM > -1 ? String(r[locIdxM]||'').trim() : '' });
       }
     });
+    missing.sort(function(a,b){ return a.code < b.code ? -1 : (a.code > b.code ? 1 : 0); });
+
+    // Overdue styling: last 5 days of the CURRENT month only — a past
+    // month being reviewed never shows red, it already happened.
+    var now = new Date();
+    var nowYm = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0');
+    var daysInMonth = new Date(now.getFullYear(), now.getMonth()+1, 0).getDate();
+    var daysLeft = daysInMonth - now.getDate();
+    var overdue = (ym === nowYm && daysLeft <= 5 && missing.length > 0);
+
     if (!missing.length){
-      panelEl.innerHTML = '<div class="fe-not-inspected-panel"><strong style="color:var(--fdw-grn);font-size:11px">✓ ' + _progressSelectedPlant + ' — every unit inspected for ' + ym + '.</strong></div>';
+      panelEl.innerHTML = '<div class="fe-not-inspected-panel"><strong style="color:var(--fdw-grn);font-size:11px">✓ Every active unit inspected for ' + ym + '.</strong></div>';
       return;
     }
-    panelEl.innerHTML = '<div class="fe-not-inspected-panel"><strong style="font-size:11px;color:var(--fdw-gold-lt)">' +
-      _progressSelectedPlant + ' — ' + missing.length + ' unit' + (missing.length===1?'':'s') + ' not yet inspected for ' + ym + ':</strong>' +
-      '<div style="margin-top:6px;font-size:10.5px;color:var(--fdw-text-muted);max-height:120px;overflow:auto">' +
+    var headerColor = overdue ? 'var(--fdw-red)' : 'var(--fdw-gold-lt)';
+    var overdueLine = overdue
+      ? '<div style="font-size:10.5px;color:var(--fdw-red);font-weight:700;margin-top:2px">⚠ ' + daysLeft + ' day' + (daysLeft===1?'':'s') + ' left this month</div>'
+      : '';
+    panelEl.innerHTML = '<div class="fe-not-inspected-panel"' + (overdue ? ' style="border-color:var(--fdw-red)"' : '') + '>' +
+      '<strong style="font-size:11px;color:' + headerColor + '">' + missing.length + ' unit' + (missing.length===1?'':'s') + ' not yet inspected for ' + ym + ':</strong>' +
+      overdueLine +
+      '<div style="margin-top:6px;font-size:10.5px;color:var(--fdw-text-muted);max-height:160px;overflow:auto">' +
       missing.map(function(x){ return x.code + (x.loc ? ' — ' + x.loc : ''); }).join('<br>') +
       '</div></div>';
   }
@@ -1240,6 +1186,31 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      inspection's own Seal/Pin/Hose/Notes — a unit not yet inspected
      prints with those columns blank, ready to fill in by hand or
      after someone completes it on the page. */
+  /* Rev.112 (Issam, voice, 2026-12-01) — the printed sheet is still
+     laid out per Plant/Group (it mirrors your paper form), even though
+     the on-screen board that used to pick one via its cards is gone.
+     This is just a plant picker: pick a group + month, print that
+     sheet — no change to printMonthlyInspection() itself. */
+  function openPrintMonthlyModal(){
+    var root = document.getElementById('fe-modal-root');
+    var ym = getSelectedProgressMonth();
+    root.innerHTML = '<div class="fe-modal-bg" id="fe-modal-bg"><div class="fe-modal">' +
+      '<h3>Print Monthly Inspection Sheet</h3>' +
+      '<div class="fe-field"><label>Plant / Group</label>' +
+        '<select id="fe-print-plant">' + PLANT_GROUPS.map(function(p){ return '<option value="'+p+'">'+p+'</option>'; }).join('') + '</select></div>' +
+      '<div class="fe-field"><label>Month</label><input type="month" id="fe-print-month" value="'+ym+'"></div>' +
+      '<div class="fe-modal-actions"><button class="fe-btn fe-btn-cancel" id="fe-modal-cancel">Cancel</button>' +
+      '<button class="fe-btn fe-btn-add" id="fe-print-go">🖨 Print</button></div></div></div>';
+    document.getElementById('fe-modal-cancel').onclick = function(){ root.innerHTML=''; };
+    document.getElementById('fe-modal-bg').onclick = function(e){ if(e.target.id==='fe-modal-bg') root.innerHTML=''; };
+    document.getElementById('fe-print-go').onclick = function(){
+      var plant = document.getElementById('fe-print-plant').value;
+      var monthVal = document.getElementById('fe-print-month').value || ym;
+      root.innerHTML = '';
+      printMonthlyInspection(plant, monthVal);
+    };
+  }
+
   function printMonthlyInspection(plant, ym){
     var m = _cache['master'];
     if (!m || !m.headers || !m.rows){ alert('Master Inventory hasn\'t loaded yet — try again in a moment.'); return; }
@@ -1388,11 +1359,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     document.getElementById('fe-gi-bg').onclick = function(e){ if (e.target.id==='fe-gi-bg') root.innerHTML=''; };
     document.getElementById('fe-gi-save').onclick = saveGroupInspection;
     updateGiRoundIdPreview();
-    // If a plant was already selected on the progress board, start there.
-    if (_progressSelectedPlant){
-      document.getElementById('fe-gi-plant').value = _progressSelectedPlant;
-      renderGiUnitTable();
-    }
+    // Rev.112 (Issam, voice, 2026-12-01) — this whole modal is already
+    // unused (group/round entry was dropped Rev.109); the old "start
+    // on the plant already selected on the progress board" prefill is
+    // removed along with that board rather than left dangling on a
+    // variable that no longer exists.
   }
   function updateGiRoundIdPreview(){
     var dateEl = document.getElementById('fe-gi-date');
@@ -1988,87 +1959,27 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     sel.innerHTML = years.map(function(y){ return '<option value="'+y+'"'+(y===thisYear?' selected':'')+'>'+y+'</option>'; }).join('');
   }
   function renderServiceProgressBoard(){
-    var boardEl = document.getElementById('fe-svc-progress-board');
-    if (!boardEl) return;
+    var panelEl = document.getElementById('fe-not-serviced-panel');
+    if (!panelEl) return;
     populateSvcYearPicker();
     var yearSel = document.getElementById('fe-svc-year');
     var year = yearSel ? yearSel.value : String(new Date().getFullYear());
-
-    var m = _cache['master'];
-    var s = _cache['service'];
-    if (!m || !m.headers || !m.rows){ boardEl.innerHTML = ''; return; }
-    var statusIdx = colIdx(m.headers, STATUS_COL);
-    var plantIdx = colIdx(m.headers, 'Plant');
-    var codeIdxM = colIdx(m.headers, 'FE Code');
-
-    var servicedThisYear = {}, outForService = getUnitsOutForService();
-    if (s && s.headers && s.rows){
-      var sStatusIdx = colIdx(s.headers, STATUS_COL);
-      var sCodeIdx = colIdx(s.headers, 'FE Code');
-      var sRetIdx = colIdx(s.headers, 'Return Date');
-      s.rows.forEach(function(r){
-        if (sStatusIdx>-1 && String(r[sStatusIdx]||'').trim().toLowerCase()==='removed') return;
-        var ret = sRetIdx>-1 ? String(r[sRetIdx]||'').trim() : '';
-        if (ret.indexOf(year) === 0){
-          var code = sCodeIdx>-1 ? String(r[sCodeIdx]||'').trim() : '';
-          if (code) servicedThisYear[code] = true;
-        }
-      });
-    }
-
-    var totals = {}, serviced = {}, out = {};
-    PLANT_GROUPS.forEach(function(p){ totals[p]=0; serviced[p]=0; out[p]=0; });
-    m.rows.forEach(function(r){
-      if (statusIdx>-1 && String(r[statusIdx]||'').trim().toLowerCase()==='removed') return;
-      var plant = plantIdx>-1 ? String(r[plantIdx]||'').trim() : '';
-      if (!plant || totals[plant]===undefined) plant = 'Unassigned';
-      totals[plant] = (totals[plant]||0) + 1;
-      var code = codeIdxM>-1 ? String(r[codeIdxM]||'').trim() : '';
-      if (code && servicedThisYear[code]) serviced[plant] = (serviced[plant]||0) + 1;
-      else if (code && outForService[code]) out[plant] = (out[plant]||0) + 1;
-    });
-
-    // Rev.21 — same hide-if-empty rule as the Monthly Inspection board
-    // above, Marbael Acc. kept as the one standing exception.
-    var ALWAYS_SHOW_EVEN_IF_EMPTY_SVC = ['Marbael Acc.'];
-    boardEl.innerHTML = PLANT_GROUPS.filter(function(p){
-      return (totals[p] || 0) > 0 || ALWAYS_SHOW_EVEN_IF_EMPTY_SVC.indexOf(p) > -1;
-    }).map(function(p){
-      var total = totals[p]||0, svc = serviced[p]||0, o = out[p]||0;
-      var pending = Math.max(0, total - svc - o);
-      var svcPct = total ? (svc/total*100) : 0;
-      var outPct = total ? (o/total*100) : 0;
-      // Clickable + selectable, same behaviour as the Monthly
-      // Inspection board's cards (Issam, voice, 2026-11-24): selects
-      // the card, filters the register below to that plant, and
-      // opens the pending-units list underneath.
-      var sel = (_progressSelectedPlantSvc === p) ? ' selected' : '';
-      return '<div class="fe-progress-card'+sel+'" onclick="FE.onSvcProgressCardClick(\''+p+'\')">' +
-        '<div class="fe-progress-name">' + p + '</div>' +
-        '<div class="fe-progress-count">' + svc + ' serviced · ' + o + ' out · ' + pending + ' pending (of ' + total + ')</div>' +
-        '<div class="fe-progress-bar-track stacked">' +
-          '<div class="fe-progress-bar-fill grn" style="width:'+svcPct+'%"></div>' +
-          '<div class="fe-progress-bar-fill amb" style="width:'+outPct+'%"></div>' +
-        '</div>' +
-      '</div>';
-    }).join('') + '<div class="fe-progress-legend" style="grid-column:1/-1"><span><i style="background:var(--fdw-grn)"></i>Serviced</span><span><i style="background:var(--fdw-amb)"></i>Out for service</span><span><i style="background:rgba(255,255,255,.15)"></i>Not yet sent</span></div>';
     renderNotServicedPanel(year);
   }
 
-  // Companion to renderNotInspectedPanel, for the Annual Service board
-  // (Issam, voice, 2026-11-24): for the selected plant, lists exactly
-  // which units are still pending for the selected year, split into
-  // Out for service (already sent, not back yet) and Not yet sent —
-  // the board's own two "not green" states, so the list matches the
-  // bar it was opened from.
+  /* Rev.112 (Issam, voice, 2026-12-01) — flat, ungrouped replacement
+     for the old per-Plant progress cards, same treatment as
+     renderNotInspectedPanel above: every active unit not yet serviced
+     this year, found by FE Code, sorted by code, split into "Out for
+     service" (already sent, not back yet) and "Not yet sent" — the
+     two states that actually need different action. Units in Spare
+     Storage or already out for repair/refill are left off. */
   function renderNotServicedPanel(year){
     var panelEl = document.getElementById('fe-not-serviced-panel');
     if (!panelEl) return;
-    if (!_progressSelectedPlantSvc){ panelEl.innerHTML = ''; return; }
     var m = _cache['master'];
     if (!m || !m.headers || !m.rows){ panelEl.innerHTML = ''; return; }
     var statusIdx = colIdx(m.headers, STATUS_COL);
-    var plantIdx = colIdx(m.headers, 'Plant');
     var codeIdxM = colIdx(m.headers, 'FE Code');
     var locIdxM = colIdx(m.headers, 'Current Location');
 
@@ -2091,24 +2002,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 
     var outForServiceList = [], notYetSentList = [];
     m.rows.forEach(function(r){
-      if (statusIdx>-1 && String(r[statusIdx]||'').trim().toLowerCase()==='removed') return;
-      var plant = plantIdx>-1 ? String(r[plantIdx]||'').trim() : '';
-      if (!plant) plant = 'Unassigned';
-      if (plant !== _progressSelectedPlantSvc) return;
+      var status = statusIdx>-1 ? String(r[statusIdx]||'').trim() : '';
+      if (status.toLowerCase() === 'removed') return;
+      if (EXCLUDE_FROM_PENDING_LISTS.indexOf(status) > -1) return;
       var code = codeIdxM>-1 ? String(r[codeIdxM]||'').trim() : '';
       if (!code || servicedThisYear[code]) return; // already serviced this year — not pending
       var loc = locIdxM>-1 ? String(r[locIdxM]||'').trim() : '';
       if (outNow[code]) outForServiceList.push({ code: code, loc: loc });
       else notYetSentList.push({ code: code, loc: loc });
     });
+    outForServiceList.sort(function(a,b){ return a.code < b.code ? -1 : (a.code > b.code ? 1 : 0); });
+    notYetSentList.sort(function(a,b){ return a.code < b.code ? -1 : (a.code > b.code ? 1 : 0); });
 
     if (!outForServiceList.length && !notYetSentList.length){
-      panelEl.innerHTML = '<div class="fe-not-inspected-panel"><strong style="color:var(--fdw-grn);font-size:11px">✓ ' +
-        _progressSelectedPlantSvc + ' — every unit serviced for ' + year + '.</strong></div>';
+      panelEl.innerHTML = '<div class="fe-not-inspected-panel"><strong style="color:var(--fdw-grn);font-size:11px">✓ Every active unit serviced for ' + year + '.</strong></div>';
       return;
     }
-    var html = '<div class="fe-not-inspected-panel"><strong style="font-size:11px;color:var(--fdw-gold-lt)">' +
-      _progressSelectedPlantSvc + ' — pending for ' + year + ':</strong>';
+    var html = '<div class="fe-not-inspected-panel"><strong style="font-size:11px;color:var(--fdw-gold-lt)">Pending for ' + year + ':</strong>';
     if (outForServiceList.length){
       html += '<div style="margin-top:6px;font-size:10.5px;color:var(--fdw-amb);font-weight:600">Out for service (' + outForServiceList.length + '):</div>' +
         '<div style="font-size:10.5px;color:var(--fdw-text-muted);max-height:100px;overflow:auto">' +
@@ -2971,10 +2881,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       renderTableArea(tKeyName);
     },
     onProgressMonthChange: function(val){ renderProgressBoard(); },
-    printMonthly: function(){
-      if (!_progressSelectedPlant){ alert('Click a group\'s card above first, to choose which one to print.'); return; }
-      printMonthlyInspection(_progressSelectedPlant, getSelectedProgressMonth());
-    },
+    printMonthly: function(){ openPrintMonthlyModal(); },
     openGroupInspection: function(){ if (can('add')) openGroupInspectionModal(); },
     renderGiUnitTable: renderGiUnitTable,
     openServiceBatchOut: function(){ if (can('add')) openServiceBatchOutModal(); },
@@ -3006,24 +2913,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       document.querySelectorAll('#fe-gi-tbody tr').forEach(function(tr){
         tr.style.display = (!q || tr.textContent.toLowerCase().indexOf(q) > -1) ? '' : 'none';
       });
-    },
-    onProgressCardClick: function(plant){
-      _progressSelectedPlant = (_progressSelectedPlant === plant) ? null : plant;
-      renderProgressBoard();
-      if (_progressSelectedPlant){
-        _filters['inspection'] = {search:'', category:'', special:null, plant: _progressSelectedPlant, unit:''};
-        renderShell('inspection', _cache['inspection']);
-      }
-    },
-    // Same concept as onProgressCardClick above, for the Annual
-    // Service board (Issam, voice, 2026-11-24).
-    onSvcProgressCardClick: function(plant){
-      _progressSelectedPlantSvc = (_progressSelectedPlantSvc === plant) ? null : plant;
-      renderServiceProgressBoard();
-      if (_progressSelectedPlantSvc){
-        _filters['service'] = {search:'', category:'', special:null, plant: _progressSelectedPlantSvc, unit:''};
-        renderShell('service', _cache['service']);
-      }
     },
     openAdd: function(tKeyName){
       var cfg = TABLES[tKeyName];
