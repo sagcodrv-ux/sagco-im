@@ -2529,11 +2529,42 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       } else {
         html += '<div style="font-size:11px;opacity:.6">No units found on file for this round.</div>';
       }
+      // Rev.120 (Issam, voice, 2026-12-01) — this round closed with
+      // findings, but its Action Register hand-off never happened:
+      // window.open() inside closeRound() fires after a server
+      // round-trip, which most browsers no longer treat as a direct
+      // result of the click, so they block it as a pop-up — exactly
+      // what happened here. Rather than depend on that popup ever
+      // working, Round Detail now offers its own button for this
+      // one case (closed, has findings, no Action Reference yet).
+      // It fires window.open() straight from this click, with
+      // nothing awaited first, so there's nothing for a browser to
+      // treat as unsolicited.
+      var hasFindings = items.some(function(it){ return it.status === 'Escalated' || it.status === 'Open'; });
+      var hasAction = arIdx > -1 && String(roundRow[arIdx]||'').trim();
+      var createActionBtnHtml = (hasFindings && !hasAction)
+        ? '<button class="fe-btn fe-btn-add" id="fe-create-action-btn">⚡ Create Action for This Round</button>' : '';
       root.innerHTML = '<div class="fe-modal-bg" id="fe-modal-bg"><div class="fe-modal">' +
         '<h3>Round Detail</h3>' + html +
-        '<div class="fe-modal-actions"><button class="fe-btn fe-btn-add" id="fe-modal-cancel">Close</button></div></div></div>';
+        '<div class="fe-modal-actions">' + createActionBtnHtml + '<button class="fe-btn fe-btn-add" id="fe-modal-cancel">Close</button></div></div></div>';
       document.getElementById('fe-modal-cancel').onclick = function(){ root.innerHTML=''; };
       document.getElementById('fe-modal-bg').onclick = function(e){ if(e.target.id==='fe-modal-bg') root.innerHTML=''; };
+      var createActionBtn = document.getElementById('fe-create-action-btn');
+      if (createActionBtn){
+        createActionBtn.onclick = function(){
+          var findingItems = items.filter(function(it){ return it.status === 'Escalated' || it.status === 'Open'; });
+          var lines = findingItems.map(function(it){ return '• ' + it.code + ' — ' + it.finding; });
+          var totalChecked = ucIdx>-1 ? String(roundRow[ucIdx]||items.length) : String(items.length);
+          var ctx = {
+            roundId: roundId,
+            description: register + ' Round ' + roundId + ' (' + totalChecked + ' units checked, ' +
+              findingItems.length + ' with findings):\n' + lines.join('\n'),
+            date: todayISO()
+          };
+          try { sessionStorage.setItem('incomingFireExtinguisherRoundContext', JSON.stringify(ctx)); } catch(e){ /* not fatal */ }
+          window.open('action-register.html?fromFireExtinguisherRound=' + encodeURIComponent(roundId) + '&lane=ACT', '_blank');
+        };
+      }
     }
 
     // Switch to the round's own register tab, so there's real context
