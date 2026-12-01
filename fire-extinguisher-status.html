@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SAGCO IMS — Fire Extinguisher Status</title>
+<style>
+  :root {
+    --bg: #0D1B35; --bg2: #142140; --bg3: #1a2a50;
+    --gold: #C9A84C; --gold-lt: #E8C97A;
+    --text: rgba(255,255,255,.92); --text-muted: rgba(255,255,255,.55); --text-dim: rgba(255,255,255,.35);
+    --border: rgba(255,255,255,.08); --border-gold: rgba(201,168,76,.35);
+    --grn: #4FCB9E; --amb: #E8B339; --red: #F0685C; --blue: #5B9BD5;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg); color: var(--text); min-height: 100vh; line-height: 1.5; font-size: 14px;
+  }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 28px 18px 50px; }
+  .logo { text-align: center; margin-bottom: 20px; }
+  .logo h1 { font-size: 16px; font-weight: 700; color: var(--gold-lt); letter-spacing: .02em; }
+  .logo p { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
+  .card {
+    background: var(--bg2); border: 1px solid var(--border-gold); border-radius: 14px;
+    padding: 20px 20px; box-shadow: 0 8px 32px rgba(0,0,0,.25); margin-bottom: 14px;
+  }
+  .code-row { display:flex; align-items:center; justify-content:space-between; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .code-row .code { font-size: 22px; font-weight: 800; color: var(--gold-lt); letter-spacing:.02em; }
+  .badge { display:inline-block; padding: 4px 11px; border-radius: 20px; font-size: 11px; font-weight: 700; border: 1px solid; white-space: nowrap; }
+  .badge-grn { background: rgba(79,203,158,.14); color: var(--grn); border-color: rgba(79,203,158,.4); }
+  .badge-amb { background: rgba(232,179,57,.14); color: var(--amb); border-color: rgba(232,179,57,.4); }
+  .badge-red { background: rgba(240,104,92,.14); color: var(--red); border-color: rgba(240,104,92,.4); }
+  .badge-dim { background: rgba(255,255,255,.06); color: var(--text-dim); border-color: var(--border); }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; font-size: 13px; border-top: 1px solid var(--border); }
+  .row:first-of-type { border-top: none; }
+  .row .k { color: var(--text-muted); }
+  .row .v { font-weight: 600; text-align: right; }
+  .row .v.warn { color: var(--amb); }
+  .row .v.bad { color: var(--red); }
+  .sec-title { font-size: 11px; font-weight: 700; color: var(--gold-lt); text-transform: uppercase; letter-spacing: .04em; margin: 18px 0 8px; }
+  .hist-item { padding: 9px 0; border-top: 1px solid var(--border); font-size: 12.5px; }
+  .hist-item:first-child { border-top: none; }
+  .hist-top { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
+  .hist-date { color: var(--text-muted); }
+  .hist-finding { color: var(--text-muted); font-size: 11.5px; }
+  .empty-note { font-size: 12px; color: var(--text-dim); padding: 6px 0; }
+  .footer-note { font-size: 11px; color: var(--text-dim); text-align: center; margin-top: 18px; line-height: 1.6; }
+  .loading { text-align: center; padding: 40px 20px; color: var(--text-muted); }
+  .err-card h2 { font-size: 15px; color: var(--red); margin-bottom: 6px; }
+  .err-card p { font-size: 12.5px; color: var(--text-muted); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="logo">
+    <h1>SAGCO IMS</h1>
+    <p>Fire Extinguisher — Status</p>
+  </div>
+
+  <div id="state-loading" class="card">
+    <div class="loading">Loading status…</div>
+  </div>
+
+  <div id="state-error" class="card err-card hidden">
+    <h2>Not Found</h2>
+    <p id="error-sub">This code could not be matched to a fire extinguisher on file.</p>
+  </div>
+
+  <div id="state-main" class="hidden"></div>
+
+  <div class="footer-note">This is a read-only status page — no login required.<br>For inspection, maintenance or relocation, use the SAGCO IMS portal.</div>
+</div>
+
+<script>
+var SHEETS_URL = 'https://script.google.com/macros/s/AKfycbzpMxyCTh6J-qH-rwPwux6J9bzwEwHYQPNxTI-IRrWX6vhXRlZYESaZdUeWiTqdNIPKoQ/exec';
+
+function qsParam(name){
+  var m = new RegExp('[?&]' + name + '=([^&]+)').exec(window.location.search);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+var CODE = qsParam('code');
+
+function showState(id){
+  ['state-loading','state-error','state-main'].forEach(function(s){
+    document.getElementById(s).classList.toggle('hidden', s !== id);
+  });
+}
+function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function colIdx(headers, name){ return headers.indexOf(name); }
+function fetchTab(tab){
+  return fetch(SHEETS_URL + '?tab=' + encodeURIComponent(tab) + '&action=read')
+    .then(function(r){ return r.json(); })
+    .then(function(data){ return (data && data.headers && data.rows) ? data : {headers:[],rows:[]}; })
+    .catch(function(){ return {headers:[],rows:[]}; });
+}
+
+var CHECK_FIELDS = ['Anti-Tamper Seal','Pin','Hose','Pressure','Body','Handle'];
+
+/* Rev.115 (Issam, voice, 2026-12-01) — reads a finding off ANY
+   inspection row, old or new. New rows (post round-tracking feature)
+   carry their own 'Finding Status' column and a dedicated "<item>
+   Note" column per check. Older rows (and anything saved from the
+   mobile page before it's updated to match) only ever set a check
+   column to a truthy non-'OK' value ('Issue', free text, etc.), with
+   no Finding Status or per-item note at all — this still recognizes
+   those as a finding, just without the itemized note text. */
+function composeFinding(headers, row){
+  var findIdx = colIdx(headers, 'Finding Status');
+  var finding = findIdx > -1 ? String(row[findIdx]||'').trim() : '';
+  var parts = [];
+  CHECK_FIELDS.forEach(function(cf){
+    var idx = colIdx(headers, cf);
+    if (idx < 0) return;
+    var v = String(row[idx]||'').trim();
+    if (!v || v.toUpperCase() === 'OK') return;
+    var noteIdx = colIdx(headers, cf + ' Note');
+    var note = noteIdx > -1 ? String(row[noteIdx]||'').trim() : '';
+    parts.push(cf + (note ? ': ' + note : ''));
+  });
+  var text = parts.join('; ');
+  if (!finding) finding = text ? 'Open' : '';
+  return { status: finding, text: text };
+}
+
+function statusBadge(status){
+  if (!status || status === 'Active') return '<span class="badge badge-grn">Active</span>';
+  if (status === 'Removed') return '<span class="badge badge-dim">Decommissioned</span>';
+  if (status === 'Spare Storage') return '<span class="badge badge-dim">Spare Storage</span>';
+  if (status === 'Out for Repair' || status === 'Out for Refill') return '<span class="badge badge-amb">' + esc(status) + '</span>';
+  return '<span class="badge badge-dim">' + esc(status) + '</span>';
+}
+function findingBadge(f){
+  if (!f.status) return '<span class="badge badge-grn" style="padding:2px 8px;font-size:10px">OK</span>';
+  if (f.status === 'Dismissed') return '<span class="badge badge-dim" style="padding:2px 8px;font-size:10px">Dismissed</span>';
+  if (f.status === 'Escalated') return '<span class="badge" style="padding:2px 8px;font-size:10px;background:rgba(201,168,76,.14);color:var(--gold);border:1px solid rgba(201,168,76,.4)">Escalated</span>';
+  return '<span class="badge badge-red" style="padding:2px 8px;font-size:10px">Open</span>';
+}
+
+function init(){
+  if (!CODE){
+    document.getElementById('error-sub').textContent = 'No fire extinguisher code was found in this link.';
+    showState('state-error');
+    return;
+  }
+  Promise.all([fetchTab('fe_master'), fetchTab('fe_service_log'), fetchTab('fe_inspection_log')])
+    .then(function(res){
+      var master = res[0], svc = res[1], insp = res[2];
+      var mCodeIdx = colIdx(master.headers, 'FE Code');
+      var row = master.rows.find(function(r){ return mCodeIdx > -1 && String(r[mCodeIdx]||'').trim() === CODE; });
+      if (!row){
+        document.getElementById('error-sub').textContent = '"' + CODE + '" does not match any fire extinguisher on file.';
+        showState('state-error');
+        return;
+      }
+      renderMain(master.headers, row, svc, insp);
+      showState('state-main');
+    })
+    .catch(function(){
+      document.getElementById('error-sub').textContent = 'Could not reach the live register. Please try again.';
+      showState('state-error');
+    });
+}
+
+function renderMain(headers, row, svc, insp){
+  function val(name){ var i = colIdx(headers, name); return i > -1 ? String(row[i]||'').trim() : ''; }
+  var status = val('Record Status') || 'Active';
+  var loc = val('Current Location'), locCode = val('Location Code'), agent = val('Agent'),
+      capacity = val('Capacity'), plant = val('Plant'), unit = val('Unit');
+
+  // Most recent COMPLETED service/refill (has a Return Date) gives
+  // both the last-serviced date and the current Expire Date.
+  var lastDate = '', expiry = '';
+  if (svc.headers.length){
+    var sCodeIdx = colIdx(svc.headers, 'FE Code'), sStatIdx = colIdx(svc.headers, 'Record Status'),
+        sRetIdx = colIdx(svc.headers, 'Return Date'), sExpIdx = colIdx(svc.headers, 'Expire Date');
+    var bestTs = -1;
+    svc.rows.forEach(function(r){
+      if (sCodeIdx < 0 || String(r[sCodeIdx]||'').trim() !== CODE) return;
+      if (sStatIdx > -1 && String(r[sStatIdx]||'').trim().toLowerCase() === 'removed') return;
+      var ret = sRetIdx > -1 ? String(r[sRetIdx]||'').trim() : '';
+      if (!ret) return;
+      var ts = Date.parse(ret) || 0;
+      if (ts >= bestTs){ bestTs = ts; lastDate = ret; expiry = sExpIdx > -1 ? String(r[sExpIdx]||'').trim() : ''; }
+    });
+  }
+  var today = new Date().toISOString().slice(0,10);
+  var expiryClass = expiry && expiry < today ? 'bad' : (expiry ? '' : '');
+
+  var html = '<div class="card">' +
+    '<div class="code-row"><span class="code">' + esc(CODE) + '</span>' + statusBadge(status) + '</div>' +
+    '<div class="row"><span class="k">Location</span><span class="v">' + esc(loc || '—') + '</span></div>' +
+    (locCode ? '<div class="row"><span class="k">Location Code</span><span class="v">' + esc(locCode) + '</span></div>' : '') +
+    (agent ? '<div class="row"><span class="k">Agent</span><span class="v">' + esc(agent) + '</span></div>' : '') +
+    (capacity ? '<div class="row"><span class="k">Capacity</span><span class="v">' + esc(capacity) + '</span></div>' : '') +
+    ([plant, unit].filter(Boolean).length ? '<div class="row"><span class="k">Plant / Unit</span><span class="v">' + esc([plant, unit].filter(Boolean).join(' / ')) + '</span></div>' : '') +
+    '<div class="row"><span class="k">Last Serviced / Refilled</span><span class="v">' + esc(lastDate || '—') + '</span></div>' +
+    '<div class="row"><span class="k">Current Expiry</span><span class="v ' + expiryClass + '">' + esc(expiry || '—') + (expiryClass==='bad' ? ' (expired)' : '') + '</span></div>' +
+    '</div>';
+
+  // Recent inspection history — newest first, last 5.
+  var iCodeIdx = colIdx(insp.headers, 'FE Code'), iDateIdx = colIdx(insp.headers, 'Inspection Date'),
+      iInspIdx = colIdx(insp.headers, 'Inspector ID'), iStatIdx = colIdx(insp.headers, 'Record Status');
+  var history = [];
+  if (iCodeIdx > -1){
+    insp.rows.forEach(function(r){
+      if (String(r[iCodeIdx]||'').trim() !== CODE) return;
+      if (iStatIdx > -1 && String(r[iStatIdx]||'').trim().toLowerCase() === 'removed') return;
+      history.push({ row: r, date: iDateIdx > -1 ? String(r[iDateIdx]||'').trim() : '', inspector: iInspIdx > -1 ? String(r[iInspIdx]||'').trim() : '' });
+    });
+  }
+  history.sort(function(a,b){ return (Date.parse(b.date)||0) - (Date.parse(a.date)||0); });
+  history = history.slice(0, 5);
+
+  html += '<div class="card"><div class="sec-title">Recent Inspections</div>';
+  if (!history.length){
+    html += '<div class="empty-note">No inspections on file yet for this unit.</div>';
+  } else {
+    html += history.map(function(h){
+      var f = composeFinding(insp.headers, h.row);
+      return '<div class="hist-item"><div class="hist-top"><span class="hist-date">' + esc(h.date || '—') +
+        (h.inspector ? ' · ' + esc(h.inspector) : '') + '</span>' + findingBadge(f) + '</div>' +
+        (f.text ? '<div class="hist-finding">' + esc(f.text) + '</div>' : '') + '</div>';
+    }).join('');
+  }
+  html += '</div>';
+
+  document.getElementById('state-main').innerHTML = html;
+}
+
+init();
+</script>
+</body>
+</html>

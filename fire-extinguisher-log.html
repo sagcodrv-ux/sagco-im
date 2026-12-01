@@ -397,6 +397,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   };
   var _filters = {}; // tKeyName -> {search:'', category:'', special:null, plant:'', unit:''}
   var STATUS_COL = 'Record Status';
+  // Rev.115 (Issam, voice, 2026-12-01) — printed QR labels now encode
+  // this public, no-login status page's URL (plus ?code=FE-xxx) so a
+  // plain phone camera can open it directly. See generateQrLabels().
+  var FE_STATUS_PAGE_URL = 'https://sagcodrv-ux.github.io/sagco-im/fire-extinguisher-status.html';
   // Rev.110 (Issam, voice, 2026-12-01) — Round tracking. 'Inspection'
   // and 'Service' map to the one fe_rounds row currently 'In Progress'
   // for that register, or null if neither has one going. Rebuilt from
@@ -1936,7 +1940,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       '  var codeDiv = document.createElement("div"); codeDiv.className = "code"; codeDiv.textContent = u.code; cell.appendChild(codeDiv);' +
       '  if (u.locCode){ var locDiv = document.createElement("div"); locDiv.className = "locc"; locDiv.textContent = u.locCode; cell.appendChild(locDiv); }' +
       '  grid.appendChild(cell);' +
-      '  new QRCode(qrDiv, { text: u.code, width: 300, height: 300, correctLevel: QRCode.CorrectLevel.M });' +
+      // Rev.115 (Issam, voice, 2026-12-01) — the label now encodes a
+      // full URL to the public, no-login status page for this exact
+      // unit, not just the bare code. A plain phone camera can open
+      // it directly — no app, no sign-in. The in-app scanner (mobile
+      // page) still reads this correctly, same as it always read the
+      // old plain-code labels — see extractFeCodeFromScan() there.
+      '  new QRCode(qrDiv, { text: ' + JSON.stringify(FE_STATUS_PAGE_URL) + ' + "?code=" + encodeURIComponent(u.code), width: 300, height: 300, correctLevel: QRCode.CorrectLevel.M });' +
       '});' +
       '<\/script></body></html>';
     var blob = new Blob([html], { type: 'text/html' });
@@ -2095,12 +2105,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     });
   }
 
+  // Rev.113 (Issam, voice, 2026-12-01) — BUG FIX: this called
+  // IMS_AUTH.getSession(), a function that doesn't exist on the real
+  // auth.js (it's getUser()) — the session's own 'name' field is set
+  // at login, straight from the user record, so Round "Started By"
+  // showed "Unknown" every time. getUser() is what IMS_AUTH.can()
+  // and every other page on this portal already use for the session.
   function currentUserLabel(){
     try {
-      if (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getSession){
-        var s = IMS_AUTH.getSession();
-        var u = s && IMS_AUTH.getUserById ? IMS_AUTH.getUserById(s.userId) : null;
-        if (u && u.name) return u.name;
+      if (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser){
+        var s = IMS_AUTH.getUser();
+        if (s && s.name) return s.name;
         if (s && s.username) return s.username;
       }
     } catch(e){ /* fall through */ }
@@ -2591,11 +2606,26 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
             'style="display:'+(state==='Not OK'?'block':'none')+'">'+esc(noteVal)+'</textarea>' +
         '</div>';
       }
+      // Any field literally called "Date", or ending in "Date" (e.g.
+      // "Inspection Date", "Expire Date"), gets a native calendar
+      // picker instead of a free-text box — keeps entries consistent
+      // and matches how people naturally expect to pick a date. On
+      // Add (no initial value), it defaults to today, same way the
+      // supplier portal's Return Date already does.
+      // Rev.113 (Issam, voice, 2026-12-01) — BUG FIX: a date field was
+      // ALSO getting a datalist of every date value ever typed into
+      // that column (from getSuggestions, which has no special case
+      // for dates). On top of a native <input type="date">, that
+      // datalist's own dropdown intercepted clicks meant for the
+      // calendar — Issam saw it as "a list, not a calendar", and the
+      // Inspection Date he tried to pick never actually got typed in,
+      // so it saved blank. Date fields now never get a datalist at
+      // all; only non-date fields still offer suggestions.
+      var isDateField = /date$/i.test(f.trim());
+      if (isDateField && !v) v = todayISO();
       var vEsc = String(v).replace(/"/g,'&quot;');
-      // Plant and Unit always offer the fixed canonical list (Issam,
-      // voice, 2026-11-08), not whatever happens to be in the sheet
-      // already — keeps every row using the exact same group names.
-      var suggestions = (f === 'Plant') ? PLANT_GROUPS : (f === 'Unit') ? UNIT_GROUPS : getSuggestions(tKeyName, f);
+      var suggestions = isDateField ? [] :
+        (f === 'Plant') ? PLANT_GROUPS : (f === 'Unit') ? UNIT_GROUPS : getSuggestions(tKeyName, f);
       var dlId = 'fe-dl-' + fi;
       var dlHtml = '';
       if (suggestions.length){
@@ -2603,11 +2633,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           return '<option value="'+String(s).replace(/"/g,'&quot;')+'">';
         }).join('') + '</datalist>';
       }
-      // Any field literally called "Date", or ending in "Date" (e.g.
-      // "Inspection Date", "Expire Date"), gets a native calendar
-      // picker instead of a free-text box — keeps entries consistent
-      // and matches how people naturally expect to pick a date.
-      var isDateField = /date$/i.test(f.trim());
       var inputType = isDateField ? 'date' : 'text';
       return '<div class="fe-field"><label>'+f+'</label>' +
         '<input type="'+inputType+'" data-field="'+f+'" value="'+vEsc+'"' + (suggestions.length?' list="'+dlId+'"':'') + '>' +

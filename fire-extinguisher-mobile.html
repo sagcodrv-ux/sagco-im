@@ -269,6 +269,16 @@
   var _scanStream = null, _scanRAF = null;
   var _scanForReplacementMode = false;
   var _replacementContext = { fromCode: '', activityType: '', oldLocation: '' };
+  // Rev.114 (Issam, voice, 2026-12-01) — proof the inspector actually
+  // reached the unit: scanning its QR label goes straight to the
+  // Monthly Inspection form for that exact code (see
+  // goScanForInspect()/onScanResult()). Reaching the form any other
+  // way (search → unit record → Monthly Inspection button) still
+  // works, but is marked 'Entry Method': 'Manual' on save and requires
+  // a photo of the damaged/unreadable label before it can be saved —
+  // see renderInspect()/saveInspect().
+  var _scanForInspectionMode = false;
+  var _damagedLabelPhotoFile = null;
 
   function esc(v){
     return String(v == null ? '' : v)
@@ -278,6 +288,24 @@
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
   }
+  // Rev.115 (Issam, voice, 2026-12-01) — a label's QR can now hold
+  // either the new public status page URL
+  // (…/fire-extinguisher-status.html?code=FE-xxx) or the older plain
+  // "SAGCO-FE:FE-xxx" text; this pulls the FE Code out of whichever
+  // one was actually scanned. Anything else is used as-is (trimmed),
+  // same fallback the old code already had.
+  function extractFeCodeFromScan(raw){
+    var s = String(raw || '').trim();
+    var legacy = /^SAGCO-FE:(.+)$/.exec(s);
+    if (legacy) return legacy[1].trim();
+    try {
+      var u = new URL(s);
+      var code = u.searchParams.get('code');
+      if (code) return code.trim();
+    } catch (e) { /* not a URL — fall through */ }
+    return s;
+  }
+
   function jsStr(v){
     return "'" + String(v == null ? '' : v)
       .replace(/\\/g, '\\\\')
@@ -459,6 +487,13 @@
       + '<input type="text" id="fe-search-input" placeholder="FE Code, location, agent…" value="' + esc(_searchText) + '">'
       + '<button type="button" class="fe-scan-btn" onclick="FEM.goScan()">📷 Scan QR</button>'
       + '</div>';
+    // Rev.114 (Issam, voice, 2026-12-01) — a dedicated scan-to-inspect
+    // entry point, separate from the general lookup scan above: this
+    // one skips the unit record screen entirely and opens the
+    // Monthly Inspection form straight away, with the scanned code
+    // locked in, so it doubles as proof the inspector reached the
+    // physical unit.
+    html += '<div style="margin-top:10px"><button type="button" class="fe-action-btn" style="width:100%" onclick="FEM.goScanForInspect()"><span class="ic">📋</span><span class="lb">Scan to Start Inspection</span></button></div>';
     if (!_searchText.trim()){
       html += '<div class="fe-hint">Type an FE Code, location or agent — or scan the QR label on the unit — to pull up its record.</div>';
     } else if (!shown.length){
@@ -479,9 +514,13 @@
 
   /* ── Scan ────────────────────────────────────────────────────────── */
   function renderScan(){
-    var titleText = _scanForReplacementMode ? 'Scan Replacement Unit' : 'Scan Fire Extinguisher';
+    var titleText = _scanForReplacementMode ? 'Scan Replacement Unit'
+      : _scanForInspectionMode ? 'Scan to Start Inspection'
+      : 'Scan Fire Extinguisher';
     var subText = _scanForReplacementMode
       ? 'Scan a spare extinguisher (excluding ' + _replacementContext.fromCode + ')'
+      : _scanForInspectionMode
+      ? 'Point the camera at the QR label — this proves you reached the unit'
       : 'Point the camera at the QR label';
     var html = '<div class="pm-header"><div><h1>' + esc(titleText) + '</h1><div class="pm-sub">' + esc(subText) + '</div></div></div>';
     html += '<div class="fe-scan-wrap">';
@@ -528,8 +567,12 @@
       var code = jsQR(imageData.data, imageData.width, imageData.height);
       if (code && code.data){
         var statusEl = document.getElementById('fe-scan-status');
-        var m = /^SAGCO-FE:(.+)$/.exec(code.data);
-        var scannedCode = (m ? m[1] : code.data).trim();
+        // Rev.115 (Issam, voice, 2026-12-01) — labels now carry a full
+        // URL to the public status page (?code=FE-xxx), so a plain
+        // phone camera can open one directly with no app or login.
+        // Older labels still printed as "SAGCO-FE:<code>" keep working
+        // here too, until every one of them is reprinted.
+        var scannedCode = extractFeCodeFromScan(code.data);
 
         if (_scanForReplacementMode && scannedCode === _replacementContext.fromCode){
           if (statusEl){
@@ -563,6 +606,23 @@
         return;
       }
       assignReplacementUnit(code);
+      return;
+    }
+    if (_scanForInspectionMode){
+      _scanForInspectionMode = false;
+      var inspUnit = masterRowByCode(code);
+      if (!inspUnit){
+        alert('Unit "' + code + '" was not found in inventory.');
+        _view = 'search';
+        render();
+        return;
+      }
+      _selectedCode = code;
+      _insp = { _init: true, date: todayStr(), inspectorId: formatInspectorLabel(resolveSignedInUser()) || _me, notes: '', identifiedBy: 'Scanned' };
+      INSP_ITEMS.forEach(function(f){ _insp[f] = 'OK'; });
+      _damagedLabelPhotoFile = null;
+      _view = 'inspect';
+      render();
       return;
     }
     var u = masterRowByCode(code);
@@ -800,7 +860,7 @@
   function renderInspect(){
     if (!_insp._init){
       var signedIn = formatInspectorLabel(resolveSignedInUser()) || _me;
-      _insp = { _init: true, date: todayStr(), inspectorId: signedIn, notes: '' };
+      _insp = { _init: true, date: todayStr(), inspectorId: signedIn, notes: '', identifiedBy: 'Manual' };
       INSP_ITEMS.forEach(function(f){ _insp[f] = 'OK'; });
     }
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
@@ -812,10 +872,57 @@
     }
     INSP_ITEMS.forEach(function(f){ html += segHtml(f, _insp[f]); });
     html += '<div class="pm-field"><label>Notes (optional)</label><textarea id="fe-insp-notes" rows="3" placeholder="Any observations…">' + esc(_insp.notes) + '</textarea></div>';
+    // Rev.114 (Issam, voice, 2026-12-01) — entered manually rather
+    // than by scanning the unit's own QR label, so a photo of the
+    // damaged/unreadable label is required before this can be saved.
+    // Scanned entries skip this entirely — the scan itself is the
+    // proof.
+    if (_insp.identifiedBy === 'Manual'){
+      html += '<div class="pm-mini-note" style="color:var(--pdw-amb)">Entered manually, not scanned — a photo of the damaged or unreadable QR label is required to save.</div>';
+      html += '<div class="pm-field"><label>Photo of damaged QR label</label>'
+        + '<input type="file" accept="image/*" capture="environment" id="fe-insp-damaged-photo" onchange="FEM.onDamagedPhotoChange(this)">'
+        + '<div id="fe-insp-damaged-photo-status" style="font-size:11px;margin-top:4px;color:' + (_damagedLabelPhotoFile ? 'var(--pdw-grn)' : 'var(--pdw-text-dim)') + '">'
+        + (_damagedLabelPhotoFile ? '✓ ' + esc(_damagedLabelPhotoFile.name) + ' attached' : 'No photo attached yet')
+        + '</div></div>';
+    }
     html += '<div class="pm-err" id="fe-insp-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
       + '<button type="button" class="pm-btn-next" id="fe-insp-save-btn" onclick="FEM.saveInspect(this)">Save</button></div>';
     root.innerHTML = html;
+  }
+  function onDamagedPhotoChange(inputEl){
+    _damagedLabelPhotoFile = (inputEl.files && inputEl.files[0]) || null;
+    var statusEl = document.getElementById('fe-insp-damaged-photo-status');
+    if (statusEl){
+      statusEl.style.color = _damagedLabelPhotoFile ? 'var(--pdw-grn)' : 'var(--pdw-text-dim)';
+      statusEl.textContent = _damagedLabelPhotoFile ? '✓ ' + _damagedLabelPhotoFile.name + ' attached' : 'No photo attached yet';
+    }
+  }
+  // Rev.114 (Issam, voice, 2026-12-01) — same uploadFilePicker Drive
+  // endpoint capa-wizard.js's uploadEvidence() already uses for
+  // Action/CAPA evidence: base64-encode the file, POST it, get back a
+  // webViewLink. docId groups it under this FE Code + date rather
+  // than a CAPA ID, since there's no inspection record id yet at
+  // upload time (it's assigned server-side on write).
+  function uploadDamagedLabelPhoto(file, cb){
+    if (!file){ cb(null); return; }
+    var reader = new FileReader();
+    reader.onerror = function(){ cb(null); };
+    reader.onload = function(ev){
+      var b64 = ev.target.result.split(',')[1];
+      fetch(SHEETS_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'uploadFilePicker', docId: _selectedCode + '-' + todayStr(),
+          username: formatInspectorLabel(resolveSignedInUser()) || _me,
+          fileName: file.name, mimeType: file.type || 'application/octet-stream', b64: b64
+        })
+      })
+        .then(function(r){ return r.json(); })
+        .then(function(res){ cb(res && res.ok ? res.webViewLink : null); })
+        .catch(function(){ cb(null); });
+    };
+    reader.readAsDataURL(file);
   }
   function saveInspect(btnEl){
     var btn = btnEl || document.getElementById('fe-insp-save-btn');
@@ -828,34 +935,59 @@
       errEl.style.display = 'block';
       return;
     }
+    var isManual = _insp.identifiedBy === 'Manual';
+    if (isManual && !_damagedLabelPhotoFile){
+      errEl.textContent = 'This was entered manually — please attach a photo of the damaged or unreadable QR label before saving.';
+      errEl.style.display = 'block';
+      return;
+    }
     errEl.style.display = 'none';
-    var rec = {
-      'Round ID': genRoundId('MI', 'inspection', 'Round ID', date.slice(0, 7)),
-      'FE Code': _selectedCode,
-      'Inspection Date': date,
-      'Inspector ID': inspector,
-      'Notes': notes,
-      'Record Status': 'Active'
-    };
-    INSP_ITEMS.forEach(function(f){ rec[f] = (_insp[f] === 'Issue') ? 'Issue' : ''; });
-    if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
-    postJSON('write', { tab: 'fe_inspection_log' }, [rec]).then(function(res){
-      if (res && res.status === 'error'){
-        errEl.textContent = 'Save failed: ' + (res.message || 'unknown error');
+    function finishSave(photoUrl){
+      var rec = {
+        'Round ID': genRoundId('MI', 'inspection', 'Round ID', date.slice(0, 7)),
+        'FE Code': _selectedCode,
+        'Inspection Date': date,
+        'Inspector ID': inspector,
+        'Notes': notes,
+        'Entry Method': isManual ? 'Manual' : 'Scanned',
+        'Damaged Label Photo': photoUrl || '',
+        'Record Status': 'Active'
+      };
+      INSP_ITEMS.forEach(function(f){ rec[f] = (_insp[f] === 'Issue') ? 'Issue' : ''; });
+      postJSON('write', { tab: 'fe_inspection_log' }, [rec]).then(function(res){
+        if (res && res.status === 'error'){
+          errEl.textContent = 'Save failed: ' + (res.message || 'unknown error');
+          errEl.style.display = 'block';
+          if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+          return;
+        }
+        _cache.inspection.rows.push(buildRowFromRec(_cache.inspection.headers, rec));
+        _savedMsg = 'Monthly inspection saved for ' + _selectedCode + '.';
+        _insp = {};
+        _damagedLabelPhotoFile = null;
+        _view = 'saved';
+        render();
+      }).catch(function(){
+        errEl.textContent = 'Could not save — check your connection.';
         errEl.style.display = 'block';
         if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
-        return;
-      }
-      _cache.inspection.rows.push(buildRowFromRec(_cache.inspection.headers, rec));
-      _savedMsg = 'Monthly inspection saved for ' + _selectedCode + '.';
-      _insp = {};
-      _view = 'saved';
-      render();
-    }).catch(function(){
-      errEl.textContent = 'Could not save — check your connection.';
-      errEl.style.display = 'block';
-      if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
-    });
+      });
+    }
+    if (btn){ btn.disabled = true; btn.textContent = isManual ? 'Uploading photo…' : 'Saving…'; }
+    if (isManual){
+      uploadDamagedLabelPhoto(_damagedLabelPhotoFile, function(url){
+        if (!url){
+          errEl.textContent = 'Could not upload the photo — check your connection and try again.';
+          errEl.style.display = 'block';
+          if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+          return;
+        }
+        if (btn) btn.textContent = 'Saving…';
+        finishSave(url);
+      });
+    } else {
+      finishSave('');
+    }
   }
 
   /* ── Repairing / Refilling subview ───────────────────────────────── */
@@ -1542,11 +1674,22 @@
       _scanForReplacementMode = false;
       _view = 'replace_prompt';
     } else {
+      _scanForInspectionMode = false;
       _view = 'search';
     }
     render();
   }
-  function goInspect(){ _insp = {}; _view = 'inspect'; render(); }
+  function goScanForInspect(){ _scanForInspectionMode = true; _view = 'scan'; render(); }
+  function goInspect(){
+    // Reached via the unit's own Record screen, not a fresh scan —
+    // marked 'Manual' (see Rev.114 note near _scanForInspectionMode).
+    var signedIn = formatInspectorLabel(resolveSignedInUser()) || _me;
+    _insp = { _init: true, date: todayStr(), inspectorId: signedIn, notes: '', identifiedBy: 'Manual' };
+    INSP_ITEMS.forEach(function(f){ _insp[f] = 'OK'; });
+    _damagedLabelPhotoFile = null;
+    _view = 'inspect';
+    render();
+  }
   function goActivity(type){ _activityType = type; _view = 'repair'; render(); }
   function goRelocate(){ _view = 'relocate'; render(); }
   function goReturn(){ _view = 'return'; render(); }
@@ -1581,11 +1724,14 @@
     backToSearch: backToSearch,
     backToRecord: backToRecord,
     goScan: goScan,
+    goScanForInspect: goScanForInspect,
+    extractFeCodeFromScan: extractFeCodeFromScan,
     cancelScan: cancelScan,
     goInspect: goInspect,
     goActivity: goActivity,
     goRelocate: goRelocate,
     setInspItem: setInspItem,
+    onDamagedPhotoChange: onDamagedPhotoChange,
     saveInspect: saveInspect,
     saveActivity: saveActivity,
     saveRelocate: saveRelocate,
