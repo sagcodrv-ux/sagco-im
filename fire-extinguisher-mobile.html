@@ -283,13 +283,20 @@
   // Rev.114 (Issam, voice, 2026-12-01) — proof the inspector actually
   // reached the unit: scanning its QR label goes straight to the
   // Monthly Inspection form for that exact code (see
-  // goScanForInspect()/onScanResult()). Reaching the form any other
-  // way (search → unit record → Monthly Inspection button) still
-  // works, but is marked 'Entry Method': 'Manual' on save and requires
-  // a photo of the damaged/unreadable label before it can be saved —
-  // see renderInspect()/saveInspect().
+  // goScanForInspect()/onScanResult()). Reaching the form via the
+  // general Scan QR button (unit record screen in between) also
+  // counts as scanned — see _recordOpenedViaScan below. Only opening
+  // the record by typing the code or tapping it from the search list
+  // is marked 'Entry Method': 'Manual' on save and requires a photo
+  // of the damaged/unreadable label before it can be saved — see
+  // renderInspect()/saveInspect().
   var _scanForInspectionMode = false;
   var _damagedLabelPhotoFile = null;
+  // Rev.116 (Issam, voice, 2026-12-01) — true when the unit currently
+  // on the Record screen got there by scanning its QR (general Scan
+  // QR button), not by typing/tapping it in. Carried into goInspect()
+  // so Monthly Inspection from that record is marked 'Scanned' too.
+  var _recordOpenedViaScan = false;
 
   function esc(v){
     return String(v == null ? '' : v)
@@ -825,7 +832,7 @@
       return;
     }
     var u = masterRowByCode(code);
-    if (u){ openRecord(code); return; }
+    if (u){ openRecord(code, true); return; }
     _searchText = code;
     _view = 'search';
     renderSearch();
@@ -993,8 +1000,9 @@
       + '</div></div>';
   }
 
-  function openRecord(code){
+  function openRecord(code, viaScan){
     _selectedCode = code;
+    _recordOpenedViaScan = !!viaScan;
     _view = 'record';
     render();
   }
@@ -1059,7 +1067,7 @@
   function renderInspect(){
     if (!_insp._init){
       var signedIn = formatInspectorLabel(resolveSignedInUser()) || _me;
-      _insp = { _init: true, date: todayStr(), inspectorId: signedIn, notes: '', identifiedBy: 'Manual' };
+      _insp = { _init: true, date: todayStr(), inspectorId: signedIn, notes: '', identifiedBy: _recordOpenedViaScan ? 'Scanned' : 'Manual' };
       INSP_ITEMS.forEach(function(f){ _insp[f] = 'OK'; });
     }
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
@@ -1893,7 +1901,7 @@
   }
 
   /* ── Nav / state ─────────────────────────────────── */
-  function backToSearch(){ _scanForReplacementMode = false; _view = 'search'; _selectedCode = ''; render(); }
+  function backToSearch(){ _scanForReplacementMode = false; _view = 'search'; _selectedCode = ''; _recordOpenedViaScan = false; render(); }
   function backToRecord(){ _view = 'record'; render(); }
   function goScan(){ _scanForReplacementMode = false; _view = 'scan'; render(); }
   function cancelScan(){
@@ -1909,10 +1917,12 @@
   }
   function goScanForInspect(){ _scanForInspectionMode = true; _view = 'scan'; render(); }
   function goInspect(){
-    // Reached via the unit's own Record screen, not a fresh scan —
-    // marked 'Manual' (see Rev.114 note near _scanForInspectionMode).
+    // Rev.116 — if this record was reached by scanning its QR (even
+    // via the general Scan QR button, not just Scan to Start
+    // Inspection), it still counts as 'Scanned'. Only a record opened
+    // by typing/tapping the code in is 'Manual'.
     var signedIn = formatInspectorLabel(resolveSignedInUser()) || _me;
-    _insp = { _init: true, date: todayStr(), inspectorId: signedIn, notes: '', identifiedBy: 'Manual' };
+    _insp = { _init: true, date: todayStr(), inspectorId: signedIn, notes: '', identifiedBy: _recordOpenedViaScan ? 'Scanned' : 'Manual' };
     INSP_ITEMS.forEach(function(f){ _insp[f] = 'OK'; });
     _damagedLabelPhotoFile = null;
     _view = 'inspect';
