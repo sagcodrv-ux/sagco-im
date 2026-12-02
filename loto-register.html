@@ -990,18 +990,112 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + '<td><input type="text" data-field="'+lockField+'" value="'+lv+'"></td></tr>';
   }
 
-  function lotoEnergyTableHtml(initial){
-    var rows = LOTO_ENERGY_TYPES.map(function(e){ return lotoEnergyRowHtml(e, initial); }).join('');
+  // Rev.111 — only the rows matching the permit's own Service
+  // Isolation selection are shown (plus Other, always); an energy
+  // source already saved on this record (editing a job raised before
+  // the permit had that box ticked, say) is always kept visible too,
+  // so nothing already-isolated ever silently disappears from the form.
+  function lotoEnergyTableHtml(initial, permRec){
+    var allowed = energyTypesForPermit_(permRec);
+    var visibleTypes = LOTO_ENERGY_TYPES.filter(function(e){
+      if (!allowed) return true;
+      if (allowed[e]) return true;
+      var already = initial && (initial[e+' Isolation Point / ID'] || initial[e+' Isolated'] || initial[e+' Lock / Tag No.']);
+      return !!already;
+    });
+    var rows = visibleTypes.map(function(e){ return lotoEnergyRowHtml(e, initial); }).join('');
+    var hint = allowed
+      ? '<div style="grid-column:1/-1;font-size:9px;color:var(--ltw-text-dim);margin:-2px 0 2px">Showing only the energy source(s) this permit\'s own Service Isolation selection names (plus Other).</div>'
+      : '';
     // Wrapped so it scrolls sideways on a phone instead of squeezing 4
     // columns into a narrow modal (Issam, voice, 2026-11-07) — same
     // fix as the top-scrollbar registers, just local to this one table.
-    return '<div class="lt-energy-table-wrap"><table class="lt-energy-table"><thead><tr><th>Energy Source</th><th>Isolation Point / ID</th><th>Isolated?</th><th>Lock / Tag No.</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    return hint + '<div class="lt-energy-table-wrap"><table class="lt-energy-table"><thead><tr><th>Energy Source</th><th>Isolation Point / ID</th><th>Isolated?</th><th>Lock / Tag No.</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
 
   function collectLotoModalValues(root){
     var values = {};
     root.querySelectorAll('[data-field]').forEach(function(inp){ values[inp.getAttribute('data-field')] = inp.value.trim(); });
     return values;
+  }
+
+  // Rev.111 (Issam, voice walkthrough, 2026-12-02): LOTO checklist
+  // rework — auto-fill Department/Location, Description of Work and
+  // Performing Team/Contractor straight off the linked permit, show
+  // only the isolation-energy rows the permit itself flagged under
+  // Service Isolation, pull Authorized LOTO Person / Verification /
+  // Removal-authorization / Work Completed By from real rosters instead
+  // of free text, and auto-fill (non-editable) a Reinstatement Date /
+  // Time that can never predate the isolation's own Verification Date /
+  // Time. See getPermitRecord_ / lotoEnergyTableHtml / loadUsers below.
+  var _usersCache = [], _usersFetchPromise = null;
+  function loadUsers(){
+    if (_usersCache.length) return Promise.resolve(_usersCache);
+    if (_usersFetchPromise) return _usersFetchPromise;
+    _usersFetchPromise = fetch(SHEETS_URL + '?tab=users&action=read').then(function(r){ return r.json(); }).then(function(data){
+      _usersCache = (data && data.headers && data.rows) ? data.rows.map(function(r){
+        var o = {}; data.headers.forEach(function(h,i){ o[h] = r[i]; }); return o;
+      }).filter(function(u){
+        var s = String(u['Account Status']||'Active').trim().toLowerCase();
+        return !s || s === 'active';
+      }) : [];
+      return _usersCache;
+    }).catch(function(){ _usersCache = []; return _usersCache; });
+    return _usersFetchPromise;
+  }
+  function userName_(u){ return String(u['Full Name'] || u['Name'] || u.name || u['Username'] || '').trim(); }
+
+  // Full ptw_register rows (not just the open-permit number list
+  // loadOpenPTWPermits below already caches) so Department/Location,
+  // Description of Work, Performing Team/Contractor, Service Isolation,
+  // Assigned Safety Officer, Unit Manager and the Receiver's name can
+  // all be pulled straight off the linked permit.
+  var _ptwRegisterCache = null, _ptwRegisterFetchPromise = null;
+  function loadPtwRegisterRecords(){
+    if (_ptwRegisterCache) return Promise.resolve(_ptwRegisterCache);
+    if (_ptwRegisterFetchPromise) return _ptwRegisterFetchPromise;
+    _ptwRegisterFetchPromise = fetch(SHEETS_URL + '?tab=ptw_register&action=read').then(function(r){ return r.json(); }).then(function(data){
+      _ptwRegisterCache = (data && data.headers && data.rows) ? data : {headers:[], rows:[]};
+      return _ptwRegisterCache;
+    }).catch(function(){ _ptwRegisterCache = {headers:[], rows:[]}; return _ptwRegisterCache; });
+    return _ptwRegisterFetchPromise;
+  }
+  function getPermitRecord_(permitId){
+    if (!_ptwRegisterCache || !permitId) return null;
+    var idIdx = colIdx(_ptwRegisterCache.headers, 'Permit ID');
+    if (idIdx < 0) return null;
+    var row = _ptwRegisterCache.rows.find(function(r){ return String(r[idIdx]||'').trim() === String(permitId).trim(); });
+    if (!row) return null;
+    var rec = {};
+    _ptwRegisterCache.headers.forEach(function(h,i){ rec[h] = row[i]; });
+    return rec;
+  }
+
+  // The permit's own "Service Isolation" checkbox group (ptw-register.html's
+  // PTW_ISOLATION list) doesn't name-match LOTO's energy-source rows one
+  // for one, so this maps each permit option to the row(s) it implies.
+  // "Other" always stays visible regardless of the mapping, as a catch-
+  // all for anything that doesn't fit cleanly (confirm/adjust with Issam
+  // if a specific job needs a row this mapping doesn't surface).
+  var SERVICE_ISOLATION_TO_ENERGY_TYPE = {
+    'electrical energy': ['Electrical'],
+    'mechanical energy': ['Mechanical'],
+    'hydraulic energy': ['Hydraulic'],
+    'pneumatic energy': ['Pneumatic'],
+    'thermal energy': ['Other'],
+    'gases': ['Pressure / Stored Energy']
+  };
+  function energyTypesForPermit_(permRec){
+    if (!permRec) return null; // no permit linked (yet) — show every row
+    var raw = String(permRec['Service Isolation']||'').trim();
+    if (!raw) return null; // permit has no Service Isolation ticked — show every row, nothing to filter by
+    var picked = raw.split(';').map(function(s){ return s.trim().toLowerCase(); }).filter(Boolean);
+    var allowed = {};
+    picked.forEach(function(p){
+      (SERVICE_ISOLATION_TO_ENERGY_TYPE[p]||[]).forEach(function(e){ allowed[e] = true; });
+    });
+    allowed['Other'] = true; // always available as a catch-all
+    return allowed;
   }
 
   /* ── PTW link lookup for the LOTO Job form (Issam, voice, 2026-11-07,
@@ -1104,22 +1198,137 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + '<input type="text" data-field="PTW Number" value="'+pv+'" list="lt-dl-ptw-open" placeholder="Loading open permits…">'
         + '<datalist id="lt-dl-ptw-open"></datalist></div>';
     }
+    // Rev.111 — a strict pick from the LOTO Authorised Persons roster
+    // (loto_auth tab, Active + not expired), not the Safety Officer or
+    // general User Register — this is deliberately its own, LOTO-
+    // specific competency list, per Issam's own instruction.
     if (f === 'Authorized LOTO Person'){
-      var av = initial[f] == null ? '' : String(initial[f]).replace(/"/g,'&quot;');
+      var av = initial[f] == null ? '' : String(initial[f]);
       var people = getActiveAuthorisedPersons();
+      var hasCurrent = av && people.indexOf(av) < 0;
+      var optsHtml = '<option value="">— select —</option>' + people.map(function(n){
+        return '<option value="'+String(n).replace(/"/g,'&quot;')+'"'+(n===av?' selected':'')+'>'+n+'</option>';
+      }).join('') + (hasCurrent ? '<option value="'+String(av).replace(/"/g,'&quot;')+'" selected>'+String(av).replace(/</g,'&lt;')+' (not currently active/listed)</option>' : '');
       return '<div class="lt-field"><label>Authorized LOTO Person <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--ltw-text-dim)">('
-        + (people.length ? people.length + ' active authorised person' + (people.length===1?'':'s') : 'none active on the list yet — type the name')
-        + ')</span></label><input type="text" data-field="Authorized LOTO Person" value="'+av+'" list="lt-dl-auth-people">'
-        + '<datalist id="lt-dl-auth-people">' + people.map(function(n){ return '<option value="'+String(n).replace(/"/g,'&quot;')+'">'; }).join('') + '</datalist></div>';
+        + (people.length ? people.length + ' active authorised person' + (people.length===1?'':'s') : 'none active on the LOTO Authorised Persons list yet')
+        + ')</span></label><select data-field="Authorized LOTO Person">' + optsHtml + '</select></div>';
     }
     return lotoFieldHtml(f, initial[f], 'register', fi);
   }
 
+  // Rev.111 — the Pre-Task/Post-Task sign-off fields, where the
+  // *person* performing that role must come from the permit itself
+  // rather than be typed:
+  //  - Verification Completed By: the permit's own named Assigned
+  //    Safety Officer — isolation verification is that role's job.
+  //    Falls back to free text on an older permit with nobody named.
+  //  - LOTO Removal / Reinstatement Authorized By: the Assigned Safety
+  //    Officer, or the Unit Manager (the permit's Area Manager) as an
+  //    alternate — the Receiver is never offered here, since removal
+  //    authorization must come from someone other than whoever did the
+  //    work. Falls back to free text if the permit names neither.
+  //  - Work Completed By: defaults to the permit's own Receiver, but
+  //    any active user can be picked instead.
+  //  - Reinstatement Date / Time: auto-filled to now and locked
+  //    read-only the moment the Continue/closure form opens — see
+  //    wireReinstatementGate_ for the "not before isolation" check.
+  function lotoSignoffFieldHtml(f, fi, initial, permRec){
+    if (f === 'Verification Completed By'){
+      var assignedSO = permRec && String(permRec['Assigned Safety Officer']||'').trim();
+      if (assignedSO){
+        return '<div class="lt-field"><label>Verification Completed By <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--ltw-text-dim)">(this permit\'s named Safety Officer)</span></label>'
+          + '<input type="text" data-field="Verification Completed By" value="'+String(assignedSO).replace(/"/g,'&quot;')+'" readonly style="opacity:.8"></div>';
+      }
+      return lotoFieldHtml(f, initial[f], 'register', fi);
+    }
+    if (f === 'LOTO Removal / Reinstatement Authorized By'){
+      var soName = permRec && String(permRec['Assigned Safety Officer']||'').trim();
+      var umName = permRec && String(permRec['Unit Manager']||'').trim();
+      var options = [];
+      if (soName) options.push(soName);
+      if (umName && umName !== soName) options.push(umName);
+      var curVal = initial[f] == null ? '' : String(initial[f]);
+      if (options.length){
+        var optsHtml2 = '<option value="">— select —</option>' + options.map(function(n){
+          return '<option value="'+String(n).replace(/"/g,'&quot;')+'"'+(n===curVal?' selected':'')+'>'+n+'</option>';
+        }).join('') + (curVal && options.indexOf(curVal) < 0 ? '<option value="'+String(curVal).replace(/"/g,'&quot;')+'" selected>'+String(curVal).replace(/</g,'&lt;')+'</option>' : '');
+        return '<div class="lt-field"><label>LOTO Removal / Reinstatement Authorized By <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--ltw-text-dim)">(the Safety Officer, or the Area/Unit Manager as an alternate — never the Receiver)</span></label>'
+          + '<select data-field="LOTO Removal / Reinstatement Authorized By">' + optsHtml2 + '</select></div>';
+      }
+      return lotoFieldHtml(f, initial[f], 'register', fi);
+    }
+    if (f === 'Work Completed By'){
+      var receiver = permRec && String(permRec['Permit Receiver - Name']||'').trim();
+      var curVal2 = initial[f] == null ? '' : String(initial[f]);
+      var defaultName = curVal2 || receiver || '';
+      var names = _usersCache.map(userName_).filter(Boolean);
+      if (receiver && names.indexOf(receiver) < 0) names.unshift(receiver);
+      var seen3 = {};
+      names = names.filter(function(n){ var k=n.toLowerCase(); if(seen3[k]) return false; seen3[k]=true; return true; });
+      if (!names.length){
+        return lotoFieldHtml(f, initial[f], 'register', fi);
+      }
+      var optsHtml3 = '<option value="">— select —</option>' + names.map(function(n){
+        return '<option value="'+String(n).replace(/"/g,'&quot;')+'"'+(n===defaultName?' selected':'')+'>'+n+(n===receiver?' (Receiver)':'')+'</option>';
+      }).join('');
+      return '<div class="lt-field"><label>Work Completed By <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--ltw-text-dim)">(defaults to this permit\'s Receiver)</span></label>'
+        + '<select data-field="Work Completed By">' + optsHtml3 + '</select></div>';
+    }
+    if (f === 'Reinstatement Date / Time'){
+      var v3 = initial[f] || toLocalDatetimeValue_(new Date());
+      return '<div class="lt-field"><label>Reinstatement Date / Time <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--ltw-text-dim)">(auto-filled to now — can never be before Verification Date / Time)</span></label>'
+        + '<input type="datetime-local" data-field="Reinstatement Date / Time" value="'+String(v3).replace(/"/g,'&quot;')+'" readonly style="opacity:.8"></div>';
+    }
+    return lotoFieldHtml(f, initial[f], 'register', fi);
+  }
+  function toLocalDatetimeValue_(d){
+    var pad = function(n){ return n < 10 ? '0'+n : ''+n; };
+    return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
+  }
+
+  // Rev.111 — mirrors hot-work.html's PTW-Number auto-fill pattern:
+  // once a permit number is entered or chosen, pull its full record and
+  // fill Department / Location, Description of Work and Performing Team
+  // / Contractor, but only where the field is currently empty, so an
+  // already-typed value is never clobbered. Wired on both 'change' and
+  // 'blur' since the datalist can be picked or the number typed by hand.
+  function wirePermitAutoFill_(root){
+    var inp = root.querySelector('[data-field="PTW Number"]');
+    if (!inp) return;
+    function fillFromPermit(){
+      var permitId = inp.value;
+      if (!permitId) return;
+      loadPtwRegisterRecords().then(function(){
+        var rec = getPermitRecord_(permitId);
+        if (!rec) return;
+        var deptEl = root.querySelector('[data-field="Department / Location"]');
+        if (deptEl && !deptEl.value) deptEl.value = rec['Area'] || rec['Location'] || '';
+        var descEl = root.querySelector('[data-field="Description of Work"]');
+        if (descEl && !descEl.value) descEl.value = rec['Description of Work'] || '';
+        var contractorEl = root.querySelector('[data-field="Performing Team / Contractor"]');
+        if (contractorEl && !contractorEl.value) contractorEl.value = rec['Contracting Company'] || '';
+      });
+    }
+    inp.addEventListener('change', fillFromPermit);
+    inp.addEventListener('blur', fillFromPermit);
+  }
+
   function showLotoAddModal(cfg, initial){
+    // Rev.111 — the permit record (for energy-row filtering and the
+    // sign-off roster fields below) comes from a cache that's warmed
+    // eagerly on page load but may not have resolved yet the instant
+    // this modal is opened; waiting on it here (it resolves immediately
+    // once already cached) means the form is never rendered against a
+    // stale "no permit linked" guess.
+    loadPtwRegisterRecords().then(function(){
+      renderLotoAddModal_(cfg, initial, getPermitRecord_(initial['PTW Number']));
+    });
+  }
+  function renderLotoAddModal_(cfg, initial, permRec){
     var root = document.getElementById('lt-modal-root');
     var jobFieldsHtml = LOTO_JOB_INFO_FIELDS.map(function(f, fi){ return lotoJobInfoFieldHtml(f, fi, initial); }).join('');
     var checklistHtml = LOTO_PRE_CHECKLIST.map(function(f, i){ return lotoChkRowHtml(f, i, initial[f]); }).join('');
-    var signoffHtml = LOTO_PRE_SIGNOFF_FIELDS.map(function(f, fi){ return lotoFieldHtml(f, initial[f], 'register', 100+fi); }).join('');
+    var signoffHtml = LOTO_PRE_SIGNOFF_FIELDS.map(function(f, fi){ return lotoSignoffFieldHtml(f, 100+fi, initial, permRec); }).join('');
 
     root.innerHTML = '<div class="lt-modal-bg" id="lt-modal-bg"><div class="lt-modal wide">'
       + '<h3>Add LOTO Job — Pre-Task Isolation</h3>'
@@ -1127,7 +1336,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + '<div class="lt-sub-hd" style="border-top:none;padding-top:0">Job Information</div>'
       + jobFieldsHtml
       + '<div class="lt-sub-hd">Energy Isolation Details</div>'
-      + lotoEnergyTableHtml(initial)
+      + lotoEnergyTableHtml(initial, permRec)
       + '<div class="lt-sub-hd">Pre-Task Verification <span style="font-weight:400;color:var(--ltw-text-dim);text-transform:none;letter-spacing:0">(' + LOTO_PRE_CHECKLIST.length + ' items)</span></div>'
       + '<div class="lt-chk-group">' + checklistHtml + '</div>'
       + signoffHtml
@@ -1145,6 +1354,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       inp.placeholder = nums.length ? (nums.length + ' open permit' + (nums.length===1?'':'s') + ' available') : 'No open permits found — type the permit number';
     });
     insertCancelledPermitWarning(root, initial['PTW Number'], initial['Status']);
+    wirePermitAutoFill_(root);
 
     document.getElementById('lt-modal-cancel').onclick = function(){ root.innerHTML = ''; };
     document.getElementById('lt-modal-bg').onclick = function(e){ if (e.target.id === 'lt-modal-bg') root.innerHTML = ''; };
@@ -1190,9 +1400,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   }
 
   function showLotoContinueModal(cfg, idVal, initial){
+    loadPtwRegisterRecords().then(function(){
+      renderLotoContinueModal_(cfg, idVal, initial, getPermitRecord_(initial['PTW Number']));
+    });
+  }
+  function renderLotoContinueModal_(cfg, idVal, initial, permRec){
     var root = document.getElementById('lt-modal-root');
     var checklistHtml = LOTO_POST_CHECKLIST.map(function(f, i){ return lotoChkRowHtml(f, i, initial[f]); }).join('');
-    var signoffHtml = LOTO_POST_SIGNOFF_FIELDS.map(function(f, fi){ return lotoFieldHtml(f, initial[f], 'register', 200+fi); }).join('');
+    var signoffHtml = LOTO_POST_SIGNOFF_FIELDS.map(function(f, fi){ return lotoSignoffFieldHtml(f, 200+fi, initial, permRec); }).join('');
     // Rev.62 (Issam, voice, 2026-11-17) — Signatures and Photos used
     // to be plain typed boxes here. A signature shouldn't be typed by
     // hand, and photos already have their own dedicated 📷 Photos
@@ -1230,6 +1445,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       if (missing.length){
         alert('This LOTO job cannot be closed yet — the following reinstatement checks must be confirmed as "Yes" first:\n\n- ' + missing.join('\n- ') + '\n\nThe job will remain Open until all checks are confirmed.');
         return;
+      }
+      // Rev.111 — reinstatement can't be logged as happening before the
+      // isolation it reverses was even verified; guards against a stray
+      // or mis-stamped Reinstatement Date / Time slipping past review.
+      var verDt = values['Verification Date / Time'] || initial['Verification Date / Time'];
+      var reinDt = values['Reinstatement Date / Time'] || initial['Reinstatement Date / Time'];
+      if (verDt && reinDt){
+        var verMs = new Date(verDt).getTime();
+        var reinMs = new Date(reinDt).getTime();
+        if (!isNaN(verMs) && !isNaN(reinMs) && reinMs < verMs){
+          alert('Reinstatement Date / Time cannot be earlier than Verification Date / Time.');
+          return;
+        }
       }
       values['Status'] = 'Closed';
       // Rev.62 — the Signatures field is no longer typed; it's set
@@ -1271,12 +1499,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      Task, Remarks/Signatures/Photos, and Status) since an existing
      record may need correcting at any stage, open or already closed. */
   function showLotoEditModal(cfg, idVal, initial){
+    loadPtwRegisterRecords().then(function(){
+      renderLotoEditModal_(cfg, idVal, initial, getPermitRecord_(initial['PTW Number']));
+    });
+  }
+  function renderLotoEditModal_(cfg, idVal, initial, permRec){
     var root = document.getElementById('lt-modal-root');
     var jobFieldsHtml = LOTO_JOB_INFO_FIELDS.map(function(f, fi){ return lotoJobInfoFieldHtml(f, fi, initial); }).join('');
     var preChecklistHtml = LOTO_PRE_CHECKLIST.map(function(f, i){ return lotoChkRowHtml(f, i, initial[f]); }).join('');
-    var preSignoffHtml = LOTO_PRE_SIGNOFF_FIELDS.map(function(f, fi){ return lotoFieldHtml(f, initial[f], 'register', 100+fi); }).join('');
+    var preSignoffHtml = LOTO_PRE_SIGNOFF_FIELDS.map(function(f, fi){ return lotoSignoffFieldHtml(f, 100+fi, initial, permRec); }).join('');
     var postChecklistHtml = LOTO_POST_CHECKLIST.map(function(f, i){ return lotoChkRowHtml(f, i, initial[f]); }).join('');
-    var postSignoffHtml = LOTO_POST_SIGNOFF_FIELDS.map(function(f, fi){ return lotoFieldHtml(f, initial[f], 'register', 200+fi); }).join('');
+    var postSignoffHtml = LOTO_POST_SIGNOFF_FIELDS.map(function(f, fi){ return lotoSignoffFieldHtml(f, 200+fi, initial, permRec); }).join('');
     // Rev.62 — Photos dropped here too, same leftover reasoning as the
     // Continue modal (the 📷 Photos button is the real way to attach
     // images). Signatures stays as a typed field only in Edit, since
@@ -1295,7 +1528,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + '<div class="lt-sub-hd" style="border-top:none;padding-top:0">Job Information</div>'
       + jobFieldsHtml
       + '<div class="lt-sub-hd">Energy Isolation Details</div>'
-      + lotoEnergyTableHtml(initial)
+      + lotoEnergyTableHtml(initial, permRec)
       + '<div class="lt-sub-hd">Pre-Task Verification</div>'
       + '<div class="lt-chk-group">' + preChecklistHtml + '</div>'
       + preSignoffHtml
@@ -1320,6 +1553,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       inp.placeholder = nums.length ? (nums.length + ' open permit' + (nums.length===1?'':'s') + ' available') : 'No open permits found — type the permit number';
     });
     insertCancelledPermitWarning(root, initial['PTW Number'], initial['Status']);
+    wirePermitAutoFill_(root);
 
     document.getElementById('lt-modal-cancel').onclick = function(){ root.innerHTML = ''; };
     document.getElementById('lt-modal-bg').onclick = function(e){ if (e.target.id === 'lt-modal-bg') root.innerHTML = ''; };
@@ -1333,6 +1567,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         if (missing.length){
           alert('Status can\'t be set to Closed yet — the following reinstatement checks must be confirmed as "Yes" first:\n\n- ' + missing.join('\n- '));
           return;
+        }
+        // Rev.111 — same not-before-isolation-was-verified gate as the
+        // dedicated Continue flow, so correcting a record here can't be
+        // used to close it with an impossible reinstatement time.
+        var verDt2 = values['Verification Date / Time'] || initial['Verification Date / Time'];
+        var reinDt2 = values['Reinstatement Date / Time'] || initial['Reinstatement Date / Time'];
+        if (verDt2 && reinDt2){
+          var verMs2 = new Date(verDt2).getTime();
+          var reinMs2 = new Date(reinDt2).getTime();
+          if (!isNaN(verMs2) && !isNaN(reinMs2) && reinMs2 < verMs2){
+            alert('Reinstatement Date / Time cannot be earlier than Verification Date / Time.');
+            return;
+          }
         }
       }
       // Rev.34 (Issam, voice, 2026-11-15) — same gate on the Open side,
@@ -1855,7 +2102,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // LOTO Job gets the fuel-spill-style wide checklist modal
       // (Issam, voice, 2026-11-07); other LOTO tables (devices, auth,
       // audit) keep the original generic modal, unchanged.
-      if (tKeyName === 'register'){ showLotoAddModal(cfg, initial); return; }
+      if (tKeyName === 'register'){
+        // Rev.111 — same auto-fill as Hot Work's Add: today's date,
+        // still editable, rather than a blank field someone has to
+        // remember to set.
+        if (!initial['Date']) initial['Date'] = new Date().toISOString().slice(0,10);
+        showLotoAddModal(cfg, initial);
+        return;
+      }
       var fieldsToShow = cfg.hasStages ? cfg.preTaskFields : cfg.fields;
       var modalTitle = cfg.hasStages ? ('Add ' + cfg.label + ' — Pre-Task Isolation') : ('Add ' + cfg.label);
       showModal(tKeyName, modalTitle, fieldsToShow, initial, function(values, close){
@@ -2105,7 +2359,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }
   }
   document.addEventListener('DOMContentLoaded', function(){
-    setTimeout(function(){ loadAll().then(handleLotoAuditDeepLink); }, 100);
+    setTimeout(function(){
+      loadAll().then(handleLotoAuditDeepLink);
+      // Rev.111 — warmed eagerly so the permit/user lookups the LOTO
+      // Job form now depends on are already cached by the time anyone
+      // opens Add/Continue/Edit, same as loadOpenPTWPermits() already is.
+      loadPtwRegisterRecords();
+      loadUsers();
+    }, 100);
   });
 })();
 </script>
