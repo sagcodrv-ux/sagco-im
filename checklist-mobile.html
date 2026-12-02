@@ -379,7 +379,7 @@
         { title:'Execution — Continuous Monitoring', fields:['Firewatch Maintained Throughout (Y/N/NA)','Combustible Gas Levels Monitored (Y/N/NA)'] },
         { title:'Post Hot Work — Fire Safety', fields:['Firewatch 30 Min After Completion (Y/N/NA)','Area Inspected For Smoldering Materials (Y/N/NA)','Fire Detection Systems Verified (Y/N/NA)'] },
         { title:'Post Hot Work — Clean-up', fields:['Tools And Equipment Removed (Y/N/NA)','Shields And Barriers Removed (Y/N/NA)','Combustibles Returned Only When Safe (Y/N/NA)'] },
-        { title:'Permit Closure', fields:['Work Completed And Area Inspected (Y/N)','Inspector Name','Final Inspection Date/Time','Remarks','Closure Result','Action Reference'] }
+        { title:'Permit Closure', fields:['Work Completed Time','Work Completed And Area Inspected (Y/N)','Inspector Name','Final Inspection Date/Time','Remarks','Closure Result','Action Reference'] }
       ],
       closureItems: ['Hot Work Permit Displayed (Y/N/NA)','Only Authorized Personnel Conduct Work (Y/N/NA)',
         'Hot Work Equipment Inspected (Y/N/NA)','Gas Cylinders Secured (Y/N/NA)','Hoses Checked For Leaks (Y/N/NA)',
@@ -668,8 +668,19 @@
   };
   // Auto-detect Hot Work's (Y/N/NA) items as segmented fields —
   // listed explicitly above would just repeat the same long names.
-  (CONFIGS.hotwork.steps||[]).forEach(function(step){
-    (step.fields||[]).forEach(function(f){ if (/\(Y\/N\/NA\)$/.test(f)) CONFIGS.hotwork.segFields[f] = YESNONA; });
+  // Rev.112 — hotwork_continue's own Execution/Post Hot Work (Y/N/NA)
+  // items get the same treatment (mirrors hot-work.html's own
+  // SELECT_FIELDS-driven dropdowns for these exact fields); its two
+  // already-explicit segFields (Work Completed And Area Inspected,
+  // Closure Result) are left untouched by the `if (c.segFields[f])
+  // return`-style guard below.
+  ['hotwork','hotwork_continue'].forEach(function(key){
+    (CONFIGS[key].steps||[]).forEach(function(step){
+      (step.fields||[]).forEach(function(f){
+        if (CONFIGS[key].segFields[f]) return;
+        if (/\(Y\/N\/NA\)$/.test(f)) CONFIGS[key].segFields[f] = YESNONA;
+      });
+    });
   });
   // Expand the `items` arrays declared above (painting/civilwork/
   // pipeline/crane/scaffold/harness) into each type's "Checklist" step
@@ -710,6 +721,187 @@
   // directly or the new "every field required" check would wrongly
   // treat its own displayed value as missing.
   if (LOTO_ID_PARAM) _values['LOTO Reference'] = LOTO_ID_PARAM;
+
+  // Rev.112 (Issam, voice walkthrough, 2026-12-02) — porting the Hot
+  // Work / LOTO desktop rework into this shared mobile engine. The
+  // mobile checklist page the PTW card actually opens had never been
+  // touched by that rework, so it still showed blank, free-text-only
+  // forms with none of the permit auto-fill, roster pickers, energy
+  // filtering, signatures or fire-watch gate the desktop pages gained.
+  var _permitRec = null, _permitFetchPromise = null;
+  function fetchPermitRec_(){
+    if (_permitFetchPromise) return _permitFetchPromise;
+    if (!PERMIT_ID){ _permitFetchPromise = Promise.resolve(null); return _permitFetchPromise; }
+    _permitFetchPromise = fetchTab('ptw_register').then(function(data){
+      var idIdx = colIdx(data.headers, 'Permit ID');
+      if (idIdx < 0) return null;
+      var row = data.rows.find(function(r){ return String(r[idIdx]) === String(PERMIT_ID); });
+      if (!row) return null;
+      var rec = {};
+      data.headers.forEach(function(h,i){ rec[h] = row[i]; });
+      return rec;
+    });
+    return _permitFetchPromise;
+  }
+  // Mirrors loto-register.html's own loadUsers()/userName_() exactly —
+  // same tab, same blank-Account-Status-counts-as-Active tolerance,
+  // same fallback name-key order.
+  var _usersCache = null, _usersFetchPromise = null;
+  function fetchUsers_(){
+    if (_usersFetchPromise) return _usersFetchPromise;
+    _usersFetchPromise = fetchTab('users').then(function(data){
+      var nameIdx = colIdx(data.headers, 'Full Name');
+      var nameIdx2 = colIdx(data.headers, 'Name');
+      var statusIdx = colIdx(data.headers, 'Account Status');
+      var names = [];
+      data.rows.forEach(function(r){
+        var s = statusIdx >= 0 ? String(r[statusIdx]||'').trim().toLowerCase() : '';
+        if (s && s !== 'active') return;
+        var n = (nameIdx >= 0 ? String(r[nameIdx]||'').trim() : '') || (nameIdx2 >= 0 ? String(r[nameIdx2]||'').trim() : '');
+        if (n) names.push(n);
+      });
+      names = names.filter(function(n,i){ return names.indexOf(n) === i; }).sort();
+      _usersCache = names;
+      return names;
+    });
+    return _usersFetchPromise;
+  }
+  // Mirrors loto-register.html's own getActiveAuthorisedPersons() —
+  // the dedicated LOTO-specific competency roster, never the general
+  // user list, so Authorized LOTO Person can't be filled with just
+  // anyone.
+  var _lotoAuthCache = null, _lotoAuthFetchPromise = null;
+  function fetchLotoAuth_(){
+    if (_lotoAuthFetchPromise) return _lotoAuthFetchPromise;
+    _lotoAuthFetchPromise = fetchTab('loto_auth').then(function(data){
+      var nameIdx = colIdx(data.headers, 'Employee Name');
+      var statusIdx = colIdx(data.headers, 'Status');
+      var expIdx = colIdx(data.headers, 'Certificate Expiry Date');
+      var recIdx = colIdx(data.headers, 'Record Status');
+      var today = new Date(); today.setHours(0,0,0,0);
+      var names = [];
+      data.rows.forEach(function(r){
+        if (recIdx >= 0 && String(r[recIdx]||'').trim().toLowerCase() === 'removed') return;
+        if (statusIdx >= 0 && String(r[statusIdx]||'').trim().toLowerCase() !== 'active') return;
+        if (expIdx >= 0){
+          var exp = new Date(r[expIdx]);
+          if (!isNaN(exp.getTime()) && exp < today) return;
+        }
+        var n = nameIdx >= 0 ? String(r[nameIdx]||'').trim() : '';
+        if (n) names.push(n);
+      });
+      names = names.filter(function(n,i){ return names.indexOf(n) === i; }).sort();
+      _lotoAuthCache = names;
+      return names;
+    });
+    return _lotoAuthFetchPromise;
+  }
+  function toLocalDatetimeValue_(d){
+    var pad = function(n){ return n < 10 ? '0'+n : ''+n; };
+    return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
+  }
+  // Rev.112 — matches ptw-register.html's own SERVICE_ISOLATION_TO_
+  // ENERGY_TYPE mapping (minus 'Other', which this mobile engine's
+  // isolation grid has never had a column for).
+  var SERVICE_ISOLATION_TO_ENERGY_TYPE = {
+    'electrical energy': 'Electrical', 'mechanical energy': 'Mechanical',
+    'hydraulic energy': 'Hydraulic', 'pneumatic energy': 'Pneumatic',
+    'gases': 'Pressure / Stored Energy'
+  };
+  function allowedEnergyTypes_(){
+    if (!_permitRec) return null;
+    var raw = String(_permitRec['Service Isolation']||'').trim();
+    if (!raw) return null;
+    var allowed = {};
+    raw.split(';').forEach(function(s){
+      var mapped = SERVICE_ISOLATION_TO_ENERGY_TYPE[s.trim().toLowerCase()];
+      if (mapped) allowed[mapped] = true;
+    });
+    return allowed;
+  }
+  // Rev.112 — the mandatory 30-minute post-work fire watch, same test
+  // override hook name as hot-work.html's own so a Playwright test can
+  // shrink it, and the same data-stamped-ms-style precision fix (a
+  // separate millisecond timestamp, never parsed back out of the
+  // minute-precision display value).
+  var _hwFireWatchMs = window.__HW_FIRE_WATCH_MS || (30 * 60 * 1000);
+  var _fwInterval = null;
+  function clearFireWatchInterval_(){ if (_fwInterval){ clearInterval(_fwInterval); _fwInterval = null; } }
+  function tickFireWatch_(){
+    var el = document.getElementById('pm-fw-status');
+    if (!el){ clearFireWatchInterval_(); return; }
+    var stampedMs = Number(_values['_wctStampedMs']) || new Date(_values['Work Completed Time']).getTime();
+    if (isNaN(stampedMs)){ clearFireWatchInterval_(); return; }
+    var remaining = _hwFireWatchMs - (Date.now() - stampedMs);
+    if (remaining > 0){
+      el.textContent = 'Fire watch in progress — ' + Math.ceil(remaining/60000) + ' min remaining';
+      el.style.color = 'var(--pdw-amb)';
+    } else {
+      el.textContent = 'Fire watch complete — ready to close';
+      el.style.color = 'var(--pdw-grn)';
+      if (!_values['Final Inspection Date/Time']) _values['Final Inspection Date/Time'] = toLocalDatetimeValue_(new Date());
+    }
+  }
+  function startFireWatchTicker_(){
+    clearFireWatchInterval_();
+    tickFireWatch_();
+    _fwInterval = setInterval(tickFireWatch_, 1000);
+  }
+  // Mobile, touch-friendly version of hot-work.html's own
+  // openSignaturePad_ — same drawn-signature-as-PNG-data-URL contract
+  // (canvas.toDataURL('image/png')), just styled for a full-screen
+  // overlay instead of the desktop modal.
+  function openSignaturePad_(title, subtitle, onSign, onCancel){
+    var overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:999;display:flex;align-items:center;justify-content:center;padding:16px';
+    overlay.innerHTML = '<div style="background:#142140;border-radius:14px;padding:16px;max-width:420px;width:100%;border:1px solid rgba(255,255,255,.1)">'
+      + '<div style="font-size:14px;font-weight:700;color:#E8C97A;margin-bottom:4px">' + esc(title) + '</div>'
+      + '<div style="font-size:11.5px;color:rgba(255,255,255,.6);margin-bottom:10px">' + esc(subtitle) + '</div>'
+      + '<canvas id="cm-sig-canvas" width="360" height="160" style="width:100%;height:160px;background:#fff;border-radius:8px;touch-action:none;display:block"></canvas>'
+      + '<div style="display:flex;gap:8px;margin-top:10px">'
+        + '<button type="button" id="cm-sig-clear" style="flex:1;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#fff;font-family:inherit">Clear</button>'
+        + '<button type="button" id="cm-sig-cancel" style="flex:1;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#fff;font-family:inherit">Cancel</button>'
+        + '<button type="button" id="cm-sig-confirm" style="flex:1;padding:10px;border-radius:8px;border:none;background:#C9A84C;color:#15223f;font-weight:700;font-family:inherit">Confirm</button>'
+      + '</div></div>';
+    document.body.appendChild(overlay);
+    var canvas = overlay.querySelector('#cm-sig-canvas');
+    var ctx = canvas.getContext('2d');
+    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
+    var drawing = false, hasInk = false, last = null;
+    function posFromEvent(e){
+      var rect = canvas.getBoundingClientRect();
+      var t = e.touches && e.touches.length ? e.touches[0] : e;
+      return { x: (t.clientX - rect.left) * (canvas.width/rect.width), y: (t.clientY - rect.top) * (canvas.height/rect.height) };
+    }
+    function start(e){ drawing = true; hasInk = true; last = posFromEvent(e); e.preventDefault(); }
+    function move(e){ if (!drawing) return; var p = posFromEvent(e); ctx.beginPath(); ctx.moveTo(last.x,last.y); ctx.lineTo(p.x,p.y); ctx.stroke(); last = p; e.preventDefault(); }
+    function end(){ drawing = false; }
+    canvas.addEventListener('mousedown', start); canvas.addEventListener('mousemove', move); window.addEventListener('mouseup', end);
+    canvas.addEventListener('touchstart', start, {passive:false}); canvas.addEventListener('touchmove', move, {passive:false}); canvas.addEventListener('touchend', end);
+    function cleanup(){ overlay.remove(); window.removeEventListener('mouseup', end); }
+    overlay.querySelector('#cm-sig-clear').onclick = function(){ ctx.clearRect(0,0,canvas.width,canvas.height); hasInk = false; };
+    overlay.querySelector('#cm-sig-cancel').onclick = function(){ cleanup(); if (onCancel) onCancel(); };
+    overlay.querySelector('#cm-sig-confirm').onclick = function(){
+      if (!hasInk){ alert('Please sign before confirming.'); return; }
+      var dataUrl = canvas.toDataURL('image/png');
+      cleanup();
+      onSign(dataUrl);
+    };
+  }
+  // Mirrors hot-work.html's own doEscalate_ exactly — same sessionStorage
+  // hand-off key and Action Register URL, so a closure saved from the
+  // phone escalates "Issues Noted" exactly the way one saved from the
+  // desktop does.
+  function doEscalate_(idVal, rec){
+    if (String(rec['Action Reference']||'').trim()) return;
+    var descParts = ['Hot Work Checklist: ' + idVal];
+    if (rec['Job Location']) descParts.push('Location: ' + rec['Job Location']);
+    if (rec['Closure Result']) descParts.push('Closure Result: ' + rec['Closure Result']);
+    if (rec['Remarks']) descParts.push('Remarks: ' + rec['Remarks']);
+    var ctx = { recordId: idVal, description: descParts.join('\n') || ('Hot Work Checklist ' + idVal), date: new Date().toISOString().slice(0,10) };
+    try { sessionStorage.setItem('incomingHotWorkContext', JSON.stringify(ctx)); } catch(e){}
+    window.open('action-register.html?fromHotWork=' + encodeURIComponent(idVal) + '&lane=ACT', '_blank');
+  }
 
   function isDateLike(f){ return /date/i.test(f) && !/update|validate/i.test(f); }
   function isTimeLike(f){ return /time/i.test(f); }
@@ -773,6 +965,99 @@
     if (f === 'LOTO Reference' && LOTO_ID_PARAM){
       return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><input type="text" data-field="' + esc(f) + '" value="' + esc(LOTO_ID_PARAM) + '" readonly title="Filled in automatically from this permit\'s linked LOTO Job"></div>';
     }
+    // Rev.112 — roster-backed pickers replacing free text, mirroring
+    // loto-register.html's own getActiveAuthorisedPersons()-driven
+    // select (Authorized LOTO Person, LOTO Removal / Reinstatement
+    // Authorized By) and the general Active-user roster (Inspector
+    // Name, Work Completed By). A saved value not currently on the
+    // active list is still offered, so an existing record never shows
+    // a blank/invalid selection.
+    if (TYPE === 'loto' && f === 'Authorized LOTO Person'){
+      var lotoNames = _lotoAuthCache || [];
+      if (v && lotoNames.indexOf(v) === -1) lotoNames = lotoNames.concat([v]);
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><select data-field="' + esc(f) + '">'
+        + '<option value="">— select —</option>'
+        + lotoNames.map(function(n){ return '<option value="'+esc(n)+'"'+(v===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
+        + '</select></div>';
+    }
+    if (TYPE === 'loto' && f === 'Verification Completed By'){
+      // Mirrors loto-register.html's own lotoSignoffFieldHtml exactly —
+      // this permit's own named Assigned Safety Officer, not the
+      // general Safety Officer field.
+      var assignedSO = _permitRec ? String(_permitRec['Assigned Safety Officer']||'').trim() : '';
+      var vv = v || assignedSO;
+      // A readonly field never fires the 'input' event wireFieldEvents
+      // listens for, so _values must be set here directly or this
+      // auto-filled value would never reach validateStep/finishSave.
+      _values[f] = vv;
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><input type="text" data-field="' + esc(f) + '" value="' + esc(vv) + '" readonly title="Filled in automatically — this permit\'s named Safety Officer"></div>';
+    }
+    if (TYPE === 'hotwork' && f === 'Authorized Personnel'){
+      var apNames = _usersCache || [];
+      var apSelected = String(v||'').split(';').map(function(s){ return s.trim(); }).filter(Boolean);
+      apSelected.forEach(function(n){ if (apNames.indexOf(n) === -1) apNames.push(n); });
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><div data-apcheck style="display:flex;flex-direction:column;gap:6px;max-height:180px;overflow:auto;padding:8px;border:1px solid var(--pdw-border);border-radius:8px">'
+        + apNames.map(function(n){ return '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px"><input type="checkbox" value="'+esc(n)+'"'+(apSelected.indexOf(n)>-1?' checked':'')+'> '+esc(n)+'</label>'; }).join('')
+        + '</div></div>';
+    }
+    if (TYPE === 'hotwork_continue' && f === 'Inspector Name'){
+      var insNames = _usersCache || [];
+      if (v && insNames.indexOf(v) === -1) insNames = insNames.concat([v]);
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><select data-field="' + esc(f) + '">'
+        + '<option value="">— select —</option>'
+        + insNames.map(function(n){ return '<option value="'+esc(n)+'"'+(v===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
+        + '</select></div>';
+    }
+    // Rev.112 — the fire-watch gate itself: a stamp button starts the
+    // 30-minute timer (recording a separate millisecond timestamp for
+    // precise countdown math) and a live status line replaces the
+    // button once stamped; targeted DOM updates (#pm-fw-status) keep
+    // this from forcing a full re-render every second, which would
+    // otherwise clobber in-progress typing in Remarks on the same step.
+    if (TYPE === 'hotwork_continue' && f === 'Work Completed Time'){
+      if (!v){
+        return '<div class="pm-field"><label>' + labelHtml_(f) + '</label>'
+          + '<button type="button" id="pm-fw-stamp" style="width:100%;padding:12px;border-radius:8px;border:none;background:#C9A84C;color:#15223f;font-weight:700;font-family:inherit">Stamp Work Completed Time — Start Fire Watch</button></div>';
+      }
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label>'
+        + '<input type="text" value="' + esc(v) + '" readonly style="margin-bottom:6px">'
+        + '<div id="pm-fw-status" style="font-size:12px;font-weight:600"></div></div>';
+    }
+    if (TYPE === 'hotwork_continue' && f === 'Final Inspection Date/Time'){
+      var fwDone = _hwFireWatchMs ? (Date.now() - (Number(_values['_wctStampedMs'])||0) >= _hwFireWatchMs) : false;
+      if (v && fwDone){
+        return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><input type="text" data-field="' + esc(f) + '" value="' + esc(v) + '" readonly title="Set automatically once the 30-minute fire watch completes"></div>';
+      }
+    }
+    if (TYPE === 'loto_continue' && f === 'Work Completed By'){
+      var receiver = _permitRec ? String(_permitRec['Permit Receiver - Name']||'') : '';
+      var wcbNames = _usersCache || [];
+      var wcbVal = v || receiver;
+      if (wcbVal && wcbNames.indexOf(wcbVal) === -1) wcbNames = wcbNames.concat([wcbVal]);
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><select data-field="' + esc(f) + '">'
+        + '<option value="">— select —</option>'
+        + wcbNames.map(function(n){ return '<option value="'+esc(n)+'"'+(wcbVal===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
+        + '</select></div>';
+    }
+    if (TYPE === 'loto_continue' && f === 'LOTO Removal / Reinstatement Authorized By'){
+      // Mirrors loto-register.html's own lotoSignoffFieldHtml exactly:
+      // only the permit's named Assigned Safety Officer or its Unit
+      // Manager, as an alternate — never the Receiver, and never the
+      // general user roster.
+      var soName2 = _permitRec ? String(_permitRec['Assigned Safety Officer']||'').trim() : '';
+      var umName2 = _permitRec ? String(_permitRec['Unit Manager']||'').trim() : '';
+      var raNames = [];
+      if (soName2) raNames.push(soName2);
+      if (umName2 && umName2 !== soName2) raNames.push(umName2);
+      if (v && raNames.indexOf(v) === -1) raNames = raNames.concat([v]);
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><select data-field="' + esc(f) + '">'
+        + '<option value="">— select —</option>'
+        + raNames.map(function(n){ return '<option value="'+esc(n)+'"'+(v===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
+        + '</select></div>';
+    }
+    if (TYPE === 'loto_continue' && f === 'Reinstatement Date / Time'){
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><input type="text" data-field="' + esc(f) + '" value="' + esc(v) + '" readonly title="Filled in automatically with the current date/time"></div>';
+    }
     var type = isDateLike(f) ? (isTimeLike(f) ? 'datetime-local' : 'date') : (isTimeLike(f) ? 'time' : (isNumericLike(f) ? 'number' : 'text'));
     var step = isNumericLike(f) ? ' step="0.1"' : '';
     // Suggestions only make sense for plain free text, not dates,
@@ -796,7 +1081,18 @@
   }
   var ENERGY_TYPES = ['Electrical','Mechanical','Hydraulic','Pneumatic','Pressure / Stored Energy'];
   function isolationGridHtml(){
-    return ENERGY_TYPES.map(function(type){
+    // Rev.112 — filters the grid down to the permit's own Service
+    // Isolation selection (mirrors ptw-register.html's own energy-grid
+    // filtering), but a type that already has saved data stays visible
+    // even if it falls outside that filter, so existing records are
+    // never hidden out from under themselves.
+    var allowed = allowedEnergyTypes_();
+    var types = !allowed ? ENERGY_TYPES : ENERGY_TYPES.filter(function(type){
+      if (allowed[type]) return true;
+      var isoF = type + ' Isolated';
+      return !!String(_values[isoF]||'').trim();
+    });
+    return types.map(function(type){
       var pointF = type + ' Isolation Point / ID', isoF = type + ' Isolated', lockF = type + ' Lock / Tag No.';
       var v = _values[isoF] || '';
       var pointDl = datalistFor_(pointF), lockDl = datalistFor_(lockF);
@@ -846,6 +1142,29 @@
         };
       });
     });
+    // Rev.112 — Hot Work's Authorized Personnel checkbox group,
+    // joined into a single semicolon-separated string the same way
+    // hot-work.html's own desktop multiselect stores it.
+    container.querySelectorAll('[data-apcheck]').forEach(function(groupEl){
+      function sync(){
+        var checked = Array.prototype.slice.call(groupEl.querySelectorAll('input[type=checkbox]:checked')).map(function(c){ return c.value; });
+        _values['Authorized Personnel'] = checked.join('; ');
+      }
+      groupEl.querySelectorAll('input[type=checkbox]').forEach(function(cb){ cb.addEventListener('change', sync); });
+    });
+    // Rev.112 — the fire-watch stamp button: records the Work
+    // Completed Time display value AND a separate millisecond
+    // timestamp (_wctStampedMs) the countdown reads, exactly the
+    // precision fix hot-work.html's own desktop timer uses.
+    var fwBtn = container.querySelector('#pm-fw-stamp');
+    if (fwBtn){
+      fwBtn.onclick = function(){
+        var now = new Date();
+        _values['Work Completed Time'] = toLocalDatetimeValue_(now);
+        _values['_wctStampedMs'] = now.getTime();
+        renderStep();
+      };
+    }
   }
 
   function header(){
@@ -874,6 +1193,15 @@
         + '<button type="button" class="pm-btn-next" onclick="CHKM.nextStep()">' + (isLast ? 'Save' : 'Next →') + '</button>'
       + '</div>';
     wireFieldEvents(root);
+    // Rev.112 — only run the fire-watch ticker while its own step and
+    // field are actually on screen; leaving the step (Back, or saving)
+    // must stop it so it never updates a #pm-fw-status that no longer
+    // exists in the DOM.
+    if (TYPE === 'hotwork_continue' && step.fields.indexOf('Work Completed Time') > -1 && _values['Work Completed Time']){
+      startFireWatchTicker_();
+    } else {
+      clearFireWatchInterval_();
+    }
   }
 
   function isLastStep(){ return _stepIdx === cfg.steps.length - 1; }
@@ -918,6 +1246,21 @@
         var missingHw = (cfg.closureItems||[]).filter(function(f){ return !String(_values[f]||'').trim(); });
         if (missingHw.length) return 'This checklist cannot be saved as Cleared yet — the following items must be answered first:\n- ' + missingHw.join('\n- ');
       }
+      // Rev.112 — the mandatory 30-minute fire watch itself: closure
+      // can't be saved at all until it's both been stamped and run its
+      // full course, same as hot-work.html's own desktop gate.
+      if (!String(_values['Work Completed Time']||'').trim()){
+        return 'Please stamp the Work Completed Time to start the 30-minute fire watch before closing this checklist.';
+      }
+      var stampedMs = Number(_values['_wctStampedMs']) || new Date(_values['Work Completed Time']).getTime();
+      if (!isNaN(stampedMs) && (Date.now() - stampedMs) < _hwFireWatchMs){
+        return 'The 30-minute fire watch is still in progress — please wait until it completes before closing this checklist.';
+      }
+      // Rev.112 — Issues Noted must always say why, mirroring
+      // hot-work.html's own Remarks-required-on-Issues-Noted rule.
+      if (String(_values['Closure Result']||'').trim() === 'Issues Noted' && !String(_values['Remarks']||'').trim()){
+        return 'Please describe the issue in Remarks before saving as "Issues Noted".';
+      }
       return '';
     }
     // Rev.100 — LOTO Reinstatement: every post-task check must be a
@@ -926,6 +1269,16 @@
     if (TYPE === 'loto_continue' && isLastStep()){
       var missingLt = (cfg.closureItems||[]).filter(function(f){ return String(_values[f]||'').trim().toLowerCase() !== 'yes'; });
       if (missingLt.length) return 'This LOTO job cannot be closed yet — the following reinstatement checks must be confirmed as "Yes" first:\n- ' + missingLt.join('\n- ') + '\n\nThe job will remain Open until all checks are confirmed.';
+      // Rev.112 — Reinstatement must not be dated before Verification,
+      // mirroring loto-register.html's own date-gate exactly.
+      var verifyRaw = String(_values['Verification Date / Time']||'').trim();
+      var reinstRaw = String(_values['Reinstatement Date / Time']||'').trim();
+      if (verifyRaw && reinstRaw){
+        var verifyMs = new Date(verifyRaw).getTime(), reinstMs = new Date(reinstRaw).getTime();
+        if (!isNaN(verifyMs) && !isNaN(reinstMs) && reinstMs < verifyMs){
+          return 'Reinstatement Date / Time cannot be earlier than the Verification Date / Time. This job will remain Open until corrected.';
+        }
+      }
       return '';
     }
     // Rev.84/85 — mirrors each desktop page's own gating rule exactly,
@@ -1053,17 +1406,42 @@
         updateValues['Status'] = 'Closed';
         updateValues['Signatures'] = (_me || 'unknown') + ' — ' + new Date().toLocaleString();
       }
-      postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: RECORD_ID_PARAM}, updateValues).then(function(res){
-        if (res && res.status === 'error'){
-          alert('Could not save: ' + (res.message||'unknown error'));
+      function saveContinue(){
+        postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: RECORD_ID_PARAM}, updateValues).then(function(res){
+          if (res && res.status === 'error'){
+            alert('Could not save: ' + (res.message||'unknown error'));
+            if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+            return;
+          }
+          // Rev.112 — mirrors hot-work.html's own closure save exactly:
+          // "Issues Noted" auto-escalates to the Action Register unless
+          // one is already on file for this record.
+          if (TYPE === 'hotwork_continue' && String(updateValues['Closure Result']||'').trim() === 'Issues Noted'){
+            var recForEsc = {};
+            Object.keys(_values).forEach(function(k){ recForEsc[k] = _values[k]; });
+            doEscalate_(RECORD_ID_PARAM, recForEsc);
+          }
+          window.location.href = RETURN_URL;
+        }).catch(function(){
+          alert('Could not reach the server — check your connection and try again.');
           if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
-          return;
-        }
-        window.location.href = RETURN_URL;
-      }).catch(function(){
-        alert('Could not reach the server — check your connection and try again.');
-        if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
-      });
+        });
+      }
+      // Rev.112 — interpose the Inspector Signature before saving, same
+      // as hot-work.html's own closure flow, but only when an Inspector
+      // Name was actually given (it's a free pick on this step, not a
+      // required field).
+      if (TYPE === 'hotwork_continue' && String(_values['Inspector Name']||'').trim()){
+        openSignaturePad_('Inspector Signature', 'Sign to confirm this closure inspection', function(dataUrl){
+          updateValues['Inspector Signature'] = dataUrl;
+          updateValues['Inspector Signed At'] = new Date().toLocaleString();
+          saveContinue();
+        }, function(){
+          if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+        });
+      } else {
+        saveContinue();
+      }
       return;
     }
     var tabData = _tabData;
@@ -1083,22 +1461,38 @@
     (cfg.autoCurrentUserFields||[]).forEach(function(f){ values[f] = _me || ''; });
     values['Record Status'] = 'Active';
     if (cfg.statusDefault) values[cfg.statusDefault.col] = cfg.statusDefault.value;
-    postJSON('write', {tab: cfg.tabKey}, [values]).then(function(res){
-      if (res && res.status === 'error'){
-        alert('Could not save: ' + (res.message||'unknown error'));
+    function saveCreate(){
+      postJSON('write', {tab: cfg.tabKey}, [values]).then(function(res){
+        if (res && res.status === 'error'){
+          alert('Could not save: ' + (res.message||'unknown error'));
+          if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+          return;
+        }
+        // Rev.100 (Issam, voice, 2026-11-23) — mobile never hands the
+        // person back to the classic desktop register; every checklist,
+        // saved or backed out of, returns to its own card list (the PTW
+        // card list, or the Routine Checklists hub for the equipment
+        // checklists added in Rev.101).
+        window.location.href = RETURN_URL;
+      }).catch(function(){
+        alert('Could not reach the server — check your connection and try again.');
         if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
-        return;
-      }
-      // Rev.100 (Issam, voice, 2026-11-23) — mobile never hands the
-      // person back to the classic desktop register; every checklist,
-      // saved or backed out of, returns to its own card list (the PTW
-      // card list, or the Routine Checklists hub for the equipment
-      // checklists added in Rev.101).
-      window.location.href = RETURN_URL;
-    }).catch(function(){
-      alert('Could not reach the server — check your connection and try again.');
-      if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
-    });
+      });
+    }
+    // Rev.112 — Hot Work's Pre Hot Work checklist is signed by the
+    // Authorized Personnel before it's created, same as hot-work.html's
+    // own create flow.
+    if (TYPE === 'hotwork'){
+      openSignaturePad_('Authorized Personnel Signature', 'Sign to confirm this Pre Hot Work checklist', function(dataUrl){
+        values['Authorized Personnel Signature'] = dataUrl;
+        values['Authorized Personnel Signed At'] = new Date().toLocaleString();
+        saveCreate();
+      }, function(){
+        if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+      });
+    } else {
+      saveCreate();
+    }
   }
 
   window.CHKM = {
@@ -1134,9 +1528,18 @@
       if (!allowed(session)){ blockPage(); return; }
       _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
       var crossRefPromise = cfg.selectFromTab ? fetchTab(cfg.selectFromTab.tabKey) : Promise.resolve(null);
-      Promise.all([fetchTab(cfg.tabKey), crossRefPromise]).then(function(results){
+      // Rev.112 — permit auto-fill and roster-backed pickers need the
+      // linked permit record and, for some types, the user/LOTO-auth
+      // rosters, fetched alongside the checklist's own tab so the form
+      // never renders ahead of them.
+      var needsUsers = (TYPE === 'hotwork' || TYPE === 'hotwork_continue' || TYPE === 'loto_continue');
+      var needsLotoAuth = (TYPE === 'loto');
+      var usersPromise = needsUsers ? fetchUsers_() : Promise.resolve(null);
+      var lotoAuthPromise = needsLotoAuth ? fetchLotoAuth_() : Promise.resolve(null);
+      Promise.all([fetchTab(cfg.tabKey), crossRefPromise, fetchPermitRec_(), usersPromise, lotoAuthPromise]).then(function(results){
         var data = results[0], crossData = results[1];
         _tabData = data;
+        _permitRec = results[2] || _permitRec;
         // Rev.102 — First Aid Kit's Kit ID list comes from fak_register
         // (a different tab from the one this checklist writes to), so
         // the select shows real, existing kits rather than free text.
@@ -1165,6 +1568,28 @@
             return;
           }
           data.headers.forEach(function(h,i){ if (row[i] !== undefined && row[i] !== '') _values[h] = row[i]; });
+          // Rev.112 — LOTO Reinstatement: stamp the close-out time
+          // automatically, same as loto-register.html's own Continue
+          // modal, rather than asking the person to type it.
+          if (TYPE === 'loto_continue' && !_values['Reinstatement Date / Time']){
+            _values['Reinstatement Date / Time'] = toLocalDatetimeValue_(new Date());
+          }
+        } else if (_permitRec && (TYPE === 'loto' || TYPE === 'hotwork')){
+          // Rev.112 — permit auto-fill for the two create-mode types,
+          // mirroring loto-register.html's own wirePermitAutoFill_ and
+          // hot-work.html's own PTW-linked fill exactly (field-for-field,
+          // same source columns), only ever filling a currently-empty
+          // field so nothing the person already typed is clobbered.
+          if (TYPE === 'loto'){
+            if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
+            if (!_values['Department / Location']) _values['Department / Location'] = _permitRec['Area'] || _permitRec['Location'] || '';
+            if (!_values['Description of Work']) _values['Description of Work'] = _permitRec['Description of Work'] || '';
+            if (!_values['Performing Team / Contractor']) _values['Performing Team / Contractor'] = _permitRec['Contracting Company'] || '';
+          } else if (TYPE === 'hotwork'){
+            if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
+            if (!_values['Job Location']) _values['Job Location'] = _permitRec['Location'] || '';
+            if (!_values['Description of Work']) _values['Description of Work'] = _permitRec['Description of Work'] || '';
+          }
         }
         renderStep();
       });
