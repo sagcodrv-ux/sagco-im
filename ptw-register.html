@@ -410,7 +410,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
                'Name of Project / Job','Contracting Company','Description of Work','Number of Workers',
                'Equipment & Tools','Potential Hazards','Safety Precautions','PPE Required','Service Isolation',
                'Permit Issuer - Name','Permit Issuer - Dept.','Permit Receiver - Name',
-               'Permit Controller','Unit Manager','Permit Valid From','Permit Valid To','Status','Remarks',
+               'Unit Manager','Permit Valid From','Permit Valid To','Status','Remarks',
                'Cancellation Reason','Cancelled By','Cancelled Date'],
       // All eleven below only appear in the Add/Edit form once the live
       // sheet actually has that column — matches HSE-FRM-01 paper form
@@ -445,7 +445,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
                         // cancellation gets a new Permit ID and new
                         // linked forms, so nothing is ever left
                         // sitting on hold. New columns on the sheet.
-                        'Cancellation Reason','Cancelled By','Cancelled Date'],
+                        'Cancellation Reason','Cancelled By','Cancelled Date',
+                        // Rev.65 (Issam, voice, 2026-12-02) — the Permit
+                        // Controller role is removed from the approval
+                        // chain entirely. In its place, a Safety Officer
+                        // (any user matching isSafetyUser_/isCurrentUser-
+                        // EligibleSafetyOfficer_ — a ROLE several people
+                        // can hold, not one person picked at creation)
+                        // claims the checklist/toolbox-talk stage and
+                        // gives the Active approval, and — separately,
+                        // possibly a different person — claims and gives
+                        // the final closure approval. Both are recorded
+                        // by name+email for the audit trail and the
+                        // printed report pack, per Issam's explicit
+                        // requirement that the permit show which Safety
+                        // Officer took each stage.
+                        'Safety Officer','Safety Officer Email','Safety Officer Approval Date',
+                        'Closure Safety Officer','Closure Safety Officer Email'],
       // Fields rendered as a checkbox grid (not a text input) in the
       // Add/Edit modal. Options match HSE-FRM-01's own checkbox lists
       // verbatim (see PTW_EQUIPMENT etc. used by the print template) so
@@ -489,7 +505,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         { title: 'Work Details', fields: ['Description of Work','Number of Workers'] },
         { title: 'Equipment, Hazards & Precautions', fields: ['Equipment & Tools','Potential Hazards','Safety Precautions','PPE Required'] },
         { title: 'Service Isolation', fields: ['Service Isolation'] },
-        { title: 'Permit Authorization', fields: ['Permit Issuer - Name','Permit Issuer - Dept.','Permit Receiver - Name','Permit Controller','Unit Manager','Permit Valid From','Permit Valid To'] },
+        { title: 'Permit Authorization', fields: ['Permit Issuer - Name','Permit Issuer - Dept.','Permit Receiver - Name','Unit Manager','Permit Valid From','Permit Valid To'] },
         // Rev.29 (Issam, voice, 2026-11-15) — Status is no longer a
         // typed field here: it's computed on creation and then only
         // ever moved by the Approve/Close/Cancel buttons in the
@@ -780,7 +796,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function missingEmailWarningHtml_(rec){
     var missing = [];
     if (rec['Unit Manager'] && !rec['Unit Manager Email']) missing.push('Area Manager (' + rec['Unit Manager'] + ')');
-    if (rec['Permit Controller'] && !rec['Permit Controller Email']) missing.push('Safety Controller (' + rec['Permit Controller'] + ')');
     if (rec['Permit Issuer - Name'] && !lookupIssuerEmail(rec['Permit Issuer - Name'])) missing.push('Permit Issuer (' + issuerDisplayNameFromField_(rec['Permit Issuer - Name']) + ')');
     if (!missing.length) return '';
     return '<div style="margin:8px 0;padding:8px 12px;background:rgba(240,104,92,.12);border-left:3px solid #F0685C;border-radius:0 6px 6px 0;font-size:11px">'
@@ -1193,19 +1208,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           ? pfSignBlockDigital('Permit Receiver', 'مستقبل التصريح', rec['Permit Receiver - Name'], rec['Receiver Signature Date'], '', rec['Receiver Signature'])
           : pfSignBlockDigital('Permit Receiver', 'مستقبل التصريح', rec['Permit Receiver - Name'], rec['Date'], 'Recorded by the Permit Issuer — the Receiver has no system account.'))
         + pfSignBlockDigital('Unit Manager', 'مدير الوحدة', rec['Unit Manager'], rec['Area Manager Approval Date'])
-        + pfSignBlockDigital('HSE Attendant', 'ضابط السلامة', rec['Permit Controller'], rec['Controller Approval Date'])
+        + pfSignBlockDigital('Safety Officer', 'ضابط السلامة', rec['Safety Officer'], rec['Safety Officer Approval Date'])
       + '</div></div>'
 
-      // Closure is recorded once, by the Controller alone (the only
-      // one who can close a permit) — Issuer and Receiver show signed
+      // Closure is recorded once, by the claiming Safety Officer (any
+      // user holding that role) — Issuer and Receiver show signed
       // from that same closure record, both noted as recorded by the
-      // Controller rather than confirmed by each of them directly.
+      // Safety Officer rather than confirmed by each of them directly.
       + '<div class="pf-section"><div class="pf-section-title">Responsibility — Close PTW</div><div class="pf-sign-grid">'
-        + pfSignBlockDigital('Permit Issuer', 'مانح التصريح', rec['Permit Issuer - Name'], rec['Closed Date'], rec['Closed Date'] ? 'Recorded at closure by ' + (rec['Closed By']||'the Controller') + '.' : '')
+        + pfSignBlockDigital('Permit Issuer', 'مانح التصريح', rec['Permit Issuer - Name'], rec['Closing Initiated Date'] || rec['Closed Date'], rec['Closing Initiated By'] ? 'Closing initiated by ' + rec['Closing Initiated By'] + '.' : '')
         + (rec['Receiver Closing Signature']
           ? pfSignBlockDigital('Permit Receiver', 'مستقبل التصريح', rec['Permit Receiver - Name'], rec['Receiver Closing Signature Date'], '', rec['Receiver Closing Signature'])
-          : pfSignBlockDigital('Permit Receiver', 'مستقبل التصريح', rec['Permit Receiver - Name'], rec['Closed Date'], rec['Closed Date'] ? 'Recorded at closure by ' + (rec['Closed By']||'the Controller') + '.' : ''))
-        + pfSignBlockDigital('HSE Attendant', 'ضابط السلامة', rec['Permit Controller'], rec['Closed Date'])
+          : pfSignBlockDigital('Permit Receiver', 'مستقبل التصريح', rec['Permit Receiver - Name'], rec['Closed Date'], ''))
+        + pfSignBlockDigital('Safety Officer', 'ضابط السلامة', rec['Closure Safety Officer'], rec['Closed Date'])
       + '</div></div>'
 
       + '<div class="pf-sysref"><strong>Digital record reference</strong> (not part of the official HSE-FRM-01 form) — '
@@ -1304,26 +1319,701 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + '</body></html>';
     w.document.open(); w.document.write(html); w.document.close();
   }
-  // One section per linked checklist for the Pack: shows the real
-  // filled record (latest one on file) when it exists, or a plain
-  // "not yet done" notice when it doesn't — so the Pack never looks
-  // complete for a checklist that hasn't actually been raised.
+  // ---------------------------------------------------------------
+  // Rev.80 (Issam, text, 2026-12-02) — Permit Pack enhancement: six of
+  // the ten linked checklists (Hot Work, LOTO, Confined Space, Crane,
+  // Scaffold, Electrical) have their own standalone print layout on
+  // their own page. The functions below are PORTED COPIES of those
+  // exact layouts (from hot-work.html, loto-register.html,
+  // confined-space.html, crane-inspection.html,
+  // scaffold-inspection.html, electrical-checklist.html), so the Pack
+  // shows the exact same report an approver would get opening that
+  // checklist's own "Print" button — not a re-interpretation of it.
+  // The other four (Harness/Fall Protection, Painting, Civil Work,
+  // Pipeline) never had a standalone print layout built for them in
+  // the first place — there is nothing to replicate, so those keep
+  // the existing generic data-summary table (recordKvTableHtml_),
+  // now clearly labelled as such rather than silently passed off as
+  // an "exact" report that was never built. Every helper below is
+  // prefixed per source page so none of it collides with this page's
+  // own pf* helpers above, or with another ported checklist's helper
+  // of the same short name but a different column layout (hot-work's
+  // and crane's own pfRow()/pfSection(), for instance, differ in
+  // column count from each other).
+  // ---------------------------------------------------------------
+
+  // -- Hot Work (hot-work.html: buildPrintHtml) --------------------
+  function hwPfRow_(label, val){
+    var v = String(val||'').trim().toLowerCase();
+    return '<tr><td>'+pfEsc(label)+'</td><td style="text-align:center">'+(v==='yes'?'&#10003;':'')+'</td><td style="text-align:center">'+(v==='no'?'&#10003;':'')+'</td><td style="text-align:center">'+(v==='n/a'?'&#10003;':'')+'</td></tr>';
+  }
+  function hwPfSection_(title, fieldList, rec){
+    return '<div class="pf-section-title">'+pfEsc(title)+'</div>'
+      + '<table class="pf-tbl"><thead><tr><th>Item</th><th>Yes</th><th>No</th><th>N/A</th></tr></thead><tbody>'
+      + fieldList.map(function(f){ return hwPfRow_(f.replace(' (Y/N/NA)','').replace(' (Y/N)',''), rec[f]); }).join('')
+      + '</tbody></table>';
+  }
+  function buildHotWorkPackPrintHtml_(rec){
+    var printedAt = new Date().toLocaleString();
+    var hazard = ["Job Site Inspected For Flammables (Y/N/NA)", "Work Area Free Of Explosive Atmospheres (Y/N/NA)", "Hazardous Gas Assessment Conducted (Y/N/NA)"];
+    var fireProt = ["Fire Extinguishers Available (Y/N/NA)", "Firewatch Assigned And Equipped (Y/N/NA)", "Sprinkler Systems Operational (Y/N/NA)", "Fixed Fire Suppression Not Impaired (Y/N/NA)"];
+    var areaPrep = ["Combustibles Removed Or Shielded (Y/N/NA)", "Fire-Resistant Blankets Or Shields Used (Y/N/NA)", "Floor And Wall Openings Covered (Y/N/NA)", "Work Area Within 35ft Cleared (Y/N/NA)", "Flammable Containers Moved To Safe Distance (Y/N/NA)", "Area Adequately Ventilated (Y/N/NA)"];
+    var personnel = ["Workers Trained In Hot Work Procedures (Y/N/NA)", "Workers Provided Proper PPE (Y/N/NA)", "Hearing Protection Available (Y/N/NA)", "Respirators Provided If Needed (Y/N/NA)"];
+    var permitCompliance = ["Hot Work Permit Displayed (Y/N/NA)", "Only Authorized Personnel Conduct Work (Y/N/NA)"];
+    var equipSafety = ["Hot Work Equipment Inspected (Y/N/NA)", "Gas Cylinders Secured (Y/N/NA)", "Hoses Checked For Leaks (Y/N/NA)"];
+    var monitoring = ["Firewatch Maintained Throughout (Y/N/NA)", "Combustible Gas Levels Monitored (Y/N/NA)"];
+    var postFire = ["Firewatch 30 Min After Completion (Y/N/NA)", "Area Inspected For Smoldering Materials (Y/N/NA)", "Fire Detection Systems Verified (Y/N/NA)"];
+    var cleanup = ["Tools And Equipment Removed (Y/N/NA)", "Shields And Barriers Removed (Y/N/NA)", "Combustibles Returned Only When Safe (Y/N/NA)"];
+    var resultVal = String(rec['Closure Result']||'').trim();
+    var resultColor = resultVal === 'Issues Noted' ? '#B33' : '#1a7a3c';
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
+    + '<title>Hot Work Checklist '+pfEsc(rec['Record ID'])+'</title>'
+    + '<style>'
+    + 'body{font-family:Arial,Helvetica,sans-serif;font-size:9.5px;color:#111;margin:0;padding:16px;background:#fff}'
+    + '.pf-toolbar{text-align:right;margin-bottom:10px}'
+    + '.pf-toolbar button{font-size:12px;padding:7px 16px;border-radius:6px;border:1px solid #333;background:#f4f4f4;cursor:pointer}'
+    + '.pf-sheet{max-width:800px;margin:0 auto;border:1px solid #333;padding:14px}'
+    + '.pf-head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #333;padding-bottom:6px;margin-bottom:8px}'
+    + '.pf-head h1{font-size:15px;margin:0}'
+    + '.pf-head .pf-code{font-size:10px;text-align:right}'
+    + '.pf-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:3px 14px;margin-bottom:8px}'
+    + '.pf-field{font-size:10px}'
+    + '.pf-field b{display:block;font-size:8.5px;text-transform:uppercase;color:#555}'
+    + '.pf-section-title{font-weight:700;font-size:10px;margin:8px 0 3px;text-transform:uppercase;background:#eee;padding:3px 6px}'
+    + '.pf-tbl{width:100%;border-collapse:collapse;font-size:9px;margin-bottom:3px}'
+    + '.pf-tbl th,.pf-tbl td{border:1px solid #999;padding:2px 5px;text-align:left}'
+    + '.pf-tbl th{background:#f6f6f6}'
+    + '.pf-result{margin-top:8px;padding:6px;border:2px solid '+resultColor+';border-radius:4px;text-align:center;font-weight:700;font-size:12px;color:'+resultColor+'}'
+    + '.pf-footer{margin-top:6px;font-size:8px;color:#666;border-top:1px solid #999;padding-top:4px}'
+    + '@media print{.pf-toolbar{display:none}body{padding:0}.pf-sheet{border:none}@page{size:A4;margin:10mm}}'
+    + '</style></head><body>'
+    + '<div class="pf-toolbar"><button onclick="window.print()">Print / Save as PDF</button></div>'
+    + '<div class="pf-sheet">'
+      + '<div class="pf-head"><h1>Hot Work Checklist</h1>'
+      + '<div class="pf-code">Rev.00, 24-Nov-2025<br>Record ID: <b>'+pfEsc(rec['Record ID'])+'</b></div></div>'
+      + '<div class="pf-grid3">'
+        + '<div class="pf-field"><b>Date</b>'+pfEsc(rec['Date'])+'</div>'
+        + '<div class="pf-field"><b>Permit Number</b>'+pfEsc(rec['PTW Number'])+'</div>'
+        + '<div class="pf-field"><b>Job Location</b>'+pfEsc(rec['Job Location'])+'</div>'
+        + '<div class="pf-field"><b>Authorized Personnel</b>'+pfEsc(rec['Authorized Personnel'])+'</div>'
+        + '<div class="pf-field"><b>Start Time</b>'+pfEsc(rec['Start Time'])+'</div>'
+        + '<div class="pf-field"><b>End Time</b>'+pfEsc(rec['End Time'])+'</div>'
+      + '</div>'
+      + '<div class="pf-field" style="margin-bottom:6px"><b>Description of Work</b>'+pfEsc(rec['Description of Work'])+'</div>'
+      + '<div class="pf-section-title" style="background:#ddd">Pre Hot Work Checklist</div>'
+      + hwPfSection_('1. Hazard Assessment', hazard, rec)
+      + hwPfSection_('2. Fire Protection', fireProt, rec)
+      + hwPfSection_('3. Work Area Preparation', areaPrep, rec)
+      + hwPfSection_('4. Personnel Safety', personnel, rec)
+      + '<div class="pf-section-title" style="background:#ddd">Hot Work Execution Checklist</div>'
+      + hwPfSection_('5. Permit Compliance', permitCompliance, rec)
+      + hwPfSection_('6. Equipment Safety', equipSafety, rec)
+      + hwPfSection_('7. Continuous Monitoring', monitoring, rec)
+      + '<div class="pf-section-title" style="background:#ddd">Post-Hot Work Checklist</div>'
+      + hwPfSection_('8. Fire Safety', postFire, rec)
+      + hwPfSection_('9. Clean-up (Housekeeping)', cleanup, rec)
+      + '<div class="pf-grid3" style="margin-top:6px">'
+        + '<div class="pf-field"><b>Work Completed And Inspected</b>'+pfEsc(rec['Work Completed And Area Inspected (Y/N)'])+'</div>'
+        + '<div class="pf-field"><b>Inspector Name</b>'+pfEsc(rec['Inspector Name'])+'</div>'
+        + '<div class="pf-field"><b>Final Inspection Date/Time</b>'+pfEsc(rec['Final Inspection Date/Time'])+'</div>'
+      + '</div>'
+      + '<div class="pf-field" style="margin-top:4px"><b>Remarks</b>'+pfEsc(rec['Remarks'])+'</div>'
+      + '<div class="pf-result">'+pfEsc(resultVal || 'NOT YET CLOSED')+'</div>'
+      + '<div class="pf-footer">Hot Work Checklist, Rev.00, 24-Nov-2025. Generated from the SAGCO IMS Portal on '+pfEsc(printedAt)+'. Not valid without original signature.</div>'
+    + '</div></body></html>';
+  }
+
+  // -- LOTO (loto-register.html: buildLotoPrintHtml) ---------------
+  var LOTO_ENERGY_SOURCES_FORM_ROWS_ = ['Electrical','Mechanical','Hydraulic','Pneumatic','Pressure / Stored Energy','Other'];
+  function lotoPfCb_(label, checked){ return '<span class="pf-item"><span class="pf-box">'+(checked?'&#9746;':'&#9744;')+'</span><span class="pf-item-label">'+pfEsc(label)+'</span></span>'; }
+  function lotoPfYes_(val){ return String(val||'').trim().toLowerCase() === 'yes'; }
+  function lotoPfSignLine_(role, name){
+    return '<div class="pf-sign-line"><span class="pf-label">'+pfEsc(role)+':</span><span class="pf-value-inline">'+pfEsc(name||'')+'</span></div>';
+  }
+  function lotoEnergyRowsFromRec_(rec){
+    return LOTO_ENERGY_SOURCES_FORM_ROWS_.map(function(src){
+      var label = src === 'Other' ? ('Other' + (rec['Other Energy Source (Specify)'] ? ': ' + rec['Other Energy Source (Specify)'] : '')) : src;
+      return {
+        src: label,
+        point: rec[src + ' Isolation Point / ID'] || '',
+        isolated: rec[src + ' Isolated'] || '',
+        lock: rec[src + ' Lock / Tag No.'] || ''
+      };
+    });
+  }
+  function buildLotoPackPrintHtml_(rec){
+    var energyRows = lotoEnergyRowsFromRec_(rec);
+    var energyTableRows = energyRows.map(function(e){
+      var iso = String(e.isolated||'').trim().toLowerCase();
+      var cb = iso==='yes' ? '&#9746;' : '&#9744;';
+      return '<tr><td>'+pfEsc(e.src)+'</td><td>'+pfEsc(e.point)+'</td><td style="text-align:center;font-size:12px">'+cb+'</td><td>'+pfEsc(e.lock)+'</td></tr>';
+    }).join('');
+    var printedAt = new Date().toLocaleString();
+    var lotoId = rec['LOTO ID'] || '';
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
+    + '<title>LOTO '+pfEsc(lotoId)+' — L4-SHEE-PR-08-FRM-01</title>'
+    + '<style>'
+    + 'body{font-family:Arial,Helvetica,sans-serif;font-size:9.5px;color:#111;margin:0;padding:16px;background:#fff}'
+    + '.pf-toolbar{text-align:right;margin-bottom:10px}'
+    + '.pf-toolbar button{font-size:12px;padding:7px 16px;border-radius:6px;border:1px solid #333;background:#f4f4f4;cursor:pointer}'
+    + '.pf-sheet{max-width:800px;margin:0 auto;border:1px solid #333;padding:14px}'
+    + '.pf-head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #333;padding-bottom:6px;margin-bottom:8px}'
+    + '.pf-head h1{font-size:15px;margin:0}'
+    + '.pf-head .pf-code{font-size:10px;text-align:right}'
+    + '.pf-section{border:1px solid #999;margin-bottom:6px;padding:6px 8px}'
+    + '.pf-section-title{font-weight:700;font-size:10px;margin-bottom:5px;text-transform:uppercase}'
+    + '.pf-field{margin-bottom:3px}'
+    + '.pf-label{font-weight:700;margin-right:5px}'
+    + '.pf-value{border-bottom:1px dotted #666;padding:0 4px}'
+    + '.pf-value-inline{border-bottom:1px dotted #666;padding:0 4px;font-weight:600}'
+    + '.pf-grid2{display:grid;grid-template-columns:1fr 1fr;gap:2px 14px}'
+    + '.pf-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:2px 10px}'
+    + '.pf-item{display:inline-flex;align-items:flex-start;gap:4px;font-size:9.5px;margin:0 10px 2px 0}'
+    + '.pf-box{font-size:12px;line-height:1}'
+    + '.pf-energy-tbl{width:100%;border-collapse:collapse;font-size:9px;margin-top:2px}'
+    + '.pf-energy-tbl th,.pf-energy-tbl td{border:1px solid #999;padding:3px 5px;text-align:left}'
+    + '.pf-energy-tbl th{background:#f0f0f0}'
+    + '.pf-check-row{display:flex;flex-wrap:wrap}'
+    + '.pf-sign-line{margin-bottom:3px;font-size:9.5px}'
+    + '.pf-sign-grid{display:grid;grid-template-columns:1fr 1fr;gap:2px 16px}'
+    + '.pf-footer{margin-top:6px;font-size:8px;color:#666;border-top:1px solid #999;padding-top:4px}'
+    + '@media print{.pf-toolbar{display:none}body{padding:0}.pf-sheet{border:none}@page{size:A4;margin:10mm}}'
+    + '</style></head><body>'
+    + '<div class="pf-toolbar"><button onclick="window.print()">🖨️ Print / Save as PDF</button></div>'
+    + '<div class="pf-sheet">'
+      + '<div class="pf-head"><h1>LOTO Isolation and Reinstatement Checklist</h1>'
+      + '<div class="pf-code">L4-SHEE-PR-08-FRM-01 · Rev.00<br>LOTO ID: <strong>'+pfEsc(lotoId)+'</strong></div></div>'
+
+      + '<div class="pf-section"><div class="pf-section-title">Section 1 — Job Information</div>'
+        + '<div class="pf-grid3">'
+          + pfField('Date', rec['Date'])
+          + pfField('Department / Location', rec['Department / Location'])
+          + pfField('PTW Number', rec['PTW Number'])
+        + '</div><div class="pf-grid3">'
+          + pfField('Equipment Name / ID', rec['Equipment Name / ID'])
+          + pfField('Performing Team / Contractor', rec['Performing Team / Contractor'])
+          + pfField('Authorized LOTO Person', rec['Authorized LOTO Person'])
+        + '</div>'
+        + '<div class="pf-field" style="margin-top:2px"><span class="pf-label">Description of Work:</span><span class="pf-value">'+pfEsc(rec['Description of Work'])+'</span></div></div>'
+
+      + '<div class="pf-section"><div class="pf-section-title">Section 2 — Energy Isolation</div>'
+        + '<table class="pf-energy-tbl"><thead><tr><th>Energy Source</th><th>Isolation Point / ID</th><th style="width:40px">Isolated</th><th>Lock / Tag No.</th></tr></thead>'
+        + '<tbody>' + energyTableRows + '</tbody></table></div>'
+
+      + '<div class="pf-section"><div class="pf-section-title">Section 3 — Verification Before Work</div>'
+        + '<div class="pf-check-row">'
+          + lotoPfCb_('Equipment shut down safely', lotoPfYes_(rec['Equipment Shutdown Safely']))
+          + lotoPfCb_('All applicable energy sources isolated', lotoPfYes_(rec['All Energy Sources Isolated']))
+          + lotoPfCb_('Personal locks and warning tags applied', lotoPfYes_(rec['Locks and Tags Applied']))
+          + lotoPfCb_('Stored energy released or safely restrained', lotoPfYes_(rec['Stored Energy Released or Restrained']))
+        + '</div><div class="pf-check-row">'
+          + lotoPfCb_('Zero-energy condition verified', lotoPfYes_(rec['Zero-Energy Condition Verified']))
+          + lotoPfCb_('Absence-of-voltage test completed where applicable', lotoPfYes_(rec['Absence-of-Voltage Test Completed']))
+          + lotoPfCb_('Work area confirmed safe and PTW conditions satisfied', lotoPfYes_(rec['Work Area Confirmed Safe and PTW Conditions Satisfied']))
+        + '</div>'
+        + '<div class="pf-sign-grid" style="margin-top:4px">'
+          + lotoPfSignLine_('Isolation performed by', rec['Isolation Performed By'])
+          + lotoPfSignLine_('Verification completed by', rec['Verification Completed By'])
+          + lotoPfSignLine_('Date / Time', rec['Verification Date / Time'])
+          + lotoPfSignLine_('Authorization to start work', rec['Authorization to Start Work'])
+        + '</div></div>'
+
+      + '<div class="pf-section"><div class="pf-section-title">Section 4 — Work Completion and Reinstatement</div>'
+        + '<div class="pf-check-row">'
+          + lotoPfCb_('Maintenance work completed', lotoPfYes_(rec['Maintenance Work Completed']))
+          + lotoPfCb_('Personnel, tools and equipment cleared', lotoPfYes_(rec['Personnel Tools and Equipment Cleared']))
+          + lotoPfCb_('Guards and safety devices reinstated', lotoPfYes_(rec['Guards and Safety Devices Reinstated']))
+          + lotoPfCb_('Affected personnel notified', lotoPfYes_(rec['Affected Personnel Notified']))
+        + '</div><div class="pf-check-row">'
+          + lotoPfCb_('Each personal lock removed by its owner', lotoPfYes_(rec['Each Personal Lock Removed by Owner']))
+          + lotoPfCb_('Isolation removal and equipment restoration authorized', lotoPfYes_(rec['Isolation Removal and Restoration Authorized']))
+          + lotoPfCb_('Equipment safely returned to service', lotoPfYes_(rec['Equipment Returned to Service']))
+          + lotoPfCb_('PTW closed according to site procedure', lotoPfYes_(rec['PTW Closed per Site Procedure']))
+        + '</div>'
+        + '<div class="pf-sign-grid" style="margin-top:4px">'
+          + lotoPfSignLine_('Work completed by', rec['Work Completed By'])
+          + lotoPfSignLine_('LOTO removal / reinstatement authorized by', rec['LOTO Removal / Reinstatement Authorized By'])
+          + lotoPfSignLine_('Date / Time', rec['Reinstatement Date / Time'])
+        + '</div>'
+        + '<div class="pf-field" style="margin-top:2px"><span class="pf-label">Final remarks:</span><span class="pf-value">'+pfEsc(rec['Final Remarks'])+'</span></div>'
+        + '<div class="pf-field"><span class="pf-label">Signatures:</span><span class="pf-value">'+pfEsc(rec['Signatures'])+'</span></div></div>'
+
+      + '<div class="pf-footer">L4-SHEE-PR-08-FRM-01 · Rev.00. Generated from the SAGCO IMS Portal on '+pfEsc(printedAt)+'. Not valid without original signatures.</div>'
+    + '</div></body></html>';
+  }
+
+  // -- Confined Space (confined-space.html: buildPreEntryPrintHtml) --
+  function csPfCb_(label, checked){ return '<span class="pf-item"><span class="pf-box">'+(checked?'&#9746;':'&#9744;')+'</span><span class="pf-item-label">'+pfEsc(label)+'</span></span>'; }
+  function csPfYes_(val){ return String(val||'').trim().toLowerCase() === 'yes'; }
+  function buildCsPreEntryPackPrintHtml_(rec){
+    var printedAt = new Date().toLocaleString();
+    var entryId = rec['Entry ID'] || '';
+    // Note: the standalone confined-space.html page also cross-looks
+    // up the parent space's Description/Location from its own
+    // "register" tab (the confined-space inventory — a different
+    // sheet from this page's PTW register, which is what _cache
+    // ['register'] means here); that cosmetic enrichment is left out
+    // rather than wiring up an eleventh cache purely for one line —
+    // everything else below is an exact copy of that page's layout.
+    var carRequired = csPfYes_(rec['Corrective Action Required (Y/N)']);
+    var reentryRequired = csPfYes_(rec['Re-Entry Required (Y/N)']);
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
+    + '<title>Confined Space Pre-Entry '+pfEsc(entryId)+' — L4-SHEE-PR-05-FRM-01</title>'
+    + '<style>'
+    + 'body{font-family:Arial,Helvetica,sans-serif;font-size:9.5px;color:#111;margin:0;padding:16px;background:#fff}'
+    + '.pf-toolbar{text-align:right;margin-bottom:10px}'
+    + '.pf-toolbar button{font-size:12px;padding:7px 16px;border-radius:6px;border:1px solid #333;background:#f4f4f4;cursor:pointer}'
+    + '.pf-sheet{max-width:800px;margin:0 auto;border:1px solid #333;padding:14px}'
+    + '.pf-head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #333;padding-bottom:6px;margin-bottom:8px}'
+    + '.pf-head h1{font-size:15px;margin:0}'
+    + '.pf-head .pf-code{font-size:10px;text-align:right}'
+    + '.pf-section{border:1px solid #999;margin-bottom:6px;padding:6px 8px}'
+    + '.pf-section-title{font-weight:700;font-size:10px;margin-bottom:5px;text-transform:uppercase}'
+    + '.pf-field{margin-bottom:3px}'
+    + '.pf-label{font-weight:700;margin-right:5px}'
+    + '.pf-value{border-bottom:1px dotted #666;padding:0 4px}'
+    + '.pf-grid2{display:grid;grid-template-columns:1fr 1fr;gap:2px 14px}'
+    + '.pf-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:2px 10px}'
+    + '.pf-item{display:inline-flex;align-items:flex-start;gap:4px;font-size:9.5px;margin:0 10px 2px 0}'
+    + '.pf-box{font-size:12px;line-height:1}'
+    + '.pf-gas-tbl{width:100%;border-collapse:collapse;font-size:9px;margin-top:2px}'
+    + '.pf-gas-tbl th,.pf-gas-tbl td{border:1px solid #999;padding:3px 5px;text-align:left}'
+    + '.pf-gas-tbl th{background:#f0f0f0}'
+    + '.pf-check-row{display:flex;flex-wrap:wrap}'
+    + '.pf-footer{margin-top:6px;font-size:8px;color:#666;border-top:1px solid #999;padding-top:4px}'
+    + '@media print{.pf-toolbar{display:none}body{padding:0}.pf-sheet{border:none}@page{size:A4;margin:10mm}}'
+    + '</style></head><body>'
+    + '<div class="pf-toolbar"><button onclick="window.print()">🖨️ Print / Save as PDF</button></div>'
+    + '<div class="pf-sheet">'
+      + '<div class="pf-head"><h1>Confined Space Pre-Entry Checklist &amp; Atmospheric Test</h1>'
+      + '<div class="pf-code">L4-SHEE-PR-05-FRM-01 · Rev.00<br>Entry ID: <strong>'+pfEsc(entryId)+'</strong><br>Encloses PTW No. <strong>'+pfEsc(rec['PTW Number'])+'</strong></div></div>'
+
+      + '<div class="pf-section"><div class="pf-section-title">Section 1 — Job Information</div>'
+        + '<div class="pf-grid3">'
+          + pfField('Date', rec['Date'])
+          + pfField('Confined Space (CS Ref)', rec['CS Ref'])
+          + pfField('PTW Number', rec['PTW Number'])
+        + '</div>'
+        + '<div class="pf-grid2">'
+          + pfField('Entrant(s)', rec['Entrant(s)'])
+          + pfField('Standby / Attendant Person', rec['Standby / Attendant Person'])
+        + '</div></div>'
+
+      + '<div class="pf-section"><div class="pf-section-title">Section 2 — Pre-Entry Checklist</div>'
+        + '<div class="pf-check-row">'
+          + csPfCb_('Isolation confirmed (LOTO)', csPfYes_(rec['Isolation Confirmed (LOTO) (Y/N)']))
+          + csPfCb_('Ventilation provided', csPfYes_(rec['Ventilation Provided (Y/N)']))
+          + csPfCb_('Rescue equipment ready', csPfYes_(rec['Rescue Equipment Ready (Y/N)']))
+        + '</div><div class="pf-check-row">'
+          + csPfCb_('PPE / breathing apparatus confirmed', csPfYes_(rec['PPE / Breathing Apparatus Confirmed (Y/N)']))
+        + '</div>'
+        + '<div class="pf-grid3" style="margin-top:2px">'
+          + pfField('LOTO Reference', rec['LOTO Reference'])
+          + pfField('Ventilation Type', rec['Ventilation Type'])
+          + pfField('Communication Method', rec['Communication Method'])
+        + '</div>'
+        + '<div class="pf-grid2">'
+          + pfField('Gas Detector Instrument ID', rec['Gas Detector Instrument ID'])
+          + pfField('Instrument Calibration Due Date', rec['Instrument Calibration Due Date'])
+        + '</div></div>'
+
+      + '<div class="pf-section"><div class="pf-section-title">Section 3 — Atmospheric Test</div>'
+        + '<table class="pf-gas-tbl"><thead><tr><th></th><th>O2 (%)</th><th>CO (ppm)</th><th>H2S (ppm)</th><th>LEL (%)</th><th>Time</th></tr></thead>'
+        + '<tbody>'
+          + '<tr><td><strong>Initial Test</strong></td><td>'+pfEsc(rec['O2 (%)'])+'</td><td>'+pfEsc(rec['CO (ppm)'])+'</td><td>'+pfEsc(rec['H2S (ppm)'])+'</td><td>'+pfEsc(rec['LEL (%)'])+'</td><td>'+pfEsc(rec['Test Time'])+'</td></tr>'
+          + (reentryRequired ? '<tr><td><strong>Re-Test</strong></td><td>'+pfEsc(rec['Re-Test O2 (%)'])+'</td><td>'+pfEsc(rec['Re-Test CO (ppm)'])+'</td><td>'+pfEsc(rec['Re-Test H2S (ppm)'])+'</td><td>'+pfEsc(rec['Re-Test LEL (%)'])+'</td><td>'+pfEsc(rec['Re-Test Time'])+'</td></tr>' : '')
+        + '</tbody></table>'
+        + '<div class="pf-grid3" style="margin-top:4px">'
+          + pfField('Entry Time', rec['Entry Time'])
+          + pfField('Exit Time', rec['Exit Time'])
+          + pfField('All Safe to Enter', rec['All Safe to Enter (Y/N)'])
+        + '</div>'
+        + '<div class="pf-check-row" style="margin-top:2px">'
+          + csPfCb_('Re-entry required (re-test performed)', reentryRequired)
+        + '</div></div>'
+
+      + '<div class="pf-section"><div class="pf-section-title">Section 4 — Findings and Corrective Action</div>'
+        + '<div class="pf-field"><span class="pf-label">Comment:</span><span class="pf-value">'+pfEsc(rec['Comment'])+'</span></div>'
+        + '<div class="pf-check-row">'
+          + csPfCb_('Corrective action required', carRequired)
+        + '</div>'
+        + (carRequired ?
+            '<div class="pf-field"><span class="pf-label">Proposed corrective action:</span><span class="pf-value">'+pfEsc(rec['Proposed Corrective Action'])+'</span></div>'
+            + '<div class="pf-grid3">'
+              + pfField('Responsible Person', rec['Responsible Person'])
+              + pfField('Target Close Date', rec['Target Close Date'])
+              + pfField('Action Reference', rec['Action Reference'])
+            + '</div>'
+          : '')
+        + '<div class="pf-grid2" style="margin-top:4px">'
+          + pfField('Status', rec['Status'])
+        + '</div>'
+        + '<div class="pf-field" style="margin-top:2px"><span class="pf-label">Remarks:</span><span class="pf-value">'+pfEsc(rec['Remarks'])+'</span></div></div>'
+
+      + '<div class="pf-footer">L4-SHEE-PR-05-FRM-01 · Rev.00. Generated from the SAGCO IMS Portal on '+pfEsc(printedAt)+'. Not valid without original signatures. Enclose with PTW No. '+pfEsc(rec['PTW Number'])+'.</div>'
+    + '</div></body></html>';
+  }
+
+  // -- Crane Inspection (crane-inspection.html: buildPrintHtml) ------
+  function crnPfRow_(label, val){
+    var isYes = String(val||'').trim().toLowerCase() === 'yes';
+    var isNo = String(val||'').trim().toLowerCase() === 'no';
+    return '<tr><td>'+pfEsc(label)+'</td><td style="text-align:center">'+(isYes?'&#10003;':'')+'</td><td style="text-align:center">'+(isNo?'&#10003;':'')+'</td><td></td></tr>';
+  }
+  function crnPfSection_(title, fieldList, rec){
+    return '<div class="pf-section-title">'+pfEsc(title)+'</div>'
+      + '<table class="pf-tbl"><thead><tr><th>Item</th><th>OK</th><th>No</th><th>Remarks</th></tr></thead><tbody>'
+      + fieldList.map(function(f){ return crnPfRow_(f.replace(' (Y/N)',''), rec[f]); }).join('')
+      + '</tbody></table>';
+  }
+  function buildCranePackPrintHtml_(rec){
+    var printedAt = new Date().toLocaleString();
+    var docFields = ["Driver License Valid (Y/N)", "3rd Party Certificate Valid (Y/N)", "Insurance Valid (Y/N)", "Load Chart Available (Y/N)"];
+    var leakFields = ["Outriggers OK (Y/N)", "Telescopic Boom OK (Y/N)", "No Engine Oil-Fuel Leak (Y/N)", "Hydraulic Hoses OK (Y/N)"];
+    var wireFields = ["Lifting Wires OK (Y/N)", "Equipment Reels OK (Y/N)", "Wire Reels Wrap OK (Y/N)"];
+    var liftFields = ["Hook Safety Latch OK (Y/N)", "Overload Switch OK (Y/N)", "Load Indicator Present (Y/N)", "Telescopic Limit Device OK (Y/N)", "Anti-Two Block Device OK (Y/N)"];
+    var genFields = ["Lights OK (Y/N)", "Tires OK (Y/N)", "Fire Extinguisher OK (Y/N)", "Cabin Glass OK (Y/N)", "Horn and Siren OK (Y/N)", "Wire Rope Guides OK (Y/N)", "SWL Awareness Confirmed (Y/N)"];
+    var resultVal = String(rec['Inspection Result']||'').trim();
+    var resultColor = resultVal === 'Reject Crane' ? '#B33' : '#1a7a3c';
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
+    + '<title>Crane Inspection '+pfEsc(rec['Inspection ID'])+' - HSE-FRM-18</title>'
+    + '<style>'
+    + 'body{font-family:Arial,Helvetica,sans-serif;font-size:10px;color:#111;margin:0;padding:16px;background:#fff}'
+    + '.pf-toolbar{text-align:right;margin-bottom:10px}'
+    + '.pf-toolbar button{font-size:12px;padding:7px 16px;border-radius:6px;border:1px solid #333;background:#f4f4f4;cursor:pointer}'
+    + '.pf-sheet{max-width:800px;margin:0 auto;border:1px solid #333;padding:14px}'
+    + '.pf-head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #333;padding-bottom:6px;margin-bottom:8px}'
+    + '.pf-head h1{font-size:15px;margin:0}'
+    + '.pf-head .pf-code{font-size:10px;text-align:right}'
+    + '.pf-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:3px 14px;margin-bottom:8px}'
+    + '.pf-field{font-size:10px}'
+    + '.pf-field b{display:block;font-size:8.5px;text-transform:uppercase;color:#555}'
+    + '.pf-section-title{font-weight:700;font-size:10.5px;margin:10px 0 3px;text-transform:uppercase;background:#eee;padding:3px 6px}'
+    + '.pf-tbl{width:100%;border-collapse:collapse;font-size:9.5px;margin-bottom:4px}'
+    + '.pf-tbl th,.pf-tbl td{border:1px solid #999;padding:3px 6px;text-align:left}'
+    + '.pf-tbl th{background:#f6f6f6}'
+    + '.pf-result{margin-top:10px;padding:8px;border:2px solid '+resultColor+';border-radius:4px;text-align:center;font-weight:700;font-size:13px;color:'+resultColor+'}'
+    + '.pf-footer{margin-top:8px;font-size:8px;color:#666;border-top:1px solid #999;padding-top:4px}'
+    + '@media print{.pf-toolbar{display:none}body{padding:0}.pf-sheet{border:none}@page{size:A4;margin:10mm}}'
+    + '</style></head><body>'
+    + '<div class="pf-toolbar"><button onclick="window.print()">Print / Save as PDF</button></div>'
+    + '<div class="pf-sheet">'
+      + '<div class="pf-head"><h1>Crane Inspection Checklist</h1>'
+      + '<div class="pf-code">HSE-FRM-18 - Rev.0<br>Inspection ID: <b>'+pfEsc(rec['Inspection ID'])+'</b></div></div>'
+      + '<div class="pf-grid3">'
+        + '<div class="pf-field"><b>Model of Equipment</b>'+pfEsc(rec['Model of Equipment'])+'</div>'
+        + '<div class="pf-field"><b>Equipment Serial #</b>'+pfEsc(rec['Equipment Serial #'])+'</div>'
+        + '<div class="pf-field"><b>Date of Inspection</b>'+pfEsc(rec['Date of Inspection'])+'</div>'
+        + '<div class="pf-field"><b>Operator Name</b>'+pfEsc(rec['Operator Name'])+'</div>'
+        + '<div class="pf-field"><b>Operator ID</b>'+pfEsc(rec['Operator ID'])+'</div>'
+        + '<div class="pf-field"><b>Permit Number</b>'+pfEsc(rec['PTW Number'])+'</div>'
+      + '</div>'
+      + crnPfSection_('Documents', docFields, rec)
+      + crnPfSection_('Leakages', leakFields, rec)
+      + crnPfSection_('Wires Safety', wireFields, rec)
+      + crnPfSection_('Safety Requirements During Lifting', liftFields, rec)
+      + crnPfSection_('General Safety Requirement', genFields, rec)
+      + '<div class="pf-field" style="margin-top:6px"><b>Remarks</b>'+pfEsc(rec['Remarks'])+'</div>'
+      + '<div class="pf-result">'+pfEsc(resultVal || 'NOT YET ASSESSED')+'</div>'
+      + '<div class="pf-grid3" style="margin-top:8px"><div class="pf-field"><b>Inspected By</b>'+pfEsc(rec['Inspected By'])+'</div></div>'
+      + '<div class="pf-footer">HSE-FRM-18 - Rev.0. Generated from the SAGCO IMS Portal on '+pfEsc(printedAt)+'. Not valid without original signature.</div>'
+    + '</div></body></html>';
+  }
+
+  // -- Scaffold Inspection (scaffold-inspection.html: buildScaffoldPrintHtml) --
+  function scPfYes_(val){ return String(val||'').trim().toLowerCase() === 'yes'; }
+  function scPfSiRow_(enText, arText, okVal){
+    var v = String(okVal||'').trim().toLowerCase();
+    var isOk = v === 'ok' || v === 'yes';
+    var isNo = v === 'no';
+    return '<tr><td class="pf-item-cell"><div>'+pfEsc(enText)+'</div><div class="pf-ar" dir="rtl">'+pfEsc(arText)+'</div></td>'
+      + '<td class="pf-ok-cell">'+(isOk?'&#9746;':'&#9744;')+'</td>'
+      + '<td class="pf-ok-cell">'+(isNo?'&#9746;':'&#9744;')+'</td></tr>';
+  }
+  function scPfSiSection_(enTitle, arTitle){
+    return '<tr class="pf-sec-row"><td colspan="3"><span>'+pfEsc(enTitle)+'</span> <span class="pf-ar" dir="rtl">'+pfEsc(arTitle)+'</span></td></tr>';
+  }
+  function buildScaffoldPackPrintHtml_(rec){
+    var printedAt = new Date().toLocaleString();
+    var inspectionId = rec['Inspection ID'] || '';
+    var carRequired = scPfYes_(rec['Corrective Action Required (Y/N)']);
+    var tagStatus = String(rec['Tag Status']||'').trim();
+    var tagIsRed = /red/i.test(tagStatus);
+    var typeIns = String(rec['Type of Inspection']||'').trim();
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
+    + '<title>Scaffold Inspection Checklist '+pfEsc(inspectionId)+' — HSE-FRM-09</title>'
+    + '<style>'
+    + 'body{font-family:Arial,Helvetica,sans-serif;font-size:9.5px;color:#111;margin:0;padding:16px;background:#fff}'
+    + '.pf-toolbar{text-align:right;margin-bottom:10px}'
+    + '.pf-toolbar button{font-size:12px;padding:7px 16px;border-radius:6px;border:1px solid #333;background:#f4f4f4;cursor:pointer}'
+    + '.pf-sheet{max-width:820px;margin:0 auto;border:1px solid #333;padding:14px}'
+    + '.pf-head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #333;padding-bottom:6px;margin-bottom:8px}'
+    + '.pf-head h1{font-size:15px;margin:0}'
+    + '.pf-head .pf-code{font-size:10px;text-align:right}'
+    + '.pf-info-tbl{width:100%;border-collapse:collapse;font-size:9.5px;margin-bottom:8px}'
+    + '.pf-info-tbl td{border:1px solid #999;padding:4px 6px;vertical-align:top}'
+    + '.pf-info-tbl .pf-lbl{font-weight:700;width:18%;background:#f7f7f7}'
+    + '.pf-chk-tbl{width:100%;border-collapse:collapse;font-size:9px;margin-top:2px}'
+    + '.pf-chk-tbl th,.pf-chk-tbl td{border:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top}'
+    + '.pf-chk-tbl th{background:#f0f0f0;font-size:9px;text-align:center}'
+    + '.pf-sec-row td{background:#dfe6ef;font-weight:700;font-size:9.5px;text-align:center}'
+    + '.pf-item-cell{width:70%}'
+    + '.pf-ok-cell{text-align:center;font-size:13px;width:7%}'
+    + '.pf-ar{direction:rtl;text-align:right;color:#333;font-size:9px;margin-top:1px}'
+    + '.pf-remarks-box{border:1px solid #999;padding:6px 8px;margin-top:6px;min-height:28px;font-size:9.5px}'
+    + '.pf-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:2px 10px;margin-top:6px}'
+    + '.pf-field{margin-bottom:3px}'
+    + '.pf-label{font-weight:700;margin-right:5px}'
+    + '.pf-value{border-bottom:1px dotted #666;padding:0 4px}'
+    + '.pf-tag{display:inline-block;padding:3px 12px;border-radius:4px;font-weight:700;font-size:11px;margin-top:6px}'
+    + '.pf-tag.pf-tag-red{background:#F0685C;color:#fff}'
+    + '.pf-tag.pf-tag-grn{background:#4FCB9E;color:#083}'
+    + '.pf-footer{margin-top:8px;font-size:8px;color:#666;border-top:1px solid #999;padding-top:4px;display:flex;justify-content:space-between}'
+    + '@media print{.pf-toolbar{display:none}body{padding:0}.pf-sheet{border:none}@page{size:A4;margin:10mm}}'
+    + '</style></head><body>'
+    + '<div class="pf-toolbar"><button onclick="window.print()">🖨️ Print / Save as PDF</button></div>'
+    + '<div class="pf-sheet">'
+      + '<div class="pf-head"><h1>Scaffold Inspection Checklist <span class="pf-ar" dir="rtl" style="font-size:13px">قائمة فحص السقالة</span></h1>'
+      + '<div class="pf-code">HSE-FRM-09 · Rev.0<br>Inspection ID: <strong>'+pfEsc(inspectionId)+'</strong></div></div>'
+
+      + '<table class="pf-info-tbl"><tbody>'
+        + '<tr><td class="pf-lbl">Location of Scaffold<br><span class="pf-ar" dir="rtl">موقع السقالة</span></td><td colspan="2">'+pfEsc(rec['Location of Scaffold'])+'</td>'
+          + '<td class="pf-lbl">Tag ID<br><span class="pf-ar" dir="rtl">كارت الفحص</span></td><td>'+pfEsc(rec['Tag ID'])+'</td></tr>'
+        + '<tr><td class="pf-lbl">Date of Inspection<br><span class="pf-ar" dir="rtl">تاريخ الفحص</span></td><td colspan="2">'+pfEsc(rec['Date'])+'</td>'
+          + '<td class="pf-lbl">Permit #<br><span class="pf-ar" dir="rtl">رقم التصريح</span></td><td>'+pfEsc(rec['Permit Number'])+'</td></tr>'
+        + '<tr><td class="pf-lbl">Scaffold Owner<br><span class="pf-ar" dir="rtl">مالك السقالة</span></td><td colspan="2">'+pfEsc(rec['Scaffold Owner'])+'</td>'
+          + '<td class="pf-lbl">Scaffold #<br><span class="pf-ar" dir="rtl">رقم السقالة</span></td><td>'+pfEsc(rec['Scaffold Number'])+'</td></tr>'
+        + '<tr><td class="pf-lbl">Type of Inspection<br><span class="pf-ar" dir="rtl">نوع الفحص</span></td>'
+          + '<td>'+(typeIns==='First Time'?'&#9746;':'&#9744;')+' First time <span class="pf-ar" dir="rtl">أول مرة</span></td>'
+          + '<td>'+(typeIns==='Weekly Inspection'?'&#9746;':'&#9744;')+' Weekly Inspection <span class="pf-ar" dir="rtl">فحص أسبوعي</span></td>'
+          + '<td class="pf-lbl">Inspector<br><span class="pf-ar" dir="rtl">مفتش السقالة</span></td><td>'+pfEsc(rec['Inspector'])+'</td></tr>'
+      + '</tbody></table>'
+
+      + '<table class="pf-chk-tbl"><thead><tr><th style="width:70%">Inspection Checklist <span class="pf-ar" dir="rtl">قائمة الفحص</span></th><th>Ok</th><th>No</th></tr></thead><tbody>'
+        + scPfSiSection_('General Requirements','متطلبات عامة')
+        + scPfSiRow_('Is scaffold below 12 meters in height?','هل السقالة أقل من 12 متر؟', rec['Scaffold Below 12m (Ok/No)'])
+        + scPfSiRow_('Does the scaffold meet electrical safety clearance distances?','هل السقالة بعيدة بمسافة كافية من الخطوط الكهربائية؟', rec['Electrical Clearance Met (Ok/No)'])
+        + scPfSiSection_('Scaffold Stability','ثبات السقالة')
+        + scPfSiRow_('Are severe weather provisions in place i.e. during high winds, rain, or bad weather?','هل توجد أحوال جوية قاسية، مثل الرياح أو الأمطار أو سوء الأحوال الجوية الذي قد يوثر على السقالة؟', rec['Severe Weather Provisions (Ok/No)'])
+        + scPfSiRow_('Is the scaffold level?','هل السقالة مستوية؟', rec['Scaffold Level (Ok/No)'])
+        + scPfSiRow_('Is the footing rigid – not set on soft ground or resting on blocks?','هل قواعد السقالة متماسكة، وغير موضوعة على أرضية ناعمة أو على بلوكات؟', rec['Footing Rigid (Ok/No)'])
+        + scPfSiRow_('Has the working site been evaluated for hazards such as earth fills, ditches, debris, underground electric wires, and unguarded openings?','هل تم فحص بيئة عمل السقالة للتأكد من خلوها من الفتحات أو الأسلاك الكهربية أو المخلفات أو نواتج الحفر؟', rec['Site Hazards Evaluated (Ok/No)'])
+        + scPfSiRow_('Are wheels provided with locks at the base of mobile scaffold?','هل تم تزويد عجلات قاعدة السقالة بأقفال لمنع حركتها أثناء العمل؟', rec['Wheel Locks Provided (Ok/No/NA)'])
+        + scPfSiSection_('Work Platform','منصة العمل')
+        + scPfSiRow_('Is the lumber free of cracks, splits, knots, or damage?','هل الخشب خالي من الشقوق أو العقد أو التلف؟', rec['Lumber Free of Defects (Ok/No)'])
+        + scPfSiRow_('Is the platform complete with no gaps greater than 2.5 cm and properly secured?','هل المنصة كاملة مع عدم وجود فجوات أكبر من 2.5 سم ومؤمنة بشكل صحيح؟', rec['Platform Complete No Gaps (Ok/No)'])
+        + scPfSiSection_('Scaffold Components','مكونات السقالة')
+        + scPfSiRow_('Are guardrails and toe-boards in place on all open sides? Top rail 100–115 cm, Mid rail 55 cm, Toe-board 16 cm','هل الدرابزين وألواح القدم في مكانها من جميع الجوانب المفتوحة؟ الحاجز العلوي من 100 إلى 115 سم، الحاجز المتوسط 55 سم، حاجز القدم 16 سم', rec['Guardrails and Toe-boards in Place (Ok/No)'])
+        + scPfSiRow_('Have all components been inspected for defects such as broken welds, corroded members, and missing locks, bent or dented tubes?','هل تم فحص جميع المكونات لضمان خلوها من عيوب مثل اللحامات المكسورة والأجزاء المتآكلة والأقفال المفقودة أو الأنابيب المصدومة أو المنحنية؟', rec['Components Free of Defects (Ok/No)'])
+        + scPfSiSection_('Fall Protection','الحماية من السقوط')
+        + scPfSiRow_('Is the front of the scaffold within 35 cm of the work?','هل المسافة أمام السقالة جهة العمل أقل من 35 سم؟', rec['Front of Scaffold Within 35cm (Ok/No)'])
+        + scPfSiRow_('Is there a safe way to get on and off the scaffold, such as a ladder (without climbing on cross-braces)?','هل هناك طريقة آمنة للصعود والنزول من السقالة، مثل السلم (بدون التسلق على الدعامات المتقاطعة)؟', rec['Safe Access Provided (Ok/No)'])
+        + scPfSiRow_('Is personal fall protection available or being used by the employees?','هل وسائل منع السقوط متوفرة ومستخدمة؟', rec['Personal Fall Protection Used (Ok/No)'])
+      + '</tbody></table>'
+
+      + '<div class="pf-remarks-box"><span class="pf-label">Remarks:</span><br>'
+        + (['General Requirements','Scaffold Stability','Work Platform','Scaffold Components','Fall Protection'].map(function(s){
+            var v = rec['Remarks — '+s];
+            return v ? '<div><strong>'+pfEsc(s)+':</strong> '+pfEsc(v)+'</div>' : '';
+          }).join('') || '<em style="color:#888">None noted</em>')
+      + '</div>'
+
+      + '<div class="pf-grid3">'
+        + pfField('Result', tagStatus)
+        + pfField('Corrective Action Required', rec['Corrective Action Required (Y/N)'])
+        + pfField('Status', rec['Status'])
+      + '</div>'
+      + (tagStatus ? '<div class="pf-tag '+(tagIsRed?'pf-tag-red':'pf-tag-grn')+'">'+pfEsc(tagStatus)+'</div>' : '')
+
+      + (carRequired ?
+          '<div class="pf-field" style="margin-top:6px"><span class="pf-label">Proposed corrective action:</span><span class="pf-value">'+pfEsc(rec['Proposed Corrective Action'])+'</span></div>'
+          + '<div class="pf-grid3">'
+            + pfField('Responsible Person', rec['Responsible Person'])
+            + pfField('Target Close Date', rec['Target Close Date'])
+            + pfField('Action Reference', rec['Action Reference'])
+          + '</div>'
+        : '')
+      + '<div class="pf-field" style="margin-top:4px"><span class="pf-label">General Remarks:</span><span class="pf-value">'+pfEsc(rec['Remarks'])+'</span></div>'
+
+      + '<div class="pf-footer"><span>HSE-FRM-09 · Rev.0 · Effective date: 15 Apr 2020</span><span>Generated from the SAGCO IMS Portal on '+pfEsc(printedAt)+'. Not valid without original signatures.</span></div>'
+    + '</div></body></html>';
+  }
+
+  // -- Electrical Checklist (electrical-checklist.html: buildPrintHtml) --
+  var EL_ITEMS_ = [
+    "Insulated tools in good condition, no exposed metal",
+    "Test instruments (multimeter/voltage detector) calibrated and in date",
+    "Voltage detector itself tested on a known live source before use",
+    "Work area barricaded / isolated from unauthorized access",
+    "Arc flash boundary marked (if applicable)",
+    "Arc flash PPE worn, matching the required category (if applicable)",
+    "Absence of voltage confirmed on all conductors before work starts",
+    "Work area clear of tools and personnel before re-energizing"
+  ];
+  function elPfRow_(label, val){
+    var v = String(val||'').trim().toLowerCase();
+    return '<tr><td>'+pfEsc(label)+'</td><td style="text-align:center">'+(v==='yes'?'&#10003;':'')+'</td><td style="text-align:center">'+(v==='no'?'&#10003;':'')+'</td></tr>';
+  }
+  function buildElectricalPackPrintHtml_(rec){
+    var printedAt = new Date().toLocaleString();
+    var resultVal = String(rec['Result']||'').trim();
+    var resultColor = resultVal === 'Issues Noted' ? '#B33' : '#1a7a3c';
+    var itemRows = EL_ITEMS_.map(function(it){ return elPfRow_(it, rec[it]); }).join('');
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
+    + '<title>Electrical Work Checklist '+pfEsc(rec['Checklist ID'])+'</title>'
+    + '<style>'
+    + 'body{font-family:Arial,Helvetica,sans-serif;font-size:9.5px;color:#111;margin:0;padding:16px;background:#fff}'
+    + '.pf-toolbar{text-align:right;margin-bottom:10px}'
+    + '.pf-toolbar button{font-size:12px;padding:7px 16px;border-radius:6px;border:1px solid #333;background:#f4f4f4;cursor:pointer}'
+    + '.pf-sheet{max-width:800px;margin:0 auto;border:1px solid #333;padding:14px}'
+    + '.pf-head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #333;padding-bottom:6px;margin-bottom:8px}'
+    + '.pf-head h1{font-size:15px;margin:0}'
+    + '.pf-head .pf-code{font-size:10px;text-align:right}'
+    + '.pf-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:3px 14px;margin-bottom:8px}'
+    + '.pf-field{font-size:10px}'
+    + '.pf-field b{display:block;font-size:8.5px;text-transform:uppercase;color:#555}'
+    + '.pf-section-title{font-weight:700;font-size:10px;margin:8px 0 3px;text-transform:uppercase;background:#eee;padding:3px 6px}'
+    + '.pf-tbl{width:100%;border-collapse:collapse;font-size:9px;margin-bottom:3px}'
+    + '.pf-tbl th,.pf-tbl td{border:1px solid #999;padding:2px 5px;text-align:left}'
+    + '.pf-tbl th{background:#f6f6f6}'
+    + '.pf-result{margin-top:8px;padding:6px;border:2px solid '+resultColor+';border-radius:4px;text-align:center;font-weight:700;font-size:12px;color:'+resultColor+'}'
+    + '.pf-footer{margin-top:6px;font-size:8px;color:#666;border-top:1px solid #999;padding-top:4px}'
+    + '@media print{.pf-toolbar{display:none}body{padding:0}.pf-sheet{border:none}@page{size:A4;margin:10mm}}'
+    + '</style></head><body>'
+    + '<div class="pf-toolbar"><button onclick="window.print()">Print / Save as PDF</button></div>'
+    + '<div class="pf-sheet">'
+      + '<div class="pf-head"><h1>Electrical Work Checklist</h1>'
+      + '<div class="pf-code">Rev.00, 18-Nov-2026<br>Checklist ID: <b>'+pfEsc(rec['Checklist ID'])+'</b></div></div>'
+      + '<div class="pf-grid3">'
+        + '<div class="pf-field"><b>Date</b>'+pfEsc(rec['Date'])+'</div>'
+        + '<div class="pf-field"><b>Permit Number</b>'+pfEsc(rec['PTW Number'])+'</div>'
+        + '<div class="pf-field"><b>Checked By</b>'+pfEsc(rec['Checked By'])+'</div>'
+      + '</div>'
+      + '<div class="pf-section-title">Tools, Work Area &amp; Pre-Energizing Checks</div>'
+      + '<table class="pf-tbl"><thead><tr><th>Item</th><th>Yes</th><th>No</th></tr></thead><tbody>'
+      + itemRows
+      + '</tbody></table>'
+      + '<div class="pf-field" style="margin-top:4px"><b>Remarks</b>'+pfEsc(rec['Remarks'])+'</div>'
+      + '<div class="pf-result">'+pfEsc(resultVal || 'NOT YET CLOSED')+'</div>'
+      + '<div class="pf-footer">Electrical Work Checklist, Rev.00, 18-Nov-2026. Generated from the SAGCO IMS Portal on '+pfEsc(printedAt)+'. Not valid without original signature.</div>'
+    + '</div></body></html>';
+  }
+
+  // Maps a CHECKLIST_VIEW_SOURCES_ key to its ported exact-layout
+  // builder, for the six checklist types that have one. A key with
+  // no entry here (harness, painting, civil, pipeline) falls through
+  // to the generic KV-table summary in buildChecklistPackSectionHtml_
+  // below — flagged honestly as a data summary, not a fabricated copy
+  // of a print layout that was never built for those four.
+  var CHECKLIST_PRINT_BUILDERS_ = {
+    hotwork: buildHotWorkPackPrintHtml_,
+    loto: buildLotoPackPrintHtml_,
+    cs: buildCsPreEntryPackPrintHtml_,
+    crane: buildCranePackPrintHtml_,
+    scaffold: buildScaffoldPackPrintHtml_,
+    electrical: buildElectricalPackPrintHtml_
+  };
+
+  // Full attendee-table Toolbox Talk section for the Pack (Rev.80) —
+  // shows every attendee's first name, family name, ID/badge number,
+  // signature and signed-at time, pulled from the toolbox_talk_
+  // attendees register, instead of the brief joined-names summary
+  // the main permit printout (buildPermitPrintHtml) still carries for
+  // its own standalone single-page print.
+  function buildToolboxTalkPackSectionHtml_(rec){
+    var done = !!rec['Toolbox Talk Attendees'];
+    var hd = '<div class="pack-hd">Toolbox Talk' + (done ? ' — Completed' : ' — Not yet done') + '</div>';
+    if (!done){
+      return '<div class="pack-section">' + hd + '<div class="pack-missing">No toolbox talk has been recorded for this permit yet.</div></div>';
+    }
+    var data = _tbtAttendeeCache;
+    var permitIdIdx = data ? colIdx(data.headers, 'Permit ID') : -1;
+    var recStatusIdx = data ? colIdx(data.headers, 'Record Status') : -1;
+    var attendeeRows = (data && permitIdIdx >= 0) ? data.rows.filter(function(r){
+      if (recStatusIdx >= 0 && String(r[recStatusIdx]||'').trim().toLowerCase() === 'removed') return false;
+      return String(r[permitIdIdx]||'').trim() === String(rec['Permit ID']).trim();
+    }) : [];
+    var fnIdx = data ? colIdx(data.headers, 'First Name') : -1;
+    var lnIdx = data ? colIdx(data.headers, 'Family Name') : -1;
+    var nameIdx = data ? colIdx(data.headers, 'Attendee Name') : -1;
+    var idNumIdx = data ? colIdx(data.headers, 'Attendee ID') : -1;
+    var sigIdx = data ? colIdx(data.headers, 'Signature') : -1;
+    var signedAtIdx = data ? colIdx(data.headers, 'Signed At') : -1;
+    var tableRows;
+    if (attendeeRows.length){
+      tableRows = attendeeRows.map(function(r){
+        var first = fnIdx >= 0 ? r[fnIdx] : '';
+        var family = lnIdx >= 0 ? r[lnIdx] : '';
+        var hasSplitName = String(first||'').trim() || String(family||'').trim();
+        var sig = sigIdx >= 0 ? r[sigIdx] : '';
+        var signedCell = sig
+          ? '<img src="'+sig+'" style="max-height:32px;max-width:110px;background:#fff;border:1px solid #ccc;border-radius:4px">'
+          : '<span style="color:#a33;font-weight:700">Not signed</span>';
+        return '<tr><td>'+pfEsc(hasSplitName ? first : (nameIdx>=0?r[nameIdx]:''))+'</td>'
+          + '<td>'+pfEsc(hasSplitName ? family : '')+'</td>'
+          + '<td>'+pfEsc(idNumIdx>=0?r[idNumIdx]:'')+'</td>'
+          + '<td>'+signedCell+'</td>'
+          + '<td>'+pfEsc(signedAtIdx>=0?r[signedAtIdx]:'')+'</td></tr>';
+      }).join('');
+    } else {
+      // Fallback for a permit whose attendee rows aren't available
+      // (an older permit recorded before this register existed, or
+      // the tab failed to load) — the joined-names string kept on
+      // the permit itself, with no signature data to show.
+      var names = String(rec['Toolbox Talk Attendees']||'').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
+      tableRows = names.map(function(n){
+        return '<tr><td colspan="2">'+pfEsc(n)+'</td><td>—</td><td><span style="opacity:.6">Not available</span></td><td>—</td></tr>';
+      }).join('');
+      if (!tableRows){
+        tableRows = '<tr><td colspan="5" style="text-align:center;opacity:.6">No attendee detail available.</td></tr>';
+      }
+    }
+    return '<div class="pack-section">' + hd
+      + '<div style="font-size:11px;margin-bottom:8px"><strong>Date/Time of Toolbox Talk:</strong> ' + pfEsc(rec['Toolbox Talk Date']) + ' &nbsp;|&nbsp; <strong>Number of Workers:</strong> ' + pfEsc(rec['Number of Workers']) + '</div>'
+      + '<table class="pack-tbt-tbl"><thead><tr><th>First Name</th><th>Family Name</th><th>ID / Badge #</th><th>Signature</th><th>Signed At</th></tr></thead><tbody>'
+      + tableRows
+      + '</tbody></table>'
+      + '</div>';
+  }
+
+  // One section per linked checklist for the Pack: for the six
+  // checklist types with their own standalone print layout, an exact
+  // ported copy of that layout (CHECKLIST_PRINT_BUILDERS_ above); for
+  // the other four, the existing generic KV-table summary, now
+  // labelled honestly as a data summary rather than an exact report.
+  // Either way, shows the real filled record (latest one on file)
+  // when it exists, or a plain "not yet done" notice when it doesn't
+  // — so the Pack never looks complete for a checklist that hasn't
+  // actually been raised. Returns {style, html} so the caller can
+  // fold each section's own <style> block into the Pack's <head>
+  // alongside the main permit's.
   function buildChecklistPackSectionHtml_(need, permitId){
     var src = CHECKLIST_VIEW_SOURCES_[need.key];
     var data = src ? src.cache() : null;
     var ready = data ? need.ready(data) : false;
     var rows = findAllLinkedRows_(data, permitId, src ? src.idCol : 'PTW Number');
+    var hdStatus = ready ? ' — Completed' : ' — Not yet done';
     if (!rows.length){
       var hdMissing = '<div class="pack-hd">' + pfEsc(need.name) + ' — Not yet done</div>';
-      return '<div class="pack-section">' + hdMissing + '<div class="pack-missing">This checklist has not been raised yet.</div></div>';
+      return { style: '', html: '<div class="pack-section">' + hdMissing + '<div class="pack-missing">This checklist has not been raised yet.</div></div>' };
     }
     // Rev.46, reverted Rev.57 — harness/fall-protection was briefly
     // one record per harness; now it's back to one checklist per
     // permit, so it uses the same generic latest-record path as
     // every other linked checklist below.
-    var hd = '<div class="pack-hd">' + pfEsc(need.name) + (ready ? ' — Completed' : ' — Not yet done') + '</div>';
     var latest = rows[rows.length - 1];
-    return '<div class="pack-section">' + hd + recordKvTableHtml_(data.headers, latest) + '</div>';
+    var builder = CHECKLIST_PRINT_BUILDERS_[need.key];
+    if (builder){
+      var latestRec = {};
+      data.headers.forEach(function(h, i){ latestRec[h] = latest[i]; });
+      var parts = extractDocParts_(builder(latestRec));
+      var hd = '<div class="pack-hd">' + pfEsc(need.name) + hdStatus
+        + ' <span style="font-weight:400;opacity:.85;font-size:10px;text-transform:none">(exact copy of this checklist\'s own printed report)</span></div>';
+      return { style: parts.style, html: '<div class="pack-section">' + hd + parts.body + '</div>' };
+    }
+    var hd2 = '<div class="pack-hd">' + pfEsc(need.name) + hdStatus
+      + ' <span style="font-weight:400;opacity:.85;font-size:10px;text-transform:none">(data summary — this checklist has no dedicated print layout)</span></div>';
+    return { style: '', html: '<div class="pack-section">' + hd2 + recordKvTableHtml_(data.headers, latest) + '</div>' };
   }
   function permitHasAnyChecklist_(rec){
     return getChecklistNeeds(rec).some(function(n){ return n.need; });
@@ -1340,10 +2030,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Electrical': 'electrical' };
     var needs = getChecklistNeeds(rec).filter(function(n){ return n.need; })
       .map(function(n){ n.key = nameToKey[n.name]; return n; });
-    var sectionsHtml = needs.map(function(n){ return buildChecklistPackSectionHtml_(n, rec['Permit ID']); }).join('');
+    var tbtSectionHtml = buildToolboxTalkPackSectionHtml_(rec);
+    var checklistSections = needs.map(function(n){ return buildChecklistPackSectionHtml_(n, rec['Permit ID']); });
+    var extraStyles = checklistSections.map(function(s){ return s.style; }).filter(Boolean).join('\n');
+    var sectionsHtml = tbtSectionHtml + checklistSections.map(function(s){ return s.html; }).join('');
     return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
       + '<title>Permit Pack — ' + pfEsc(rec['Permit ID']) + '</title>'
       + '<style>' + parts.style
+      + extraStyles
       + '.pack-section{page-break-before:always;padding:20px 24px}'
       + '.pack-section:first-child{page-break-before:avoid;padding-top:24px}'
       + '.pack-hd{font-size:13px;font-weight:800;background:#0D1B35;color:#C9A84C;padding:8px 14px;margin-bottom:10px;border-radius:4px}'
@@ -1351,11 +2045,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + '.pack-kv td{padding:4px 10px;border-bottom:1px solid #ddd;vertical-align:top}'
       + '.pack-kv td:first-child{font-weight:700;white-space:nowrap;width:260px}'
       + '.pack-missing{padding:14px;background:#fdeceb;border-left:4px solid #F0685C;font-weight:700;color:#a33}'
+      + '.pack-tbt-tbl{width:100%;border-collapse:collapse;font-size:10px;margin-top:4px}'
+      + '.pack-tbt-tbl th,.pack-tbt-tbl td{border:1px solid #999;padding:4px 8px;text-align:left;vertical-align:middle}'
+      + '.pack-tbt-tbl th{background:#f0f0f0}'
       + '</style></head><body>'
       + '<div class="pack-section">' + parts.body + '</div>'
       + sectionsHtml
       + '</body></html>';
   }
+  // Rev.80 — now preloads exactly the caches this permit's Pack will
+  // actually need (every required checklist's cache, plus the
+  // toolbox_talk_attendees register) before building it, instead of
+  // assuming loadAll() already warmed everything: a pack opened right
+  // after the page itself finishes loading, or for a checklist type
+  // loadAll() doesn't preload, no longer silently renders an empty/
+  // stale section. The window is opened synchronously on the click
+  // (so pop-up blockers don't catch it) with a brief loading notice,
+  // then rewritten once the data is ready.
   function openPermitPackFlow(idVal){
     if (idVal === null || idVal === undefined || idVal === '') return alert('Select a row first.');
     var data = _cache['register'];
@@ -1365,11 +2071,33 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (!row) return alert('Record not found — try refreshing.');
     var rec = {};
     data.headers.forEach(function(h,i){ rec[h] = row[i]; });
+
     var w = window.open('', '_blank');
     if (!w){ alert('Pop-up blocked — please allow pop-ups to view the permit pack.'); return; }
     w.document.open();
-    w.document.write(buildPermitPackHtml(rec));
+    w.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Permit Pack — '+pfEsc(rec['Permit ID'])+'</title></head>'
+      + '<body style="font-family:Arial,Helvetica,sans-serif;padding:40px;color:#555">Building the permit pack — loading linked checklist and toolbox talk records…</body></html>');
     w.document.close();
+
+    var loaders = {
+      cs: loadCsEntryRecords, loto: loadLotoJobRecords, crane: loadCraneRecords,
+      hotwork: loadHotWorkRecords, scaffold: loadScaffoldRecords, harness: loadHarnessRecords,
+      painting: loadPaintingRecords, civil: loadCivilRecords, pipeline: loadPipelineRecords,
+      electrical: loadElectricalRecords
+    };
+    var nameToKey = { 'Confined Space': 'cs', 'LOTO': 'loto', 'Crane': 'crane', 'Hot Work': 'hotwork',
+      'Scaffold': 'scaffold', 'Harness/Fall Protection': 'harness', 'Painting': 'painting', 'Civil Work': 'civil', 'Pipeline': 'pipeline',
+      'Electrical': 'electrical' };
+    var neededKeys = getChecklistNeeds(rec).filter(function(n){ return n.need; }).map(function(n){ return nameToKey[n.name]; });
+    var loadPromises = neededKeys.map(function(k){ return loaders[k] ? loaders[k]() : Promise.resolve(null); });
+    loadPromises.push(loadTbtAttendeeRecords());
+
+    Promise.all(loadPromises).then(function(){
+      if (w.closed) return;
+      w.document.open();
+      w.document.write(buildPermitPackHtml(rec));
+      w.document.close();
+    });
   }
 
   function renderTableArea(tKeyName){
@@ -1541,6 +2269,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         loadCsEntryRecords(), loadLotoJobRecords(), loadCraneRecords(),
         loadHotWorkRecords(), loadScaffoldRecords(), loadHarnessRecords(),
         loadPaintingRecords(), loadCivilRecords(), loadPipelineRecords(),
+        loadElectricalRecords(), loadTbtAttendeeRecords(),
         loadUsersRecords()
       ])
     ).then(function(){
@@ -2070,6 +2799,22 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }).catch(function(){ _electricalCache = {headers:[],rows:[]}; return _electricalCache; });
     return _electricalFetchPromise;
   }
+  // Rev.80 (Issam, text, 2026-12-02) — cache for the per-attendee
+  // toolbox_talk_attendees register (one row per person per permit,
+  // written by promptToolboxTalk_ above), so the Permit Pack's
+  // Toolbox Talk section can show the full sign-in sheet (first/family
+  // name, ID, signature, signed-at) instead of just the joined-names
+  // summary kept on the permit record itself.
+  var _tbtAttendeeCache = null, _tbtAttendeeFetchPromise = null;
+  function loadTbtAttendeeRecords(){
+    if (_tbtAttendeeCache) return Promise.resolve(_tbtAttendeeCache);
+    if (_tbtAttendeeFetchPromise) return _tbtAttendeeFetchPromise;
+    _tbtAttendeeFetchPromise = fetch(SHEETS_URL + '?tab=toolbox_talk_attendees&action=read').then(function(r){ return r.json(); }).then(function(data){
+      _tbtAttendeeCache = (data && data.headers && data.rows) ? data : {headers:[],rows:[]};
+      return _tbtAttendeeCache;
+    }).catch(function(){ _tbtAttendeeCache = {headers:[],rows:[]}; return _tbtAttendeeCache; });
+    return _tbtAttendeeFetchPromise;
+  }
 
   function findLinkedRecord(data, permitNum, idColName, ownIdColName){
     if (!data || !data.headers || !data.rows || !permitNum) return null;
@@ -2519,8 +3264,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (realStatusLower === 'cancelled' || realStatusLower === 'closed' || realStatusLower === 'renewed'){
       return { label: realStatus, color: realStatusLower === 'cancelled' ? 'red' : (realStatusLower === 'renewed' ? 'blue' : 'grn') };
     }
-    if (realStatusLower === 'awaiting area manager' || realStatusLower === 'awaiting controller'
-      || realStatusLower === 'awaiting receiver signature' || realStatusLower === 'awaiting toolbox talk'){
+    if (realStatusLower === 'awaiting area manager' || realStatusLower === 'awaiting safety officer'
+      || realStatusLower === 'awaiting receiver signature'
+      || realStatusLower === 'awaiting closing signature' || realStatusLower === 'awaiting safety officer closure'
+      // old pre-rebuild status values, kept so an older permit still
+      // reads sensibly instead of falling through to "Waiting":
+      || realStatusLower === 'awaiting controller' || realStatusLower === 'awaiting toolbox talk'){
       return { label: realStatus, color: 'amb' };
     }
     if (realStatusLower === 'active' || realStatusLower === 'open'){
@@ -2619,27 +3368,55 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var today = new Date().toLocaleString();
     var cfg = TABLES['register'];
     postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: permitId}, {
-      'Status': 'Awaiting Controller',
+      'Status': 'Awaiting Safety Officer',
       'Area Manager Approval Date': today
     }).then(function(res){
       if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
       document.getElementById('ptw-modal-root').innerHTML = '';
       reloadTabAndDashboard('register');
-      // Rev.64 — Controller stays the primary recipient; Issuer CC'd.
-      if (rec['Permit Controller Email']) notifyPtwStage_(permitId, 'controller', rec['Permit Controller Email'], rec['Permit Controller'], rec, [lookupIssuerEmail(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
+      // Rev.65 — no single fixed Safety Officer any more (claim-based
+      // role), so every eligible Safety/HSE user is notified; Issuer +
+      // issuer's dept manager stay CC'd same as before.
+      var recipients = safetyOfficerNotifyRecipients_();
+      if (recipients.length){
+        var primary = recipients[0];
+        var cc = recipients.slice(1).map(function(r){ return r.email; })
+          .concat([lookupIssuerEmail(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
+        notifyPtwStage_(permitId, 'safetyOfficer', primary.email, primary.name, rec, cc);
+      }
     }).catch(function(){ alert('Could not reach the server — check your connection.'); });
   }
-  // Controller's approval — the permit is now Active and work may
-  // start. No further email: the issuer already has the permit open.
-  function approveController(permitId){
-    // Rev.71 (Issam, voice, 2026-11-18) — full date AND time now,
-    // not just the date, so every approval on the printed permit shows
-    // exactly when it happened.
+  // Safety Officer's approval — claim-based: any eligible Safety/HSE
+  // user may approve, and whoever does is the one recorded on the
+  // permit (Issam: "the permit should show which Safety Officer took
+  // it"). Requires the Toolbox Talk already on file and the gating
+  // checklists already clear — same way the old single-step chain
+  // required the Area Manager to have approved first.
+  function approveSafetyOfficer_(permitId){
+    var reg = _cache['register'];
+    var idIdx = reg && reg.headers ? colIdx(reg.headers, 'Permit ID') : -1;
+    var row = (idIdx >= 0) ? reg.rows.find(function(r){ return String(r[idIdx]) === String(permitId); }) : null;
+    var rec = row ? recFromRow(reg.headers, row) : {};
+    if (!isCurrentUserEligibleSafetyOfficer_()){
+      alert('Only a Safety Officer (Safety/HSE role) can approve this stage.');
+      return;
+    }
+    if (!rec['Toolbox Talk Attendees']){
+      alert('Record the Toolbox Talk before approving this permit.');
+      return;
+    }
+    var waiting = checklistWaitingNames_(rec);
+    if (waiting.length){
+      alert('This permit cannot be approved yet — the following checklists are not ready:\n\n- ' + waiting.join('\n- '));
+      return;
+    }
     var today = new Date().toLocaleString();
     var cfg = TABLES['register'];
     postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: permitId}, {
       'Status': 'Active',
-      'Controller Approval Date': today
+      'Safety Officer': currentUserDisplayName_(),
+      'Safety Officer Email': currentUserEmail_(),
+      'Safety Officer Approval Date': today
     }).then(function(res){
       if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
       document.getElementById('ptw-modal-root').innerHTML = '';
@@ -2682,43 +3459,70 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   // username or email that also appears on that person's own User
   // Register row — worth confirming against the real production
   // shape rather than assuming.
-  function currentUserDisplayName_(){
+  function currentUserRecord_(){
     var s = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
-    if (!s) return '';
+    if (!s) return null;
     var sUsername = String(s.username||'').trim().toLowerCase();
     var sEmail = String(s.email||'').trim().toLowerCase();
-    var match = (_usersCache||[]).filter(function(u){
+    return (_usersCache||[]).filter(function(u){
       var uname = String(u['Username']||u.username||'').trim().toLowerCase();
       var uemail = String(u['Email']||u.email||'').trim().toLowerCase();
       return (sUsername && uname === sUsername) || (sEmail && uemail === sEmail);
-    })[0];
+    })[0] || null;
+  }
+  function currentUserDisplayName_(){
+    var s = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
+    if (!s) return '';
+    var match = currentUserRecord_();
     return match ? userDisplayName(match) : (s.username || '');
   }
-  function isCurrentUserPermitController_(rec){
+  function currentUserEmail_(){
+    var match = currentUserRecord_();
+    if (match) return userEmail(match);
     var s = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
-    // Bypass checked via IMS_AUTH.getUserById(s.userId) — superadmin,
-    // or Safety/SHEE department (IMS/HSE admin staff), same department
-    // test this page's own access gate (allowed()) and isSafetyUser_
-    // already use elsewhere. Deliberately NOT the access gate's
-    // manager/head title bypass — that one's meant to be broad (any
-    // manager can see the register), but "Area Manager" is exactly
-    // the title Issam asked to exclude from closing: he approves
-    // release, the Safety Controller alone approves closure. Safety
-    // department already covers genuine IMS/Safety admin staff
-    // without reopening that hole. (IMS_AUTH.getUser() itself may not
-    // carry a role field at all — this file's own test coverage
-    // caught exactly that gap — so role is read from getUserById
-    // first, getUser() only as a fallback.)
+    return s ? String(s.email||'').trim() : '';
+  }
+  // Rev.65 (Issam, voice, 2026-12-02) — replaces the old
+  // isCurrentUserPermitController_: the Permit Controller role is gone,
+  // and the Safety Officer stage is a ROLE several different people can
+  // hold (Issam: "this is a role of several people that can hold
+  // them"), not one person picked on the permit at creation time. So
+  // this is a pure eligibility check — same isSafetyUser_ test the
+  // real Safety Approver dropdown elsewhere in this app already uses —
+  // with no name-matching against the permit at all. Whoever is
+  // eligible and acts first simply claims the stage; approveSafetyOfficer_
+  // and approveClosureSafetyOfficer_ are what record which specific
+  // person actually claimed it, for the audit trail and the printed
+  // permit pack.
+  function isCurrentUserEligibleSafetyOfficer_(){
+    var s = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
     var u = (s && typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUserById) ? IMS_AUTH.getUserById(s.userId) : null;
     var role = String((u && u.role) || (s && s.role) || '').toLowerCase();
     var dept = String((u && u.department) || '').toLowerCase();
     if (/superadmin|admin/.test(role) || /^(shee|safety)$/.test(dept)) return true;
-    var controllerName = String(rec['Permit Controller']||'').trim().toLowerCase();
-    if (!controllerName) return true; // no controller set on the permit — don't lock everyone out
-    var myName = currentUserDisplayName_().trim().toLowerCase();
-    return !!myName && myName === controllerName;
+    var rec = currentUserRecord_();
+    return rec ? isSafetyUser_(rec) : false;
   }
-  function closePermitFlow(permitId){
+  // Broadcast recipient list for the new Safety Officer stage — there's
+  // no single fixed person to email the way the old named Controller
+  // had, so every active user who passes the same isSafetyUser_
+  // eligibility test gets the stage notice; whoever acts first claims
+  // it. Falls back to no primary recipient (silent) if nobody with an
+  // email on file is currently eligible.
+  function safetyOfficerNotifyRecipients_(){
+    return (_usersCache||[]).filter(isSafetyUser_).map(function(u){
+      return { email: userEmail(u), name: userDisplayName(u) };
+    }).filter(function(r){ return !!r.email; });
+  }
+  // Rev.65 (Issam, voice, 2026-12-02) — closing is now a proper
+  // three-stage ladder, same shape as mobile already used (unifying
+  // the two pages' previously-inconsistent closing flows): Issuer
+  // initiates (gated on closeGateBlockers_, same as before) → Receiver
+  // signs closing → Safety Officer gives the final closure approval
+  // (replacing what was the Controller's one-step close). Any eligible
+  // Safety/HSE user may initiate or give the closure approval — the
+  // claim-based role, same as the start-of-permit Safety Officer stage.
+  function closeInitiateFlow(permitId){
     var reg = _cache['register'];
     var idIdx = reg && reg.headers ? colIdx(reg.headers, 'Permit ID') : -1;
     var row = (idIdx >= 0) ? reg.rows.find(function(r){ return String(r[idIdx]) === String(permitId); }) : null;
@@ -2728,15 +3532,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       alert('This permit cannot be closed yet — the following checklists are not fully finished:\n\n- ' + blockers.join('\n- '));
       return;
     }
-    if (!isCurrentUserPermitController_(rec)){
-      alert('Only this permit\'s own Safety Controller, ' + (rec['Permit Controller']||'(not set)') + ', can close it.');
-      return;
-    }
-    if (!confirm('Close permit ' + permitId + '? This records the job as finished.')) return;
-    // Rev.72 (Issam, voice, 2026-11-18) — the Receiver signs again at
-    // closing, to confirm the area is handed back, before the permit
-    // actually closes. finishClosePermit_ below does the real close,
-    // once this signature is captured.
+    if (!confirm('Start closing permit ' + permitId + '? The Receiver will be asked to sign, then a Safety Officer gives final closure approval.')) return;
+    var today = new Date().toLocaleString();
+    var cfg = TABLES['register'];
+    postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: permitId}, {
+      'Status': 'Awaiting Closing Signature',
+      'Closing Initiated By': currentUserDisplayName_() || currentUsername(),
+      'Closing Initiated Date': today
+    }).then(function(res){
+      if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
+      document.getElementById('ptw-modal-root').innerHTML = '';
+      reloadTabAndDashboard('register');
+      promptReceiverClosingSignature_(permitId, rec);
+    }).catch(function(){ alert('Could not reach the server — check your connection.'); });
+  }
+  // Second stage: the Receiver signs again at closing, to confirm the
+  // area is handed back, before a Safety Officer gives final approval.
+  function promptReceiverClosingSignature_(permitId, rec){
     openSignaturePad_(
       'Receiver Signature (Closing) — ' + permitId,
       (rec['Permit Receiver - Name'] || 'Receiver') + ' — please sign to confirm the area is being handed back and the job is finished.',
@@ -2745,18 +3557,38 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         var cfg0 = TABLES['register'];
         postJSON('update', {tab: cfg0.tabKey, idCol: cfg0.idCol, id: permitId}, {
           'Receiver Closing Signature': dataUrl,
-          'Receiver Closing Signature Date': signedAt
+          'Receiver Closing Signature Date': signedAt,
+          'Status': 'Awaiting Safety Officer Closure'
         }).then(function(res){
           if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + '\n\nThe signature was NOT saved — please try again.'); return; }
-          rec['Receiver Closing Signature'] = dataUrl;
-          rec['Receiver Closing Signature Date'] = signedAt;
-          finishClosePermit_(permitId, rec);
+          document.getElementById('ptw-modal-root').innerHTML = '';
+          reloadTabAndDashboard('register');
+          var recipients = safetyOfficerNotifyRecipients_();
+          if (recipients.length){
+            var primary = recipients[0];
+            var cc = recipients.slice(1).map(function(r){ return r.email; })
+              .concat([lookupIssuerEmail(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
+            notifyPtwStage_(permitId, 'safetyOfficerClosure', primary.email, primary.name, rec, cc);
+          }
         }).catch(function(){ alert('Could not reach the server — the signature was not saved. Try again.'); });
       },
-      function(){ /* cancelled — permit stays Active, nothing closed */ }
+      function(){ /* cancelled — permit stays Awaiting Closing Signature, resumable */ reloadTabAndDashboard('register'); }
     );
   }
-  function finishClosePermit_(permitId, rec){
+  // Third and final stage: the Safety Officer's closure approval —
+  // claim-based, same eligibility test as the start-of-permit stage.
+  // Whoever approves is recorded separately from whoever approved the
+  // start (Issam: recorded at BOTH the start and the closure, and they
+  // may not be the same person).
+  function approveClosureSafetyOfficer_(permitId){
+    if (!isCurrentUserEligibleSafetyOfficer_()){
+      alert('Only a Safety Officer (Safety/HSE role) can give the final closure approval.');
+      return;
+    }
+    var reg = _cache['register'];
+    var idIdx = reg && reg.headers ? colIdx(reg.headers, 'Permit ID') : -1;
+    var row = (idIdx >= 0) ? reg.rows.find(function(r){ return String(r[idIdx]) === String(permitId); }) : null;
+    var rec = row ? recFromRow(reg.headers, row) : {};
     // Rev.71 (Issam, voice, 2026-11-18) — full date AND time now,
     // not just the date, so every approval on the printed permit shows
     // exactly when it happened.
@@ -2765,26 +3597,26 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: permitId}, {
       'Status': 'Closed',
       'Closed By': currentUsername(),
-      'Closed Date': today
+      'Closed Date': today,
+      'Closure Safety Officer': currentUserDisplayName_(),
+      'Closure Safety Officer Email': currentUserEmail_()
     }).then(function(res){
       if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
       document.getElementById('ptw-modal-root').innerHTML = '';
       reloadTabAndDashboard('register');
       // Rev.64 (Issam, voice, 2026-11-17) — the closed notice now
-      // always reaches all three of Area Manager, Safety Controller
-      // and Permit Issuer, not just the Area Manager — each one is
+      // always reaches Area Manager and Permit Issuer, each one is
       // expected to have an email on file (missingEmailWarningHtml_
       // flags it on the permit if one doesn't), but if any single one
       // is missing the other two still get the notice; whichever has
       // an email becomes the primary recipient, the rest are CC'd.
       var issuerEmail = lookupIssuerEmail(rec['Permit Issuer - Name']);
       // Rev.67 — the issuer's own department manager is now also in
-      // this list, same reasoning as the areaManager/controller stage
+      // this list, same reasoning as the areaManager/safetyOfficer stage
       // emails above: kept aware of their own staff's permits, even
       // though they aren't the approver for the work area itself.
       var closedRecipients = [
         { email: rec['Unit Manager Email'], name: rec['Unit Manager'] },
-        { email: rec['Permit Controller Email'], name: rec['Permit Controller'] },
         { email: issuerEmail, name: issuerDisplayNameFromField_(rec['Permit Issuer - Name']) },
         { email: lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name']), name: '' }
       ].filter(function(r){ return !!r.email; });
@@ -2857,13 +3689,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + '<div style="display:flex;gap:8px;margin-top:8px">'
           + '<button type="button" class="ptw-btn" style="background:var(--pdw-grn, #4FCB9E);color:#fff" onclick="PTW.resumeReceiverSignature(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">✍️ Sign as Receiver</button>'
         + '</div></div>';
-    } else if (statusLower === 'awaiting toolbox talk'){
-      html += '<div style="margin:10px 0;padding:10px 14px;background:rgba(240,180,60,.12);border:2px solid #E0B43C;border-radius:8px">'
-        + '<div style="font-weight:700;color:#E0B43C;font-size:13px">⏳ Awaiting Toolbox Talk</div>'
-        + '<div style="font-size:11px;margin-top:4px;opacity:.75">Receiver signed' + (rec['Receiver Signature Date'] ? ' on ' + rec['Receiver Signature Date'] : '') + '.</div>'
-        + '<div style="display:flex;gap:8px;margin-top:8px">'
-          + '<button type="button" class="ptw-btn" style="background:var(--pdw-grn, #4FCB9E);color:#fff" onclick="PTW.resumeToolboxTalk(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">📋 Record Toolbox Talk</button>'
-        + '</div></div>';
     } else if (statusLower === 'awaiting area manager'){
       html += '<div style="margin:10px 0;padding:10px 14px;background:rgba(240,180,60,.12);border:2px solid #E0B43C;border-radius:8px">'
         + '<div style="font-weight:700;color:#E0B43C;font-size:13px">⏳ Awaiting Area Manager Approval — ' + String(rec['Unit Manager']||'—').replace(/</g,'&lt;') + '</div>'
@@ -2871,19 +3696,43 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           + '<button type="button" class="ptw-btn" style="background:var(--pdw-grn, #4FCB9E);color:#fff" onclick="PTW.approveAreaManager(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">Approve</button>'
           + '<button type="button" class="ptw-btn" onclick="PTW.openPermitPack(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">📦 View Permit Pack</button>'
         + '</div></div>';
-    } else if (statusLower === 'awaiting controller'){
+    } else if (statusLower === 'awaiting safety officer'){
+      // Rev.65 — the combined Safety Officer stage: check/raise the
+      // gating checklists, record the Toolbox Talk, then approve. Any
+      // eligible Safety/HSE user may act (claim-based); whoever
+      // approves is recorded on the permit.
+      var waitingNow = checklistWaitingNames_(rec);
+      var tbtDone = !!rec['Toolbox Talk Attendees'];
+      var readyToApprove = tbtDone && !waitingNow.length;
       html += '<div style="margin:10px 0;padding:10px 14px;background:rgba(240,180,60,.12);border:2px solid #E0B43C;border-radius:8px">'
-        + '<div style="font-weight:700;color:#E0B43C;font-size:13px">⏳ Awaiting Controller Approval — ' + String(rec['Permit Controller']||'—').replace(/</g,'&lt;') + '</div>'
+        + '<div style="font-weight:700;color:#E0B43C;font-size:13px">⏳ Awaiting Safety Officer — checklists, toolbox talk &amp; approval</div>'
         + '<div style="font-size:11px;margin-top:4px;opacity:.75">Area Manager approved' + (rec['Area Manager Approval Date'] ? ' on ' + rec['Area Manager Approval Date'] : '') + '.</div>'
+        + (waitingNow.length ? '<div style="font-size:11px;margin-top:4px;color:#E0B43C">Waiting on: ' + waitingNow.join(', ') + '</div>' : '<div style="font-size:11px;margin-top:4px;color:#4FCB9E">All required checklists ready.</div>')
+        + '<div style="font-size:11px;margin-top:2px">' + (tbtDone ? '✓ Toolbox Talk recorded' + (rec['Toolbox Talk Date'] ? ' on ' + rec['Toolbox Talk Date'] : '') : '✗ Toolbox Talk not yet recorded') + '</div>'
+        + '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">'
+          + '<button type="button" class="ptw-btn" onclick="PTW.resumeToolboxTalk(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">📋 ' + (tbtDone ? 'Re-' : '') + 'Record Toolbox Talk</button>'
+          + '<button type="button" class="ptw-btn" ' + (readyToApprove ? '' : 'disabled') + ' style="background:var(--pdw-grn, #4FCB9E);color:#fff;opacity:' + (readyToApprove ? '1' : '.5') + '" onclick="PTW.approveSafetyOfficer_(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">Approve (Active)</button>'
+          + '<button type="button" class="ptw-btn" onclick="PTW.openPermitPack(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">📦 View Permit Pack</button>'
+        + '</div></div>';
+    } else if (statusLower === 'awaiting closing signature'){
+      html += '<div style="margin:10px 0;padding:10px 14px;background:rgba(240,180,60,.12);border:2px solid #E0B43C;border-radius:8px">'
+        + '<div style="font-weight:700;color:#E0B43C;font-size:13px">⏳ Awaiting Receiver Signature (Closing) — ' + String(rec['Permit Receiver - Name']||'—').replace(/</g,'&lt;') + '</div>'
         + '<div style="display:flex;gap:8px;margin-top:8px">'
-          + '<button type="button" class="ptw-btn" style="background:var(--pdw-grn, #4FCB9E);color:#fff" onclick="PTW.approveController(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">Approve</button>'
+          + '<button type="button" class="ptw-btn" style="background:var(--pdw-grn, #4FCB9E);color:#fff" onclick="PTW.resumeClosingSignature(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">✍️ Sign as Receiver</button>'
+        + '</div></div>';
+    } else if (statusLower === 'awaiting safety officer closure'){
+      html += '<div style="margin:10px 0;padding:10px 14px;background:rgba(240,180,60,.12);border:2px solid #E0B43C;border-radius:8px">'
+        + '<div style="font-weight:700;color:#E0B43C;font-size:13px">⏳ Awaiting Safety Officer — Closure Approval</div>'
+        + '<div style="font-size:11px;margin-top:4px;opacity:.75">Receiver signed for closing' + (rec['Receiver Closing Signature Date'] ? ' on ' + rec['Receiver Closing Signature Date'] : '') + '.</div>'
+        + '<div style="display:flex;gap:8px;margin-top:8px">'
+          + '<button type="button" class="ptw-btn" style="background:var(--pdw-grn, #4FCB9E);color:#fff" onclick="PTW.approveClosureSafetyOfficer_(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">Approve Closure</button>'
           + '<button type="button" class="ptw-btn" onclick="PTW.openPermitPack(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">📦 View Permit Pack</button>'
         + '</div></div>';
     } else if (statusLower === 'active'){
       html += '<div style="margin:10px 0;padding:10px 14px;background:rgba(79,203,158,.18);border:2px solid #4FCB9E;border-radius:8px">'
-        + '<div style="font-weight:800;color:#2f9c76">✓ ACTIVE — both approvals complete, work may proceed</div>'
+        + '<div style="font-weight:800;color:#2f9c76">✓ ACTIVE — all approvals complete, work may proceed</div>'
         + '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">'
-          + '<button type="button" class="ptw-btn" onclick="PTW.closePermitFlow(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">Close Permit</button>'
+          + '<button type="button" class="ptw-btn" onclick="PTW.closeInitiateFlow(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">Close Permit</button>'
           // Rev.73 (Issam, voice, 2026-11-18) — a permit can never run
           // past its own 12-hour window; renewal is the only way to
           // keep the job going past that, as a brand-new permit, not
@@ -3007,12 +3856,16 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + '</div></div></div>';
   }
 
-  // Rev.72 (Issam, voice, 2026-11-18) — first gate after a permit is
+  // Rev.65 (Issam, voice, 2026-12-02) — first gate after a permit is
   // created: the Receiver signs, proving they actually received the
-  // job and the instructions, before anything else can move. rec is
-  // the full set of values just saved (openAdd's `values`), carried
-  // forward so the next gate (the Toolbox Talk) and the final ladder
-  // entry still have everything they need without a re-fetch.
+  // job and the instructions, before anything else can move. The
+  // Area Manager's approval now comes IMMEDIATELY after this signature
+  // (moved earlier than before — it used to come after the Toolbox
+  // Talk/checklist stage); the Toolbox Talk itself has moved later,
+  // into the Safety Officer's own stage (see promptToolboxTalk_'s new
+  // call site, approveSafetyOfficer_). rec is the full set of values
+  // just saved (openAdd's `values`), carried forward so it has
+  // everything it needs without a re-fetch.
   function promptReceiverSignature_(permitId, rec){
     openSignaturePad_(
       'Receiver Signature — ' + permitId,
@@ -3023,13 +3876,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: permitId}, {
           'Receiver Signature': dataUrl,
           'Receiver Signature Date': signedAt,
-          'Status': 'Awaiting Toolbox Talk'
+          'Status': 'Awaiting Area Manager'
         }).then(function(res){
           if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + '\n\nThe signature was NOT saved — please try again.'); return; }
           rec['Receiver Signature'] = dataUrl;
           rec['Receiver Signature Date'] = signedAt;
+          document.getElementById('ptw-modal-root').innerHTML = '';
           reloadTabAndDashboard('register');
-          promptToolboxTalk_(permitId, rec);
+          if (rec['Unit Manager Email']) notifyPtwStage_(permitId, 'areaManager', rec['Unit Manager Email'], rec['Unit Manager'], rec, [lookupIssuerEmail(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
         }).catch(function(){ alert('Could not reach the server — the signature was not saved. Try again from the permit record.'); });
       },
       function(){
@@ -3053,18 +3907,28 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   // itself for quick reference. Applies identically to a renewed
   // permit (Rev.73 below), never carried over from an earlier permit
   // even for the same crew.
+  // Rev.65 (Issam, voice, 2026-12-02) — the Toolbox Talk moves from
+  // being the Receiver's own step (right after their signature) to
+  // being the Safety Officer's step, performed as part of the new
+  // Awaiting Safety Officer stage (checklists + toolbox talk +
+  // approval, all one person's responsibility). Attendee capture is
+  // also enhanced per Issam's explicit request: a single "name" field
+  // is no longer enough — First Name and Family Name are now separate
+  // fields, alongside the existing ID/Badge number and signature;
+  // duplicate-name/ID blocking logic is unchanged.
   function promptToolboxTalk_(permitId, rec){
-    var attendees = []; // {name, idNum, sigDataUrl, signedAt}
+    var attendees = []; // {firstName, familyName, idNum, sigDataUrl, signedAt}
 
-    function normName(s){ return String(s||'').trim().toLowerCase(); }
+    function fullName(a){ return (String(a.firstName||'').trim() + ' ' + String(a.familyName||'').trim()).trim(); }
+    function normName(a){ return fullName(a).toLowerCase(); }
     function normId(s){ return String(s||'').trim().toLowerCase(); }
     function duplicateIndexes(){
       var dup = {};
       attendees.forEach(function(a, i){
-        var n = normName(a.name), d = normId(a.idNum);
+        var n = normName(a), d = normId(a.idNum);
         attendees.forEach(function(b, j){
           if (i === j) return;
-          if (n && n === normName(b.name)) dup[i] = dup[j] = true;
+          if (n && n === normName(b)) dup[i] = dup[j] = true;
           if (d && d === normId(b.idNum)) dup[i] = dup[j] = true;
         });
       });
@@ -3074,7 +3938,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       if (!attendees.length) return false;
       var dup = duplicateIndexes();
       return attendees.every(function(a, i){
-        return a.name.trim() && a.idNum.trim() && a.sigDataUrl && !dup[i];
+        return a.firstName.trim() && a.familyName.trim() && a.idNum.trim() && a.sigDataUrl && !dup[i];
       });
     }
     function renderTbt(){
@@ -3084,8 +3948,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         var isDup = !!dup[i];
         var borderStyle = isDup ? 'border:1px solid var(--pdw-red,#E05C5C)' : 'border:1px solid var(--pdw-border,#2a3a5c)';
         return '<div class="ptw-tbt-row" style="display:flex;gap:6px;align-items:center;margin-bottom:6px;padding:6px;border-radius:6px;' + borderStyle + '">'
-          + '<input type="text" data-i="' + i + '" data-f="name" value="' + String(a.name).replace(/"/g,'&quot;') + '" placeholder="Full name" style="flex:1 1 40%;min-width:0;background:var(--pdw-bg3,#101d3a);border:1px solid var(--pdw-border,#2a3a5c);color:inherit;border-radius:6px;padding:6px 8px;font-size:12px">'
-          + '<input type="text" data-i="' + i + '" data-f="idNum" value="' + String(a.idNum).replace(/"/g,'&quot;') + '" placeholder="ID / Badge #" style="flex:1 1 28%;min-width:0;background:var(--pdw-bg3,#101d3a);border:1px solid var(--pdw-border,#2a3a5c);color:inherit;border-radius:6px;padding:6px 8px;font-size:12px">'
+          + '<input type="text" data-i="' + i + '" data-f="firstName" value="' + String(a.firstName).replace(/"/g,'&quot;') + '" placeholder="First name" style="flex:1 1 25%;min-width:0;background:var(--pdw-bg3,#101d3a);border:1px solid var(--pdw-border,#2a3a5c);color:inherit;border-radius:6px;padding:6px 8px;font-size:12px">'
+          + '<input type="text" data-i="' + i + '" data-f="familyName" value="' + String(a.familyName).replace(/"/g,'&quot;') + '" placeholder="Family name" style="flex:1 1 25%;min-width:0;background:var(--pdw-bg3,#101d3a);border:1px solid var(--pdw-border,#2a3a5c);color:inherit;border-radius:6px;padding:6px 8px;font-size:12px">'
+          + '<input type="text" data-i="' + i + '" data-f="idNum" value="' + String(a.idNum).replace(/"/g,'&quot;') + '" placeholder="ID / Badge #" style="flex:1 1 22%;min-width:0;background:var(--pdw-bg3,#101d3a);border:1px solid var(--pdw-border,#2a3a5c);color:inherit;border-radius:6px;padding:6px 8px;font-size:12px">'
           + (a.sigDataUrl
             ? '<button type="button" class="ptw-btn ptw-tbt-view-sig" data-i="' + i + '" style="background:var(--pdw-grn,#4FCB9E);color:#fff;white-space:nowrap">✓ Signed</button>'
             : '<button type="button" class="ptw-btn ptw-tbt-sign" data-i="' + i + '" style="white-space:nowrap">Sign</button>')
@@ -3094,9 +3959,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           + (isDup ? '<div style="font-size:10.5px;color:var(--pdw-red,#E05C5C);margin:-4px 0 6px 2px">This name or ID matches another attendee already in the list.</div>' : '');
       }).join('');
       var complete = isComplete();
-      root.innerHTML = '<div class="ptw-modal-bg"><div class="ptw-modal" style="max-width:560px">'
+      root.innerHTML = '<div class="ptw-modal-bg"><div class="ptw-modal" style="max-width:640px">'
         + '<h3>Toolbox Talk — ' + String(permitId).replace(/</g,'&lt;') + '</h3>'
-        + '<div style="font-size:12px;opacity:.8;margin-bottom:10px">Add every attendee below with their name, ID/badge number, and signature. Duplicate names or IDs are blocked. This list becomes the permit\'s official Number of Workers.</div>'
+        + '<div style="font-size:12px;opacity:.8;margin-bottom:10px">Add every attendee below with their first name, family name, ID/badge number, and signature. Duplicate names or IDs are blocked. This list becomes the permit\'s official Number of Workers.</div>'
         + '<div id="ptw-tbt-rows">' + (rowsHtml || '<div style="font-size:12px;opacity:.6;padding:8px 0">No attendees yet.</div>') + '</div>'
         + '<button type="button" class="ptw-btn" id="ptw-tbt-add" style="background:var(--pdw-bg3,#101d3a);margin-top:4px">+ Add Attendee</button>'
         + '<div style="font-size:11px;margin-top:8px;opacity:.7" id="ptw-tbt-count">' + attendees.length + (attendees.length === 1 ? ' attendee' : ' attendees') + '</div>'
@@ -3125,7 +3990,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       root.querySelectorAll('.ptw-tbt-sign').forEach(function(btn){
         btn.onclick = function(){
           var i = parseInt(btn.getAttribute('data-i'), 10);
-          var who = attendees[i].name || 'Attendee';
+          var who = fullName(attendees[i]) || 'Attendee';
           openSignaturePad_(
             'Attendee Signature — ' + who,
             'Please sign to confirm attendance at this toolbox talk.',
@@ -3141,7 +4006,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       root.querySelectorAll('.ptw-tbt-view-sig').forEach(function(btn){
         btn.onclick = function(){
           var i = parseInt(btn.getAttribute('data-i'), 10);
-          viewSignature_('Attendee Signature — ' + (attendees[i].name || 'Attendee'), attendees[i].sigDataUrl, attendees[i].signedAt);
+          viewSignature_('Attendee Signature — ' + (fullName(attendees[i]) || 'Attendee'), attendees[i].sigDataUrl, attendees[i].signedAt);
         };
       });
       root.querySelectorAll('.ptw-tbt-remove').forEach(function(btn){
@@ -3152,12 +4017,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         };
       });
       document.getElementById('ptw-tbt-add').onclick = function(){
-        attendees.push({ name:'', idNum:'', sigDataUrl:'', signedAt:'' });
+        attendees.push({ firstName:'', familyName:'', idNum:'', sigDataUrl:'', signedAt:'' });
         renderTbt();
       };
       document.getElementById('ptw-tbt-confirm').onclick = function(){
         if (!isComplete()) return;
-        var names = attendees.map(function(a){ return a.name.trim(); });
+        var names = attendees.map(fullName);
         var tbtDate = new Date().toLocaleString();
         var payload = {
           'Toolbox Talk Attendees': names.join(', '),
@@ -3166,21 +4031,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         };
         Object.keys(payload).forEach(function(k){ rec[k] = payload[k]; });
         var cfg = TABLES['register'];
-        // Rev.29's original logic (now entered here instead of at
-        // creation) decides whether the permit still needs a checklist
-        // or can go straight to Area Manager.
-        var pendingEmail = null;
-        if (checklistWaitingNames_(rec).length){
-          payload['Status'] = 'Waiting';
-        } else {
-          payload['Status'] = 'Awaiting Area Manager';
-          if (rec['Unit Manager Email']) pendingEmail = { email: rec['Unit Manager Email'], name: rec['Unit Manager'] };
-        }
         var attendeeRows = attendees.map(function(a, i){
           return {
             'Record ID': permitId + '-TBT-' + (i+1),
             'Permit ID': permitId,
-            'Attendee Name': a.name.trim(),
+            'First Name': a.firstName.trim(),
+            'Family Name': a.familyName.trim(),
+            'Attendee Name': fullName(a),
             'Attendee ID': a.idNum.trim(),
             'Signature': a.sigDataUrl,
             'Signed At': a.signedAt || tbtDate,
@@ -3196,7 +4053,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           postJSON('write', {tab: 'toolbox_talk_attendees'}, attendeeRows).catch(function(){ /* silent — permit's own fields already carry the joined names as a fallback */ });
           root.innerHTML = '';
           reloadTabAndDashboard('register');
-          if (pendingEmail) notifyPtwStage_(permitId, 'areaManager', pendingEmail.email, pendingEmail.name, rec, [lookupIssuerEmail(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
         }).catch(function(){ alert('Could not reach the server — try again from the permit record.'); });
       };
     }
@@ -3274,7 +4130,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // of those fresh, same as any other permit.
     var carryFields = ['Area','Location','Work Involved','Height Access Method',
       'Permit Issuer - Name','Permit Issuer - Dept.','Permit Receiver - Name',
-      'Permit Controller','Permit Controller Email','Unit Manager','Unit Manager Email',
+      'Unit Manager','Unit Manager Email',
       'Description of Work','Name of Project / Job','Contracting Company'];
     carryFields.forEach(function(f){ if (oldRec[f] !== undefined && oldRec[f] !== null) newValues[f] = oldRec[f]; });
     newValues[cfg.idCol] = newId;
@@ -3387,25 +4243,24 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // would need extra JS wiring tied to whatever's typed into the
       // free-text Work Involved field above, which isn't reliable
       // enough to gate a field's visibility on.
-      // Rev.29 (Issam, voice, 2026-11-15) — Unit Manager and Permit
-      // Controller are now picked from the User Register (filtered to
-      // managers and to Safety people respectively) instead of typed
-      // free text, so the approval chain below has a real email to
-      // notify. The hidden companion input carries that email — kept
-      // in step with the select via the change listener wired in
-      // showModal — and is collected by the generic [data-field] save
-      // loop exactly like any other field, so it needs no special
-      // handling there.
-      if (f === 'Unit Manager' || f === 'Permit Controller'){
-        var isManagerField = (f === 'Unit Manager');
-        var roleFilterFn = isManagerField ? isManagerUser_ : isSafetyUser_;
+      // Rev.29 (Issam, voice, 2026-11-15) — Unit Manager is picked from
+      // the User Register (filtered to managers) instead of typed free
+      // text, so the approval chain below has a real email to notify.
+      // The hidden companion input carries that email — kept in step
+      // with the select via the change listener wired in showModal —
+      // and is collected by the generic [data-field] save loop exactly
+      // like any other field, so it needs no special handling there.
+      // Rev.65 — the Permit Controller field this branch also used to
+      // cover is removed entirely: the Safety Officer stage is now a
+      // claim-based role (see isCurrentUserEligibleSafetyOfficer_),
+      // never picked on the permit at creation time.
+      if (f === 'Unit Manager'){
+        var roleFilterFn = isManagerUser_;
         var emailFieldName = f + ' Email';
         var storedEmail = (initialValues && initialValues[emailFieldName]) ? initialValues[emailFieldName] : '';
         var resolvedEmail = emailForSelectedUser_(roleFilterFn, v, storedEmail);
         var selId = 'ptw-sel-' + fi;
-        var roleHint = isManagerField
-          ? 'gives the first approval once checklists are complete'
-          : 'gives the final approval, after the Area Manager, before the permit is Active';
+        var roleHint = 'gives the first approval once the Receiver has signed';
         return '<div class="ptw-field"><label>'+f+' <span style="font-weight:400;text-transform:none;letter-spacing:0;opacity:.65">('+roleHint+')</span></label>'
           + '<select id="'+selId+'" data-field="'+f+'" data-emailfield="'+emailFieldName+'">' + userOptionsHtml_(roleFilterFn, v) + '</select>'
           + '<input type="hidden" data-field="'+emailFieldName+'" id="'+selId+'-email" value="'+String(resolvedEmail).replace(/"/g,'&quot;')+'">'
@@ -3656,9 +4511,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       });
     };
 
-    // Rev.29 (Issam, voice, 2026-11-15) — keeps each Unit Manager /
-    // Permit Controller hidden email input in step with its visible
-    // select, whichever of the two the person actually changes.
+    // Rev.29 (Issam, voice, 2026-11-15) — keeps the Unit Manager's
+    // hidden email input in step with its visible select.
     root.querySelectorAll('select[data-emailfield]').forEach(function(sel){
       var hidden = document.getElementById(sel.id + '-email');
       if (!hidden) return;
@@ -3837,8 +4691,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   /* ── Public API used by inline onclick handlers ─────────────────────── */
   window.PTW = {
     approveAreaManager: approveAreaManager,
-    approveController: approveController,
-    closePermitFlow: closePermitFlow,
+    approveSafetyOfficer_: approveSafetyOfficer_,
+    closeInitiateFlow: closeInitiateFlow,
+    approveClosureSafetyOfficer_: approveClosureSafetyOfficer_,
     raiseChecklists: raiseChecklistsFlow,
     renewPermitFlow: renewPermitFlow,
     // Rev.72 (Issam, voice, 2026-11-18) — resume buttons for a permit
@@ -3861,6 +4716,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var row = reg.rows.find(function(r){ return String(r[idIdx]) === String(permitId); });
       if (!row) return alert('Record not found — try refreshing.');
       promptToolboxTalk_(permitId, recFromRow(reg.headers, row));
+    },
+    resumeClosingSignature: function(permitId){
+      var reg = _cache['register'];
+      if (!reg || !reg.headers || !reg.rows) return;
+      var idIdx = colIdx(reg.headers, 'Permit ID');
+      var row = reg.rows.find(function(r){ return String(r[idIdx]) === String(permitId); });
+      if (!row) return alert('Record not found — try refreshing.');
+      promptReceiverClosingSignature_(permitId, recFromRow(reg.headers, row));
     },
     viewReceiverSignature: function(permitId, which){
       var reg = _cache['register'];

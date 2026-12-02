@@ -276,6 +276,15 @@
       // access at every stage of every permit, not just the issuer's
       // own stages covered by _amAuthorizedIssuer above.
       _amSuperAdmin = _mySessionRole === 'superadmin';
+      // Rev.65 (Issam, voice, 2026-12-02) — the Safety Officer stage is
+      // a ROLE several different people can hold (claim-based), not a
+      // single person picked on the permit, so eligibility is a plain
+      // isSafety(role, title) test against MY OWN User Register row,
+      // same test roleOptionsHtml uses to build the (now removed)
+      // Permit Controller dropdown — no name-matching against the
+      // permit at all.
+      var myRec = myUserRecord_();
+      _amEligibleSafetyOfficer = _amSuperAdmin || (myRec ? isSafety(myRec.role, myRec.title) : false);
       cb();
     });
   }
@@ -510,16 +519,19 @@
   function approvalStage_(rec, role){
     var status = String(rec['Status']||'').trim();
     if (role === 'manager' && status === 'Awaiting Area Manager') return 'areaManager';
-    if (role === 'controller' && status === 'Awaiting Controller') return 'controller';
+    // Rev.65 (Issam, voice, 2026-12-02) — the combined Safety Officer
+    // stage: checklists + Toolbox Talk + final approval, all one
+    // role's responsibility. 'toolboxTalkSafety' reopens the same
+    // modal as before; 'safetyOfficer' is the final approve action.
+    if (role === 'safetyOfficer' && status === 'Awaiting Safety Officer') return rec['Toolbox Talk Attendees'] ? 'safetyOfficer' : 'toolboxTalkSafety';
     // Rev.101 (Issam, voice, 2026-11-23) — closing is now three steps
     // in order: the issuer initiates it (the checklist-completion
-    // gate runs here), the receiver signs, then the Controller
+    // gate runs here), the receiver signs, then a Safety Officer
     // approves and the permit actually becomes Closed.
-    if (role === 'controller' && status === 'Awaiting Controller Closure') return 'controllerCloseApprove';
+    if (role === 'safetyOfficer' && status === 'Awaiting Safety Officer Closure') return 'safetyOfficerCloseApprove';
     if ((role === 'issuer' || role === 'other-issuer') && status === 'Active') return 'closeInitiate';
     if (role === 'receiver'){
       if (status === 'Awaiting Receiver Signature') return 'receiverSign';
-      if (status === 'Awaiting Toolbox Talk') return 'toolboxTalk';
       if (status === 'Awaiting Closing Signature') return 'closingSign';
     }
     return null;
@@ -592,7 +604,7 @@
       function(dataUrl){
         var signedAt = new Date().toLocaleString();
         postJSON('update', {tab:REG_TAB, idCol:REG_ID, id:permitId}, extendPayload_({
-          'Receiver Signature': dataUrl, 'Receiver Signature Date': signedAt, 'Status':'Awaiting Toolbox Talk'
+          'Receiver Signature': dataUrl, 'Receiver Signature Date': signedAt, 'Status':'Awaiting Area Manager'
         }, onBehalfPayload_(rec, 'receiver', 'Receiver Signature'))).then(function(res){
           if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + '\n\nThe signature was NOT saved — please try again.'); return; }
           afterApprovalSaved_();
@@ -602,22 +614,29 @@
     );
   }
   // 2. Toolbox Talk — mirrors ptw-register.html's own
-  // promptToolboxTalk_ exactly: a name, an ID/badge number and a
-  // drawn signature per attendee, duplicates blocked, each attendee
-  // also written to its own toolbox_talk_attendees row, and the same
-  // ladder decision (another checklist still outstanding sends it
-  // back to Waiting, otherwise straight on to Area Manager).
+  // promptToolboxTalk_ exactly: a first name, a family name, an
+  // ID/badge number and a drawn signature per attendee, duplicates
+  // blocked, each attendee also written to its own
+  // toolbox_talk_attendees row. Rev.65 (Issam, voice, 2026-12-02) —
+  // this is now the Safety Officer's own step, not the Receiver's
+  // (reached from the Awaiting Safety Officer stage, see
+  // approvalStage_/myRoleOnPermit_ below), and no longer decides the
+  // next Status itself — the permit stays Awaiting Safety Officer
+  // until the same (or any other eligible) Safety Officer also
+  // approves it via openSafetyOfficerModal_.
   function openToolboxTalkModal_(permitId, rec){
     var attendees = [];
-    function normName(s){ return String(s||'').trim().toLowerCase(); }
+    function fullName(a){ return (String(a.firstName||'').trim() + ' ' + String(a.familyName||'').trim()).trim(); }
+    function normName(a){ return fullName(a).toLowerCase(); }
+    function normId(s){ return String(s||'').trim().toLowerCase(); }
     function duplicateIndexes(){
       var dup = {};
       attendees.forEach(function(a,i){
-        var n = normName(a.name), d = normName(a.idNum);
+        var n = normName(a), d = normId(a.idNum);
         attendees.forEach(function(b,j){
           if (i === j) return;
-          if (n && n === normName(b.name)){ dup[i]=true; dup[j]=true; }
-          if (d && d === normName(b.idNum)){ dup[i]=true; dup[j]=true; }
+          if (n && n === normName(b)){ dup[i]=true; dup[j]=true; }
+          if (d && d === normId(b.idNum)){ dup[i]=true; dup[j]=true; }
         });
       });
       return dup;
@@ -625,7 +644,7 @@
     function isComplete(){
       if (!attendees.length) return false;
       var dup = duplicateIndexes();
-      return attendees.every(function(a,i){ return a.name.trim() && a.idNum.trim() && a.sigDataUrl && !dup[i]; });
+      return attendees.every(function(a,i){ return a.firstName.trim() && a.familyName.trim() && a.idNum.trim() && a.sigDataUrl && !dup[i]; });
     }
     function render(){
       var root = document.getElementById('pm-modal-root');
@@ -633,7 +652,8 @@
       var rowsHtml = attendees.map(function(a,i){
         var isDup = !!dup[i];
         return '<div class="pm-tbt-row' + (isDup?' pm-tbt-dup':'') + '">'
-          + '<input type="text" data-i="'+i+'" data-f="name" value="'+esc(a.name)+'" placeholder="Full name">'
+          + '<input type="text" data-i="'+i+'" data-f="firstName" value="'+esc(a.firstName)+'" placeholder="First name">'
+          + '<input type="text" data-i="'+i+'" data-f="familyName" value="'+esc(a.familyName)+'" placeholder="Family name">'
           + '<input type="text" data-i="'+i+'" data-f="idNum" value="'+esc(a.idNum)+'" placeholder="ID / Badge #">'
           + (a.sigDataUrl
             ? '<button type="button" class="pm-tbt-sign-btn pm-tbt-signed" data-i="'+i+'">✓ Signed</button>'
@@ -645,7 +665,7 @@
       var complete = isComplete();
       root.innerHTML = '<div class="pm-modal-bg"><div class="pm-modal">'
         + '<h3>Toolbox Talk — ' + esc(permitId) + '</h3>'
-        + '<div class="pm-modal-sub">Add every attendee with their name, ID/badge number, and signature. Duplicate names or IDs are blocked. This becomes the permit\'s official Number of Workers.</div>'
+        + '<div class="pm-modal-sub">Add every attendee with their first name, family name, ID/badge number, and signature. Duplicate names or IDs are blocked. This becomes the permit\'s official Number of Workers.</div>'
         + '<div id="pm-tbt-rows">' + (rowsHtml || '<div style="font-size:12px;opacity:.6;padding:8px 0">No attendees yet.</div>') + '</div>'
         + '<button type="button" class="pm-tbt-add" id="pm-tbt-add">+ Add Attendee</button>'
         + '<div style="font-size:11px;margin-top:8px;opacity:.7">' + attendees.length + (attendees.length===1?' attendee':' attendees') + '</div>'
@@ -666,7 +686,7 @@
       root.querySelectorAll('.pm-tbt-unsigned, .pm-tbt-signed').forEach(function(btn){
         btn.onclick = function(){
           var i = parseInt(btn.getAttribute('data-i'),10);
-          var who = attendees[i].name || 'Attendee';
+          var who = fullName(attendees[i]) || 'Attendee';
           openSignaturePad_(
             'Attendee Signature — ' + who,
             'Please sign to confirm attendance at this toolbox talk.',
@@ -678,17 +698,16 @@
       root.querySelectorAll('.pm-tbt-remove').forEach(function(btn){
         btn.onclick = function(){ var i = parseInt(btn.getAttribute('data-i'),10); attendees.splice(i,1); render(); };
       });
-      document.getElementById('pm-tbt-add').onclick = function(){ attendees.push({name:'',idNum:'',sigDataUrl:'',signedAt:''}); render(); };
+      document.getElementById('pm-tbt-add').onclick = function(){ attendees.push({firstName:'',familyName:'',idNum:'',sigDataUrl:'',signedAt:''}); render(); };
       document.getElementById('pm-tbt-cancel').onclick = function(){ root.innerHTML = ''; };
       document.getElementById('pm-tbt-confirm').onclick = function(){
         if (!isComplete()) return;
-        var names = attendees.map(function(a){ return a.name.trim(); });
+        var names = attendees.map(fullName);
         var tbtDate = new Date().toLocaleString();
-        var payload = extendPayload_({ 'Toolbox Talk Attendees': names.join(', '), 'Toolbox Talk Date': tbtDate, 'Number of Workers': String(attendees.length) }, onBehalfPayload_(rec, 'receiver', 'Toolbox Talk'));
-        payload['Status'] = checklistWaitingNames_mobile_(rec).length ? 'Waiting' : 'Awaiting Area Manager';
+        var payload = extendPayload_({ 'Toolbox Talk Attendees': names.join(', '), 'Toolbox Talk Date': tbtDate, 'Number of Workers': String(attendees.length) }, onBehalfPayload_(rec, 'safetyOfficer', 'Toolbox Talk'));
         var attendeeRows = attendees.map(function(a,i){
-          return { 'Record ID': permitId+'-TBT-'+(i+1), 'Permit ID': permitId, 'Attendee Name': a.name.trim(),
-            'Attendee ID': a.idNum.trim(), 'Signature': a.sigDataUrl, 'Signed At': a.signedAt || tbtDate, 'Record Status':'Active' };
+          return { 'Record ID': permitId+'-TBT-'+(i+1), 'Permit ID': permitId, 'First Name': a.firstName.trim(), 'Family Name': a.familyName.trim(),
+            'Attendee Name': fullName(a), 'Attendee ID': a.idNum.trim(), 'Signature': a.sigDataUrl, 'Signed At': a.signedAt || tbtDate, 'Record Status':'Active' };
         });
         postJSON('update', {tab:REG_TAB, idCol:REG_ID, id:permitId}, payload).then(function(res){
           if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + '\n\nPlease try again.'); return; }
@@ -702,9 +721,10 @@
     }
     render();
   }
-  // 3 & 4. Area Manager / Controller approval — a one-tap confirm,
-  // mirroring ptw-register.html's own approveAreaManager /
-  // approveController exactly (same columns, same next Status).
+  // 3 & 4. Area Manager approval / Safety Officer approval — a
+  // one-tap confirm, mirroring ptw-register.html's own
+  // approveAreaManager / approveSafetyOfficer_ exactly (same columns,
+  // same next Status).
   function openSimpleApprovalModal_(permitId, title, subtitle, confirmLabel, payload){
     var root = document.getElementById('pm-modal-root');
     root.innerHTML = '<div class="pm-modal-bg"><div class="pm-modal">'
@@ -726,13 +746,31 @@
   }
   function openAreaManagerModal_(permitId, rec){
     openSimpleApprovalModal_(permitId, 'Approve as Area Manager — ' + permitId,
-      'Confirms the conditions for this permit are in place and sends it on to the Controller.',
-      'Approve', extendPayload_({ 'Status':'Awaiting Controller', 'Area Manager Approval Date': new Date().toLocaleString() }, onBehalfPayload_(rec, 'manager', 'Area Manager Approval')));
+      'Confirms the conditions for this permit are in place and sends it on to the Safety Officer.',
+      'Approve', extendPayload_({ 'Status':'Awaiting Safety Officer', 'Area Manager Approval Date': new Date().toLocaleString() }, onBehalfPayload_(rec, 'manager', 'Area Manager Approval')));
   }
-  function openControllerModal_(permitId, rec){
-    openSimpleApprovalModal_(permitId, 'Approve as Controller — ' + permitId,
+  // Rev.65 (Issam, voice, 2026-12-02) — the Safety Officer's final
+  // start-approval: claim-based (any eligible Safety/HSE user, see
+  // isSafety/_amEligibleSafetyOfficer), requires the Toolbox Talk
+  // already recorded and every gating checklist already ready — same
+  // requirement ptw-register.html's approveSafetyOfficer_ enforces.
+  // Whoever approves is recorded by name+email on the permit, for the
+  // audit trail and the printed report pack.
+  function openSafetyOfficerModal_(permitId, rec){
+    if (!rec['Toolbox Talk Attendees']){
+      alert('Record the Toolbox Talk before approving this permit.');
+      return;
+    }
+    var waiting = checklistWaitingNames_mobile_(rec);
+    if (waiting.length){
+      alert('This permit cannot be approved yet — the following checklists are not ready:\n\n- ' + waiting.join('\n- '));
+      return;
+    }
+    var my = myUserRecord_();
+    openSimpleApprovalModal_(permitId, 'Approve as Safety Officer — ' + permitId,
       'Confirms this permit is ready and makes it Active — work may start.',
-      'Approve', extendPayload_({ 'Status':'Active', 'Controller Approval Date': new Date().toLocaleString() }, onBehalfPayload_(rec, 'controller', 'Controller Approval')));
+      'Approve', { 'Status':'Active', 'Safety Officer Approval Date': new Date().toLocaleString(),
+        'Safety Officer': _me, 'Safety Officer Email': my ? my.email : '' });
   }
   // 5a. Close Permit — the issuer (or another authorized issuer)
   // starts the closing process. Mirrors ptw-register.html's own
@@ -754,7 +792,7 @@
       return;
     }
     openSimpleApprovalModal_(permitId, 'Close Permit — ' + permitId,
-      'Every linked checklist is finished. This sends the permit to ' + esc(rec['Permit Receiver - Name']||'the Receiver') + ' for their closing signature, then to ' + esc(rec['Permit Controller']||'the Controller') + ' for final approval.',
+      'Every linked checklist is finished. This sends the permit to ' + esc(rec['Permit Receiver - Name']||'the Receiver') + ' for their closing signature, then to a Safety Officer for final closure approval.',
       'Start Closing', { 'Status':'Awaiting Closing Signature', 'Closure Initiated By': (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser && IMS_AUTH.getUser().username) || 'unknown', 'Closure Initiated Date': new Date().toLocaleString() });
   }
   // 5b. Receiver's closing signature — the checklist gate and the
@@ -769,7 +807,7 @@
         var signedAt = new Date().toLocaleString();
         postJSON('update', {tab:REG_TAB, idCol:REG_ID, id:permitId}, extendPayload_({
           'Receiver Closing Signature': dataUrl, 'Receiver Closing Signature Date': signedAt,
-          'Status':'Awaiting Controller Closure'
+          'Status':'Awaiting Safety Officer Closure'
         }, onBehalfPayload_(rec, 'receiver', 'Receiver Closing Signature'))).then(function(res){
           if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + '\n\nThe signature was NOT saved — please try again.'); return; }
           afterApprovalSaved_();
@@ -778,16 +816,19 @@
       function(){ /* cancelled — permit stays Awaiting Closing Signature */ }
     );
   }
-  // 5c. Controller's final approval — only now does the permit
-  // actually become Closed. Reaching this stage at all already proves
-  // this is the permit's own Controller (myRoleOnPermit_ only grants
-  // the 'controller' role to the name on the permit), so there is no
-  // separate identity check to repeat here.
-  function openControllerCloseApproveModal_(permitId, rec){
+  // 5c. Safety Officer's final closure approval — only now does the
+  // permit actually become Closed. Claim-based, same as the
+  // start-of-permit Safety Officer stage: any eligible Safety/HSE user
+  // may approve, and whoever does is recorded separately from whoever
+  // approved the start (Issam: recorded at BOTH stages, and they may
+  // not be the same person).
+  function openSafetyOfficerCloseApproveModal_(permitId, rec){
     var s = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
+    var my = myUserRecord_();
     openSimpleApprovalModal_(permitId, 'Approve Closure — ' + permitId,
       'Confirms the receiver has signed and closes this permit for good.',
-      'Approve & Close', extendPayload_({ 'Status':'Closed', 'Closed By': (s && s.username) || 'unknown', 'Closed Date': new Date().toLocaleString() }, onBehalfPayload_(rec, 'controller', 'Controller Closure Approval')));
+      'Approve & Close', { 'Status':'Closed', 'Closed By': (s && s.username) || 'unknown', 'Closed Date': new Date().toLocaleString(),
+        'Closure Safety Officer': _me, 'Closure Safety Officer Email': my ? my.email : '' });
   }
 
   // Same multi-word AND search + date normalisation as
@@ -816,26 +857,32 @@
     return regRecords().filter(function(rec){
       var status = String(rec['Status']||'').trim();
       if (status === 'Awaiting Area Manager') return namesMatch(rec['Unit Manager'], _me) || String(rec['Unit Manager']||'').trim().toLowerCase() === _me.toLowerCase();
-      if (status === 'Awaiting Controller') return namesMatch(rec['Permit Controller'], _me) || String(rec['Permit Controller']||'').trim().toLowerCase() === _me.toLowerCase();
+      // Rev.65 — claim-based: ANY eligible Safety Officer sees it as
+      // awaiting their approval, not just one named person.
+      if (status === 'Awaiting Safety Officer' || status === 'Awaiting Safety Officer Closure') return !!_amEligibleSafetyOfficer;
       return false;
     }).sort(function(a,b){ return String(b['Permit ID']||'').localeCompare(String(a['Permit ID']||'')); });
   }
 
   var STATUS_BADGE = {
     'Awaiting Receiver Signature': ['pm-b-amber','Awaiting Signature'],
-    'Awaiting Toolbox Talk': ['pm-b-amber','Awaiting Toolbox Talk'],
     'Waiting': ['pm-b-amber','Awaiting Checklist'],
     'Awaiting Area Manager': ['pm-b-blue','Awaiting Area Manager'],
-    'Awaiting Controller': ['pm-b-blue','Awaiting Controller'],
+    'Awaiting Safety Officer': ['pm-b-blue','Awaiting Safety Officer'],
     'Active': ['pm-b-green','Active'],
     // Rev.101 (Issam, voice, 2026-11-23) — closing is now its own
     // three-step ladder: the issuer initiates it, the receiver signs,
-    // then the Controller approves and the permit is actually Closed.
+    // then a Safety Officer approves and the permit is actually Closed.
     'Awaiting Closing Signature': ['pm-b-amber','Awaiting Closing Signature'],
-    'Awaiting Controller Closure': ['pm-b-blue','Awaiting Controller Closure'],
+    'Awaiting Safety Officer Closure': ['pm-b-blue','Awaiting Safety Officer Closure'],
     'Closed': ['pm-b-grey','Closed'],
     'Cancelled': ['pm-b-red','Cancelled'],
-    'Renewed': ['pm-b-grey','Renewed']
+    'Renewed': ['pm-b-grey','Renewed'],
+    // Old pre-rebuild status values, kept so an older permit still
+    // reads sensibly instead of falling through to a bare dash:
+    'Awaiting Toolbox Talk': ['pm-b-amber','Awaiting Toolbox Talk'],
+    'Awaiting Controller': ['pm-b-blue','Awaiting Controller'],
+    'Awaiting Controller Closure': ['pm-b-blue','Awaiting Controller Closure']
   };
   function badgeHtml(status, permitId){
     var b = STATUS_BADGE[status] || ['pm-b-grey', status || '—'];
@@ -867,26 +914,29 @@
   //  - 'manager' / 'controller': only at their own approval stage.
   var _amAuthorizedIssuer = null; // computed once per load, see loadAll()
   var _amSuperAdmin = null; // computed once per load, see loadAll()
+  var _amEligibleSafetyOfficer = null; // computed once per load, see loadAll()
   function myRoleOnPermit_(rec){
     if (namesMatch(rec['Permit Issuer - Name'], _me)) return 'issuer';
     var status = String(rec['Status']||'').trim();
-    if ((status === 'Awaiting Receiver Signature' || status === 'Awaiting Toolbox Talk' || status === 'Active' || status === 'Awaiting Closing Signature') && namesMatch(rec['Permit Receiver - Name'], _me)) return 'receiver';
+    if ((status === 'Awaiting Receiver Signature' || status === 'Active' || status === 'Awaiting Closing Signature') && namesMatch(rec['Permit Receiver - Name'], _me)) return 'receiver';
     if (status === 'Awaiting Area Manager' && namesMatch(rec['Unit Manager'], _me)) return 'manager';
-    // Rev.101 — the Controller also approves the final closing step,
-    // once the issuer has initiated it and the receiver has signed.
-    if ((status === 'Awaiting Controller' || status === 'Awaiting Controller Closure') && namesMatch(rec['Permit Controller'], _me)) return 'controller';
+    // Rev.65 — the Safety Officer stage is claim-based: ANY user who
+    // passes the isSafety eligibility test (see _amEligibleSafetyOfficer,
+    // computed once per load in loadAll) may act here, not just one
+    // name fixed on the permit. Covers both the start-of-permit stage
+    // and the closure-approval stage.
+    if ((status === 'Awaiting Safety Officer' || status === 'Awaiting Safety Officer Closure') && _amEligibleSafetyOfficer) return 'safetyOfficer';
     // Rev.102 (Issam, voice, 2026-11-23) — a super admin gets full
     // access at every stage: wherever a specific role (receiver,
-    // manager, controller) would unlock the next mobile form, a super
-    // admin gets that role too, even when the name on the permit
-    // isn't theirs, instead of falling through to the generic
-    // "other-issuer" path below (which only opens the classic page).
-    // Acting this way is logged as on behalf of the person actually
-    // named on the permit — see onBehalfPayload_ at each save below.
+    // manager) would unlock the next mobile form, a super admin gets
+    // that role too, even when the name on the permit isn't theirs,
+    // instead of falling through to the generic "other-issuer" path
+    // below (which only opens the classic page). Acting this way is
+    // logged as on behalf of the person actually named on the permit
+    // — see onBehalfPayload_ at each save below.
     if (_amSuperAdmin){
-      if (status === 'Awaiting Receiver Signature' || status === 'Awaiting Toolbox Talk' || status === 'Awaiting Closing Signature') return 'receiver';
+      if (status === 'Awaiting Receiver Signature' || status === 'Awaiting Closing Signature') return 'receiver';
       if (status === 'Awaiting Area Manager') return 'manager';
-      if (status === 'Awaiting Controller' || status === 'Awaiting Controller Closure') return 'controller';
     }
     if (_amAuthorizedIssuer) return 'other-issuer';
     return null;
@@ -898,7 +948,10 @@
   // person is the one acting, so ordinary signing/approving is
   // unaffected.
   function roleNameField_(role){
-    return role === 'receiver' ? 'Permit Receiver - Name' : role === 'manager' ? 'Unit Manager' : role === 'controller' ? 'Permit Controller' : null;
+    // Rev.65 — 'safetyOfficer' has no fixed name field on the permit
+    // any more (claim-based role), so there's nothing to compare
+    // against here; onBehalfPayload_ naturally no-ops for it.
+    return role === 'receiver' ? 'Permit Receiver - Name' : role === 'manager' ? 'Unit Manager' : null;
   }
   function onBehalfPayload_(rec, role, actionText){
     var field = roleNameField_(role);
@@ -917,15 +970,16 @@
   function actionLabel(rec, role){
     var status = String(rec['Status']||'').trim();
     if (role === 'manager' && status === 'Awaiting Area Manager') return 'Approve as Area Manager';
-    if (role === 'controller' && status === 'Awaiting Controller') return 'Approve as Controller';
+    // Rev.65 — the combined Safety Officer stage: Toolbox Talk first,
+    // then the final approval, same person's responsibility.
+    if (role === 'safetyOfficer' && status === 'Awaiting Safety Officer') return rec['Toolbox Talk Attendees'] ? 'Approve as Safety Officer' : 'Record Toolbox Talk';
     // Rev.101 (Issam, voice, 2026-11-23) — closing is now three steps
-    // in order: the issuer initiates it, the receiver signs, the
-    // Controller approves and only then is the permit Closed.
-    if (role === 'controller' && status === 'Awaiting Controller Closure') return 'Approve Closure';
+    // in order: the issuer initiates it, the receiver signs, a Safety
+    // Officer approves and only then is the permit Closed.
+    if (role === 'safetyOfficer' && status === 'Awaiting Safety Officer Closure') return 'Approve Closure';
     if ((role === 'issuer' || role === 'other-issuer') && status === 'Active') return 'Close Permit';
     if (role === 'receiver'){
       if (status === 'Awaiting Receiver Signature') return 'Sign as Receiver';
-      if (status === 'Awaiting Toolbox Talk') return 'Record Toolbox Talk';
       if (status === 'Awaiting Closing Signature') return 'Sign Closing';
     }
     if (status === 'Waiting') return 'Open Checklist';
@@ -1114,7 +1168,7 @@
   var _new = {
     area:'', location:'', workInvolved:'', heightAccessMethod:'', description:'',
     projectName:'', contractingCompany:'',
-    issuer:'', receiver:'', unitManager:'', unitManagerEmail:'', controller:'', controllerEmail:'',
+    issuer:'', receiver:'', unitManager:'', unitManagerEmail:'',
     // Rev.93 — one ticked-labels array and one "Others:" detail string
     // per checkbox-group field, keyed by the exact sheet column name
     // so createPermit() can join and write them straight through.
@@ -1199,6 +1253,29 @@
   }
   function isManager(role, title){ return /manager/i.test(role) || /manager/i.test(title) || /superadmin|admin/i.test(role); }
   function isSafety(role, title){ return /safety|hse/i.test(role) || /safety|hse|controller/i.test(title) || /superadmin|admin/i.test(role); }
+  // Rev.65 (Issam, voice, 2026-12-02) — my own User Register row (role,
+  // title, email), matched by display name against _me — used to test
+  // my own Safety Officer eligibility (isSafety) and to record my own
+  // email when I claim the Safety Officer stage.
+  function myUserRecord_(){
+    if (!_users || !_users.headers || !_users.rows) return null;
+    var nameIdx = colIdx(_users.headers, 'Full Name'), name2Idx = colIdx(_users.headers, 'Name');
+    var emailIdx = colIdx(_users.headers, 'Email'), roleIdx = colIdx(_users.headers, 'Role'), titleIdx = colIdx(_users.headers, 'Job Title');
+    var meLower = String(_me||'').trim().toLowerCase();
+    if (!meLower) return null;
+    var found = null;
+    _users.rows.forEach(function(r){
+      var name = (nameIdx>=0 && r[nameIdx]) || (name2Idx>=0 && r[name2Idx]) || '';
+      if (String(name).trim().toLowerCase() === meLower){
+        found = {
+          role: roleIdx>=0 ? String(r[roleIdx]||'').trim() : '',
+          title: titleIdx>=0 ? String(r[titleIdx]||'').trim() : '',
+          email: emailIdx>=0 ? String(r[emailIdx]||'').trim() : ''
+        };
+      }
+    });
+    return found;
+  }
 
   function renderNew1(){
     root.innerHTML = header() + '<button type="button" class="pm-back" onclick="PM.go(\'home\')">← Cancel</button>'
@@ -1290,7 +1367,6 @@
       + '<div class="pm-field"><label>Permit Receiver (name) <span style="color:var(--pdw-red)">*</span></label><input id="pm-f-receiver" list="pm-dl-receiver" value="' + esc(_new.receiver) + '" placeholder="Full name"></div>'
       + buildDatalist_('pm-dl-receiver', 'Permit Receiver - Name')
       + '<div class="pm-field"><label>Unit / Area Manager <span style="color:var(--pdw-red)">*</span></label><select id="pm-f-um">' + roleOptionsHtml(isManager, _new.unitManager) + '</select></div>'
-      + '<div class="pm-field"><label>Permit Controller (Safety) <span style="color:var(--pdw-red)">*</span></label><select id="pm-f-ctrl">' + roleOptionsHtml(isSafety, _new.controller) + '</select></div>'
       + '<div class="pm-err" id="pm-err2">Please fill in every required field above.</div>'
       + '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="PM.backFromStep2()">← Back</button><button type="button" class="pm-btn-next" onclick="PM.toStep3()">Review →</button></div>';
   }
@@ -1301,14 +1377,16 @@
   // to what it was when the step was first rendered — so a deliberate
   // pick, like choosing someone else's name while training, was lost
   // on a simple Back/Next round trip.
+  // Rev.65 (Issam, voice, 2026-12-02) — no Permit Controller field any
+  // more: the Safety Officer stage is a claim-based role, never picked
+  // on the permit at creation time (Issam: "the safety officer...is a
+  // role of several people that can hold them").
   function captureStep2Values_(){
     _new.issuer = document.getElementById('pm-f-issuer').value;
     _new.receiver = document.getElementById('pm-f-receiver').value.trim();
-    var umSel = document.getElementById('pm-f-um'), ctrlSel = document.getElementById('pm-f-ctrl');
+    var umSel = document.getElementById('pm-f-um');
     _new.unitManager = umSel.value;
     _new.unitManagerEmail = umSel.selectedOptions[0] ? umSel.selectedOptions[0].getAttribute('data-email') : '';
-    _new.controller = ctrlSel.value;
-    _new.controllerEmail = ctrlSel.selectedOptions[0] ? ctrlSel.selectedOptions[0].getAttribute('data-email') : '';
   }
   function renderNew3(){
     var rows = [
@@ -1326,7 +1404,7 @@
     });
     rows = rows.concat([
       ['Issuer', _new.issuer], ['Receiver', _new.receiver],
-      ['Unit Manager', _new.unitManager], ['Controller', _new.controller]
+      ['Unit Manager', _new.unitManager]
     ]);
     root.innerHTML = header() + '<button type="button" class="pm-back" onclick="PM.backToPeople()">← Back</button>'
       + dots(4)
@@ -1393,12 +1471,12 @@
       var stage = approvalStage_(rec, myRoleOnPermit_(rec));
       if (!stage) return;
       if (stage === 'receiverSign') openReceiverSignModal_(permitId, rec);
-      else if (stage === 'toolboxTalk') openToolboxTalkModal_(permitId, rec);
+      else if (stage === 'toolboxTalkSafety') openToolboxTalkModal_(permitId, rec);
       else if (stage === 'areaManager') openAreaManagerModal_(permitId, rec);
-      else if (stage === 'controller') openControllerModal_(permitId, rec);
+      else if (stage === 'safetyOfficer') openSafetyOfficerModal_(permitId, rec);
       else if (stage === 'closeInitiate') openCloseInitiateModal_(permitId, rec);
       else if (stage === 'closingSign') openClosingSignModal_(permitId, rec);
-      else if (stage === 'controllerCloseApprove') openControllerCloseApproveModal_(permitId, rec);
+      else if (stage === 'safetyOfficerCloseApprove') openSafetyOfficerCloseApproveModal_(permitId, rec);
     },
     onSearchInput: function(val){
       // only the list below redraws — '#pm-search' itself is never
@@ -1464,7 +1542,7 @@
     backToPeople: function(){ renderNew2(); },
     toStep3: function(){
       captureStep2Values_();
-      if (!_new.issuer || !_new.receiver || !_new.unitManager || !_new.controller){ document.getElementById('pm-err2').style.display = 'block'; return; }
+      if (!_new.issuer || !_new.receiver || !_new.unitManager){ document.getElementById('pm-err2').style.display = 'block'; return; }
       renderNew3();
     },
     backFromStep2: function(){
@@ -1501,8 +1579,6 @@
         'Permit Receiver - Name': _new.receiver,
         'Unit Manager': _new.unitManager,
         'Unit Manager Email': _new.unitManagerEmail,
-        'Permit Controller': _new.controller,
-        'Permit Controller Email': _new.controllerEmail,
         'Permit Valid From': toDatetimeLocalValue(now),
         'Permit Valid To': toDatetimeLocalValue(validTo),
         'Status': 'Awaiting Receiver Signature',
