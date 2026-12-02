@@ -461,7 +461,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
                         // requirement that the permit show which Safety
                         // Officer took each stage.
                         'Safety Officer','Safety Officer Email','Safety Officer Approval Date',
-                        'Closure Safety Officer','Closure Safety Officer Email'],
+                        'Closure Safety Officer','Closure Safety Officer Email',
+                        // Rev.110 (Issam, voice walkthrough, 2026-12-02) —
+                        // "the issuer picks [the Safety Officer]": replaces
+                        // the broadcast-to-everyone-eligible model above.
+                        // The issuer now names ONE Safety Officer at
+                        // creation time (same picked-from-User-Register
+                        // pattern as Unit Manager below); only that named
+                        // person's email gets the stage notifications and
+                        // only they (or a superadmin) can act on the
+                        // Awaiting Safety Officer / Awaiting Safety Officer
+                        // Closure stages — see isAssignedSafetyOfficer_().
+                        // A permit with nothing in this field (created
+                        // before this feature existed) keeps the old
+                        // broadcast-to-every-eligible-user behavior, so
+                        // no existing permit is ever left with nobody able
+                        // to act on it.
+                        'Assigned Safety Officer','Assigned Safety Officer Email'],
       // Fields rendered as a checkbox grid (not a text input) in the
       // Add/Edit modal. Options match HSE-FRM-01's own checkbox lists
       // verbatim (see PTW_EQUIPMENT etc. used by the print template) so
@@ -505,7 +521,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         { title: 'Work Details', fields: ['Description of Work','Number of Workers'] },
         { title: 'Equipment, Hazards & Precautions', fields: ['Equipment & Tools','Potential Hazards','Safety Precautions','PPE Required'] },
         { title: 'Service Isolation', fields: ['Service Isolation'] },
-        { title: 'Permit Authorization', fields: ['Permit Issuer - Name','Permit Issuer - Dept.','Permit Receiver - Name','Unit Manager','Permit Valid From','Permit Valid To'] },
+        { title: 'Permit Authorization', fields: ['Permit Issuer - Name','Permit Issuer - Dept.','Permit Receiver - Name','Unit Manager','Assigned Safety Officer','Permit Valid From','Permit Valid To'] },
         // Rev.29 (Issam, voice, 2026-11-15) — Status is no longer a
         // typed field here: it's computed on creation and then only
         // ever moved by the Approve/Close/Cancel buttons in the
@@ -1207,8 +1223,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + (rec['Receiver Signature']
           ? pfSignBlockDigital('Permit Receiver', 'مستقبل التصريح', rec['Permit Receiver - Name'], rec['Receiver Signature Date'], '', rec['Receiver Signature'])
           : pfSignBlockDigital('Permit Receiver', 'مستقبل التصريح', rec['Permit Receiver - Name'], rec['Date'], 'Recorded by the Permit Issuer — the Receiver has no system account.'))
-        + pfSignBlockDigital('Unit Manager', 'مدير الوحدة', rec['Unit Manager'], rec['Area Manager Approval Date'])
-        + pfSignBlockDigital('Safety Officer', 'ضابط السلامة', rec['Safety Officer'], rec['Safety Officer Approval Date'])
+        // Rev.111 (Issam, voice walkthrough, 2026-12-02) — these two now
+        // carry their own drawn signature, same as the Receiver above
+        // (Rev.109 added the capture; this is what was still missing —
+        // the Pack printing it).
+        + pfSignBlockDigital('Unit Manager', 'مدير الوحدة', rec['Unit Manager'], rec['Area Manager Approval Date'], '', rec['Area Manager Signature'])
+        + pfSignBlockDigital('Safety Officer', 'ضابط السلامة', rec['Safety Officer'], rec['Safety Officer Approval Date'], '', rec['Safety Officer Signature'])
       + '</div></div>'
 
       // Closure is recorded once, by the claiming Safety Officer (any
@@ -1220,7 +1240,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + (rec['Receiver Closing Signature']
           ? pfSignBlockDigital('Permit Receiver', 'مستقبل التصريح', rec['Permit Receiver - Name'], rec['Receiver Closing Signature Date'], '', rec['Receiver Closing Signature'])
           : pfSignBlockDigital('Permit Receiver', 'مستقبل التصريح', rec['Permit Receiver - Name'], rec['Closed Date'], ''))
-        + pfSignBlockDigital('Safety Officer', 'ضابط السلامة', rec['Closure Safety Officer'], rec['Closed Date'])
+        // Rev.111 — same signature-printing fix as the start block above.
+        + pfSignBlockDigital('Safety Officer', 'ضابط السلامة', rec['Closure Safety Officer'], rec['Closed Date'], '', rec['Closure Safety Officer Signature'])
       + '</div></div>'
 
       + '<div class="pf-sysref"><strong>Digital record reference</strong> (not part of the official HSE-FRM-01 form) — '
@@ -2030,11 +2051,44 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   // so their text isn't selectable/searchable in the exported file —
   // same as a scanned page — but this is what reliably survives
   // printing across browsers, unlike an embedded PDF viewer.
+  // Rev.108 (live bug, Issam voice walkthrough 2026-12-02): a real
+  // 4MB attachment left the Pack stuck on "Rendering…" for 2+ minutes
+  // with no error ever shown. Root cause: neither the pdf.js CDN
+  // script-load below nor the attachment fetch in
+  // fetchAndRasterizeAttachment_ had any timeout, so a silent network
+  // stall (slow/blocked CDN, slow Apps Script response for a large
+  // base64 payload) left the Promise chain hanging forever — nothing
+  // to reject, so the existing .catch() never ran. withTimeout_ gives
+  // every such step a hard ceiling so a stall fails loudly instead of
+  // silently, and the per-attachment .catch() (unchanged) still turns
+  // that failure into the honest "could not be loaded for printing"
+  // annex fallback instead of leaving the whole Pack stuck.
+  function withTimeout_(promise, ms, label){
+    return new Promise(function(resolve, reject){
+      var done = false;
+      var timer = setTimeout(function(){
+        if (done) return;
+        done = true;
+        reject(new Error((label || 'operation') + ' timed out after ' + Math.round(ms/1000) + 's'));
+      }, ms);
+      promise.then(function(v){
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(v);
+      }, function(err){
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+  }
   var _pdfJsLoadPromise = null;
   function ensurePdfJsLoaded_(){
     if (window.pdfjsLib) return Promise.resolve();
     if (_pdfJsLoadPromise) return _pdfJsLoadPromise;
-    _pdfJsLoadPromise = new Promise(function(resolve, reject){
+    var loadPromise = new Promise(function(resolve, reject){
       var s = document.createElement('script');
       s.src = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
       s.onload = function(){
@@ -2044,6 +2098,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       s.onerror = function(){ reject(new Error('pdf.js failed to load')); };
       document.head.appendChild(s);
     });
+    _pdfJsLoadPromise = withTimeout_(loadPromise, (window.__PTW_PDFJS_TIMEOUT_MS || 20000), 'Loading the PDF viewer library')
+      .catch(function(err){
+        // Don't cache a dead end — a later retry (reopening the Pack)
+        // should get a fresh attempt instead of an instantly-rejected
+        // stale promise.
+        _pdfJsLoadPromise = null;
+        throw err;
+      });
     return _pdfJsLoadPromise;
   }
   function rasterizePdfToImages_(base64){
@@ -2072,9 +2134,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   // the script reads the file with its own access regardless of the
   // file's sharing setting.
   function fetchAndRasterizeAttachment_(att){
-    return fetch(SHEETS_URL + '?action=getPtwAttachmentFile&fileId=' + encodeURIComponent(att['Drive File ID']))
+    // Rev.108: the fetch itself gets an AbortController-backed timeout
+    // (a stalled connection otherwise never resolves or rejects), and
+    // the whole chain (fetch + pdf.js load + rasterize) gets its own
+    // outer ceiling so a huge/corrupt PDF that hangs the renderer
+    // can't block the Pack forever either. 45s is generous for even a
+    // large multi-page PDF on a slow connection.
+    var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var fetchTimer = controller ? setTimeout(function(){ controller.abort(); }, (window.__PTW_ANNEX_FETCH_TIMEOUT_MS || 30000)) : null;
+    var chain = fetch(SHEETS_URL + '?action=getPtwAttachmentFile&fileId=' + encodeURIComponent(att['Drive File ID']), controller ? { signal: controller.signal } : {})
       .then(function(r){ return r.json(); })
       .then(function(res){
+        if (fetchTimer) clearTimeout(fetchTimer);
         if (!res || res.status === 'error' || !res.dataBase64){
           return { fileName: att['File Name'], uploadedBy: att['Uploaded By'], uploadedDate: att['Uploaded Date'], viewUrl: att['View URL'], error: true, pages: [] };
         }
@@ -2083,8 +2154,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
             return { fileName: att['File Name'], uploadedBy: att['Uploaded By'], uploadedDate: att['Uploaded Date'], viewUrl: att['View URL'], error: false, pages: pages };
           });
         });
-      })
+      });
+    return withTimeout_(chain, (window.__PTW_ANNEX_OVERALL_TIMEOUT_MS || 45000), 'Loading "' + (att['File Name'] || 'attachment') + '" for the annex')
       .catch(function(){
+        if (fetchTimer) clearTimeout(fetchTimer);
         return { fileName: att['File Name'], uploadedBy: att['Uploaded By'], uploadedDate: att['Uploaded Date'], viewUrl: att['View URL'], error: true, pages: [] };
       });
   }
@@ -3566,6 +3639,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   }
   // Area Manager's approval — moves the permit on to the Controller,
   // the second and final sign-off, and emails the Controller.
+  // Rev.109 (Issam, voice walkthrough, 2026-12-02): the Area Manager's
+  // approval used to be a bare tap with no signature, unlike the
+  // Receiver's two signing stages. Now requires the same drawn-finger
+  // signature as everywhere else, stored as 'Area Manager Signature'
+  // alongside the existing 'Area Manager Approval Date'.
   function approveAreaManager(permitId){
     var rec = (function(){
       var reg = _cache['register'];
@@ -3574,29 +3652,39 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var row = reg.rows.find(function(r){ return String(r[idIdx]) === String(permitId); });
       return row ? recFromRow(reg.headers, row) : {};
     })();
-    // Rev.71 (Issam, voice, 2026-11-18) — full date AND time now,
-    // not just the date, so every approval on the printed permit shows
-    // exactly when it happened.
-    var today = new Date().toLocaleString();
-    var cfg = TABLES['register'];
-    postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: permitId}, {
-      'Status': 'Awaiting Safety Officer',
-      'Area Manager Approval Date': today
-    }).then(function(res){
-      if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
-      document.getElementById('ptw-modal-root').innerHTML = '';
-      reloadTabAndDashboard('register');
-      // Rev.65 — no single fixed Safety Officer any more (claim-based
-      // role), so every eligible Safety/HSE user is notified; Issuer +
-      // issuer's dept manager stay CC'd same as before.
-      var recipients = safetyOfficerNotifyRecipients_();
-      if (recipients.length){
-        var primary = recipients[0];
-        var cc = recipients.slice(1).map(function(r){ return r.email; })
-          .concat([lookupIssuerEmail(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
-        notifyPtwStage_(permitId, 'safetyOfficer', primary.email, primary.name, rec, cc);
-      }
-    }).catch(function(){ alert('Could not reach the server — check your connection.'); });
+    openSignaturePad_(
+      'Area Manager Signature — ' + permitId,
+      (rec['Unit Manager'] || 'Area Manager') + ' — please sign to confirm the conditions for this permit are in place.',
+      function(dataUrl){
+        // Rev.71 (Issam, voice, 2026-11-18) — full date AND time now,
+        // not just the date, so every approval on the printed permit
+        // shows exactly when it happened.
+        var today = new Date().toLocaleString();
+        var cfg = TABLES['register'];
+        postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: permitId}, {
+          'Status': 'Awaiting Safety Officer',
+          'Area Manager Approval Date': today,
+          'Area Manager Signature': dataUrl
+        }).then(function(res){
+          if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
+          document.getElementById('ptw-modal-root').innerHTML = '';
+          reloadTabAndDashboard('register');
+          // Rev.110 — the permit's Assigned Safety Officer alone is
+          // notified when one is named (Rev.65's broadcast-to-every-
+          // eligible-user is only the fallback for an older permit with
+          // nothing assigned); Issuer + issuer's dept manager stay CC'd
+          // either way.
+          var recipients = safetyOfficerNotifyRecipientsFor_(rec);
+          if (recipients.length){
+            var primary = recipients[0];
+            var cc = recipients.slice(1).map(function(r){ return r.email; })
+              .concat([lookupIssuerEmail(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
+            notifyPtwStage_(permitId, 'safetyOfficer', primary.email, primary.name, rec, cc);
+          }
+        }).catch(function(){ alert('Could not reach the server — check your connection.'); });
+      },
+      function(){ /* cancelled — stays Awaiting Area Manager */ }
+    );
   }
   // Safety Officer's approval — claim-based: any eligible Safety/HSE
   // user may approve, and whoever does is the one recorded on the
@@ -3609,8 +3697,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var idIdx = reg && reg.headers ? colIdx(reg.headers, 'Permit ID') : -1;
     var row = (idIdx >= 0) ? reg.rows.find(function(r){ return String(r[idIdx]) === String(permitId); }) : null;
     var rec = row ? recFromRow(reg.headers, row) : {};
-    if (!isCurrentUserEligibleSafetyOfficer_()){
-      alert('Only a Safety Officer (Safety/HSE role) can approve this stage.');
+    // Rev.110 — only the permit's own Assigned Safety Officer (or a
+    // superadmin) may act, once one is named; falls back to the old
+    // any-eligible-user check for a permit with none assigned.
+    if (!isAssignedSafetyOfficer_(rec)){
+      alert(rec['Assigned Safety Officer']
+        ? 'Only ' + rec['Assigned Safety Officer'] + ', the Safety Officer named on this permit, can approve this stage.'
+        : 'Only a Safety Officer (Safety/HSE role) can approve this stage.');
       return;
     }
     if (!rec['Toolbox Talk Attendees']){
@@ -3622,18 +3715,28 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       alert('This permit cannot be approved yet — the following checklists are not ready:\n\n- ' + waiting.join('\n- '));
       return;
     }
-    var today = new Date().toLocaleString();
-    var cfg = TABLES['register'];
-    postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: permitId}, {
-      'Status': 'Active',
-      'Safety Officer': currentUserDisplayName_(),
-      'Safety Officer Email': currentUserEmail_(),
-      'Safety Officer Approval Date': today
-    }).then(function(res){
-      if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
-      document.getElementById('ptw-modal-root').innerHTML = '';
-      reloadTabAndDashboard('register');
-    }).catch(function(){ alert('Could not reach the server — check your connection.'); });
+    // Rev.109 — same drawn-signature requirement as the Area Manager
+    // and Receiver stages, instead of a bare tap.
+    openSignaturePad_(
+      'Safety Officer Signature — ' + permitId,
+      (currentUserDisplayName_() || 'Safety Officer') + ' — please sign to confirm this permit is ready; work may start once signed.',
+      function(dataUrl){
+        var today = new Date().toLocaleString();
+        var cfg = TABLES['register'];
+        postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: permitId}, {
+          'Status': 'Active',
+          'Safety Officer': currentUserDisplayName_(),
+          'Safety Officer Email': currentUserEmail_(),
+          'Safety Officer Approval Date': today,
+          'Safety Officer Signature': dataUrl
+        }).then(function(res){
+          if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
+          document.getElementById('ptw-modal-root').innerHTML = '';
+          reloadTabAndDashboard('register');
+        }).catch(function(){ alert('Could not reach the server — check your connection.'); });
+      },
+      function(){ /* cancelled — stays Awaiting Safety Officer */ }
+    );
   }
   // Closing a finished job — the only way Status ever becomes Closed
   // now that it's no longer a typed field.
@@ -3715,6 +3818,26 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var rec = currentUserRecord_();
     return rec ? isSafetyUser_(rec) : false;
   }
+  // Rev.110 (Issam, voice walkthrough, 2026-12-02) — "the issuer pick[s]"
+  // one named Safety Officer at creation time, replacing the broadcast
+  // model above for any permit that actually has one named. A
+  // superadmin can still always act (same override as the broadcast
+  // check), and a permit with nothing in 'Assigned Safety Officer' —
+  // i.e. created before this feature existed — falls back to the old
+  // isCurrentUserEligibleSafetyOfficer_() so no pre-existing permit is
+  // ever left with nobody able to act on it.
+  function isAssignedSafetyOfficer_(rec){
+    var s = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
+    var u = (s && typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUserById) ? IMS_AUTH.getUserById(s.userId) : null;
+    var role = String((u && u.role) || (s && s.role) || '').toLowerCase();
+    if (/superadmin|admin/.test(role)) return true;
+    var assigned = String((rec && rec['Assigned Safety Officer']) || '').trim();
+    if (!assigned) return isCurrentUserEligibleSafetyOfficer_();
+    var myName = currentUserDisplayName_().trim().toLowerCase();
+    var myEmail = currentUserEmail_().trim().toLowerCase();
+    var assignedEmail = String((rec && rec['Assigned Safety Officer Email']) || '').trim().toLowerCase();
+    return (!!myName && myName === assigned.toLowerCase()) || (!!myEmail && !!assignedEmail && myEmail === assignedEmail);
+  }
   // Broadcast recipient list for the new Safety Officer stage — there's
   // no single fixed person to email the way the old named Controller
   // had, so every active user who passes the same isSafetyUser_
@@ -3725,6 +3848,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     return (_usersCache||[]).filter(isSafetyUser_).map(function(u){
       return { email: userEmail(u), name: userDisplayName(u) };
     }).filter(function(r){ return !!r.email; });
+  }
+  // Rev.110 (Issam, voice walkthrough, 2026-12-02) — "only that named
+  // person receives the stage email". A permit with an Assigned Safety
+  // Officer notifies that one person alone (as the sole/primary
+  // recipient — no broadcast CC to every other eligible Safety
+  // Officer); a permit with nothing in that field (created before this
+  // feature existed) still broadcasts to everyone eligible, same as
+  // before.
+  function safetyOfficerNotifyRecipientsFor_(rec){
+    var email = String((rec && rec['Assigned Safety Officer Email']) || '').trim();
+    if (email) return [{ email: email, name: (rec && rec['Assigned Safety Officer']) || '' }];
+    return safetyOfficerNotifyRecipients_();
   }
   // Rev.65 (Issam, voice, 2026-12-02) — closing is now a proper
   // three-stage ladder, same shape as mobile already used (unifying
@@ -3775,7 +3910,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + '\n\nThe signature was NOT saved — please try again.'); return; }
           document.getElementById('ptw-modal-root').innerHTML = '';
           reloadTabAndDashboard('register');
-          var recipients = safetyOfficerNotifyRecipients_();
+          // Rev.110 — same Assigned-Safety-Officer-first targeting as
+          // the start-of-permit stage above.
+          var recipients = safetyOfficerNotifyRecipientsFor_(rec);
           if (recipients.length){
             var primary = recipients[0];
             var cc = recipients.slice(1).map(function(r){ return r.email; })
@@ -3793,51 +3930,66 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   // start (Issam: recorded at BOTH the start and the closure, and they
   // may not be the same person).
   function approveClosureSafetyOfficer_(permitId){
-    if (!isCurrentUserEligibleSafetyOfficer_()){
-      alert('Only a Safety Officer (Safety/HSE role) can give the final closure approval.');
-      return;
-    }
     var reg = _cache['register'];
     var idIdx = reg && reg.headers ? colIdx(reg.headers, 'Permit ID') : -1;
     var row = (idIdx >= 0) ? reg.rows.find(function(r){ return String(r[idIdx]) === String(permitId); }) : null;
     var rec = row ? recFromRow(reg.headers, row) : {};
+    // Rev.110 — only the permit's own Assigned Safety Officer (or a
+    // superadmin) may act, once one is named; falls back to the old
+    // any-eligible-user check for a permit with none assigned.
+    if (!isAssignedSafetyOfficer_(rec)){
+      alert(rec['Assigned Safety Officer']
+        ? 'Only ' + rec['Assigned Safety Officer'] + ', the Safety Officer named on this permit, can give the final closure approval.'
+        : 'Only a Safety Officer (Safety/HSE role) can give the final closure approval.');
+      return;
+    }
     // Rev.71 (Issam, voice, 2026-11-18) — full date AND time now,
     // not just the date, so every approval on the printed permit shows
     // exactly when it happened.
-    var today = new Date().toLocaleString();
-    var cfg = TABLES['register'];
-    postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: permitId}, {
-      'Status': 'Closed',
-      'Closed By': currentUsername(),
-      'Closed Date': today,
-      'Closure Safety Officer': currentUserDisplayName_(),
-      'Closure Safety Officer Email': currentUserEmail_()
-    }).then(function(res){
-      if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
-      document.getElementById('ptw-modal-root').innerHTML = '';
-      reloadTabAndDashboard('register');
-      // Rev.64 (Issam, voice, 2026-11-17) — the closed notice now
-      // always reaches Area Manager and Permit Issuer, each one is
-      // expected to have an email on file (missingEmailWarningHtml_
-      // flags it on the permit if one doesn't), but if any single one
-      // is missing the other two still get the notice; whichever has
-      // an email becomes the primary recipient, the rest are CC'd.
-      var issuerEmail = lookupIssuerEmail(rec['Permit Issuer - Name']);
-      // Rev.67 — the issuer's own department manager is now also in
-      // this list, same reasoning as the areaManager/safetyOfficer stage
-      // emails above: kept aware of their own staff's permits, even
-      // though they aren't the approver for the work area itself.
-      var closedRecipients = [
-        { email: rec['Unit Manager Email'], name: rec['Unit Manager'] },
-        { email: issuerEmail, name: issuerDisplayNameFromField_(rec['Permit Issuer - Name']) },
-        { email: lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name']), name: '' }
-      ].filter(function(r){ return !!r.email; });
-      if (closedRecipients.length){
-        var primary = closedRecipients[0];
-        var ccEmails = closedRecipients.slice(1).map(function(r){ return r.email; });
-        notifyPtwStage_(permitId, 'closed', primary.email, primary.name, rec, ccEmails);
-      }
-    }).catch(function(){ alert('Could not reach the server — check your connection.'); });
+    // Rev.109 — same drawn-signature requirement as every other
+    // approval stage, instead of a bare tap.
+    openSignaturePad_(
+      'Safety Officer Closure Signature — ' + permitId,
+      (currentUserDisplayName_() || 'Safety Officer') + ' — please sign to confirm the receiver has signed and this permit is closed for good.',
+      function(dataUrl){
+        var today = new Date().toLocaleString();
+        var cfg = TABLES['register'];
+        postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: permitId}, {
+          'Status': 'Closed',
+          'Closed By': currentUsername(),
+          'Closed Date': today,
+          'Closure Safety Officer': currentUserDisplayName_(),
+          'Closure Safety Officer Email': currentUserEmail_(),
+          'Closure Safety Officer Signature': dataUrl
+        }).then(function(res){
+          if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
+          document.getElementById('ptw-modal-root').innerHTML = '';
+          reloadTabAndDashboard('register');
+          // Rev.64 (Issam, voice, 2026-11-17) — the closed notice now
+          // always reaches Area Manager and Permit Issuer, each one is
+          // expected to have an email on file (missingEmailWarningHtml_
+          // flags it on the permit if one doesn't), but if any single one
+          // is missing the other two still get the notice; whichever has
+          // an email becomes the primary recipient, the rest are CC'd.
+          var issuerEmail = lookupIssuerEmail(rec['Permit Issuer - Name']);
+          // Rev.67 — the issuer's own department manager is now also in
+          // this list, same reasoning as the areaManager/safetyOfficer stage
+          // emails above: kept aware of their own staff's permits, even
+          // though they aren't the approver for the work area itself.
+          var closedRecipients = [
+            { email: rec['Unit Manager Email'], name: rec['Unit Manager'] },
+            { email: issuerEmail, name: issuerDisplayNameFromField_(rec['Permit Issuer - Name']) },
+            { email: lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name']), name: '' }
+          ].filter(function(r){ return !!r.email; });
+          if (closedRecipients.length){
+            var primary = closedRecipients[0];
+            var ccEmails = closedRecipients.slice(1).map(function(r){ return r.email; });
+            notifyPtwStage_(permitId, 'closed', primary.email, primary.name, rec, ccEmails);
+          }
+        }).catch(function(){ alert('Could not reach the server — check your connection.'); });
+      },
+      function(){ /* cancelled — stays Awaiting Safety Officer Closure */ }
+    );
   }
   // Renders the approval ladder inside the Edit modal — the one place
   // Status is now shown and moved, since it's no longer a typed field
@@ -4476,6 +4628,22 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         return '<div class="ptw-field"><label>'+f+' <span style="font-weight:400;text-transform:none;letter-spacing:0;opacity:.65">('+roleHint+')</span></label>'
           + '<select id="'+selId+'" data-field="'+f+'" data-emailfield="'+emailFieldName+'">' + userOptionsHtml_(roleFilterFn, v) + '</select>'
           + '<input type="hidden" data-field="'+emailFieldName+'" id="'+selId+'-email" value="'+String(resolvedEmail).replace(/"/g,'&quot;')+'">'
+          + '</div>';
+      }
+
+      // Rev.110 (Issam, voice walkthrough, 2026-12-02) — "the issuer
+      // pick[s]" the Safety Officer, same picked-from-User-Register
+      // pattern as Unit Manager above, filtered to isSafetyUser_
+      // instead of isManagerUser_.
+      if (f === 'Assigned Safety Officer'){
+        var roleFilterFn2 = isSafetyUser_;
+        var emailFieldName2 = f + ' Email';
+        var storedEmail2 = (initialValues && initialValues[emailFieldName2]) ? initialValues[emailFieldName2] : '';
+        var resolvedEmail2 = emailForSelectedUser_(roleFilterFn2, v, storedEmail2);
+        var selId2 = 'ptw-sel-' + fi;
+        return '<div class="ptw-field"><label>'+f+' <span style="font-weight:400;text-transform:none;letter-spacing:0;opacity:.65">(the only person who can approve the Safety Officer stages on this permit)</span></label>'
+          + '<select id="'+selId2+'" data-field="'+f+'" data-emailfield="'+emailFieldName2+'">' + userOptionsHtml_(roleFilterFn2, v) + '</select>'
+          + '<input type="hidden" data-field="'+emailFieldName2+'" id="'+selId2+'-email" value="'+String(resolvedEmail2).replace(/"/g,'&quot;')+'">'
           + '</div>';
       }
 
