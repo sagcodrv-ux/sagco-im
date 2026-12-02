@@ -297,6 +297,23 @@
       cb();
     });
   }
+  // Rev.110 (Issam, voice walkthrough, 2026-12-02) — "the issuer
+  // pick[s]" one named Safety Officer at creation time, replacing the
+  // broadcast/claim-based model above for any permit that actually has
+  // one named. A superadmin can still always act, and a permit with
+  // nothing in 'Assigned Safety Officer' (created before this feature
+  // existed) falls back to the old _amEligibleSafetyOfficer check, so
+  // no pre-existing permit is ever left with nobody able to act on it.
+  function isAssignedSafetyOfficerForPermit_(rec){
+    if (_amSuperAdmin) return true;
+    var assigned = String((rec && rec['Assigned Safety Officer']) || '').trim();
+    if (!assigned) return !!_amEligibleSafetyOfficer;
+    if (namesMatch(assigned, _me)) return true;
+    var assignedEmail = String((rec && rec['Assigned Safety Officer Email']) || '').trim().toLowerCase();
+    var myRec2 = myUserRecord_();
+    var myEmail = myRec2 ? String(myRec2.email||'').trim().toLowerCase() : '';
+    return !!assignedEmail && !!myEmail && assignedEmail === myEmail;
+  }
   // Rev.107 — all active attachment rows for one permit, as plain
   // objects keyed by header name (same shape recFromRow_-style helpers
   // elsewhere here already produce).
@@ -858,21 +875,35 @@
       }).catch(function(){ alert('Could not reach the server — check your connection.'); btn.disabled = false; btn.textContent = confirmLabel; });
     };
   }
+  // Rev.109 (Issam, voice walkthrough, 2026-12-02): this used to be a
+  // bare tap-confirm (openSimpleApprovalModal_), unlike the Receiver's
+  // drawn signature. Now requires the same finger signature as every
+  // other approval, mirroring openReceiverSignModal_'s pattern.
   function openAreaManagerModal_(permitId, rec){
-    openSimpleApprovalModal_(permitId, 'Approve as Area Manager — ' + permitId,
-      'Confirms the conditions for this permit are in place and sends it on to the Safety Officer.',
-      'Approve', extendPayload_({ 'Status':'Awaiting Safety Officer', 'Area Manager Approval Date': new Date().toLocaleString() }, onBehalfPayload_(rec, 'manager', 'Area Manager Approval')),
-      function(){
-        // Rev.81 — broadcast to every eligible Safety Officer, same as
-        // ptw-register.html's own approveAreaManager.
-        var recipients = safetyOfficerNotifyRecipients_();
-        if (recipients.length){
-          var primary = recipients[0];
-          var cc = recipients.slice(1).map(function(r){ return r.email; })
-            .concat([lookupIssuerEmail_(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
-          notifyPtwStage_(permitId, 'safetyOfficer', primary.email, primary.name, rec, cc);
-        }
-      });
+    openSignaturePad_(
+      'Area Manager Signature — ' + permitId,
+      (rec['Unit Manager']||'Area Manager') + ' — please sign to confirm the conditions for this permit are in place.',
+      function(dataUrl){
+        postJSON('update', {tab:REG_TAB, idCol:REG_ID, id:permitId}, extendPayload_({
+          'Status':'Awaiting Safety Officer', 'Area Manager Approval Date': new Date().toLocaleString(),
+          'Area Manager Signature': dataUrl
+        }, onBehalfPayload_(rec, 'manager', 'Area Manager Approval'))).then(function(res){
+          if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + '\n\nThe signature was NOT saved — please try again.'); return; }
+          afterApprovalSaved_();
+          // Rev.110 — the permit's Assigned Safety Officer alone is
+          // notified when one is named (Rev.81's broadcast is only the
+          // fallback for an older permit with nothing assigned).
+          var recipients = safetyOfficerNotifyRecipientsFor_(rec);
+          if (recipients.length){
+            var primary = recipients[0];
+            var cc = recipients.slice(1).map(function(r){ return r.email; })
+              .concat([lookupIssuerEmail_(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
+            notifyPtwStage_(permitId, 'safetyOfficer', primary.email, primary.name, rec, cc);
+          }
+        }).catch(function(){ alert('Could not reach the server — the signature was not saved. Try again.'); });
+      },
+      function(){ /* cancelled — stays Awaiting Area Manager */ }
+    );
   }
   // Rev.65 (Issam, voice, 2026-12-02) — the Safety Officer's final
   // start-approval: claim-based (any eligible Safety/HSE user, see
@@ -892,10 +923,23 @@
       return;
     }
     var my = myUserRecord_();
-    openSimpleApprovalModal_(permitId, 'Approve as Safety Officer — ' + permitId,
-      'Confirms this permit is ready and makes it Active — work may start.',
-      'Approve', { 'Status':'Active', 'Safety Officer Approval Date': new Date().toLocaleString(),
-        'Safety Officer': _me, 'Safety Officer Email': my ? my.email : '' });
+    // Rev.109 — same drawn-signature requirement as every other stage,
+    // instead of a bare tap.
+    openSignaturePad_(
+      'Safety Officer Signature — ' + permitId,
+      (_me||'Safety Officer') + ' — please sign to confirm this permit is ready; work may start once signed.',
+      function(dataUrl){
+        postJSON('update', {tab:REG_TAB, idCol:REG_ID, id:permitId}, {
+          'Status':'Active', 'Safety Officer Approval Date': new Date().toLocaleString(),
+          'Safety Officer': _me, 'Safety Officer Email': my ? my.email : '',
+          'Safety Officer Signature': dataUrl
+        }).then(function(res){
+          if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + '\n\nThe signature was NOT saved — please try again.'); return; }
+          afterApprovalSaved_();
+        }).catch(function(){ alert('Could not reach the server — the signature was not saved. Try again.'); });
+      },
+      function(){ /* cancelled — stays Awaiting Safety Officer */ }
+    );
   }
   // 5a. Close Permit — the issuer (or another authorized issuer)
   // starts the closing process. Mirrors ptw-register.html's own
@@ -943,10 +987,9 @@
         }, onBehalfPayload_(rec, 'receiver', 'Receiver Closing Signature'))).then(function(res){
           if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + '\n\nThe signature was NOT saved — please try again.'); return; }
           afterApprovalSaved_();
-          // Rev.81 — broadcast to every eligible Safety Officer for the
-          // final closure approval, same as ptw-register.html's own
-          // promptReceiverClosingSignature_.
-          var recipients = safetyOfficerNotifyRecipients_();
+          // Rev.110 — same Assigned-Safety-Officer-first targeting as
+          // the start-of-permit stage above.
+          var recipients = safetyOfficerNotifyRecipientsFor_(rec);
           if (recipients.length){
             var primary = recipients[0];
             var cc = recipients.slice(1).map(function(r){ return r.email; })
@@ -967,26 +1010,37 @@
   function openSafetyOfficerCloseApproveModal_(permitId, rec){
     var s = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
     var my = myUserRecord_();
-    openSimpleApprovalModal_(permitId, 'Approve Closure — ' + permitId,
-      'Confirms the receiver has signed and closes this permit for good.',
-      'Approve & Close', { 'Status':'Closed', 'Closed By': (s && s.username) || 'unknown', 'Closed Date': new Date().toLocaleString(),
-        'Closure Safety Officer': _me, 'Closure Safety Officer Email': my ? my.email : '' },
-      function(){
-        // Rev.81 — final "Closed" notice to the Area Manager, Issuer
-        // and Issuer's department manager, same recipients/priority as
-        // ptw-register.html's own approveClosureSafetyOfficer_.
-        var issuerEmail = lookupIssuerEmail_(rec['Permit Issuer - Name']);
-        var closedRecipients = [
-          { email: rec['Unit Manager Email'], name: rec['Unit Manager'] },
-          { email: issuerEmail, name: issuerDisplayNameFromField_(rec['Permit Issuer - Name']) },
-          { email: lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name']), name: '' }
-        ].filter(function(r){ return !!r.email; });
-        if (closedRecipients.length){
-          var primary = closedRecipients[0];
-          var ccEmails = closedRecipients.slice(1).map(function(r){ return r.email; });
-          notifyPtwStage_(permitId, 'closed', primary.email, primary.name, rec, ccEmails);
-        }
-      });
+    // Rev.109 — same drawn-signature requirement as every other stage,
+    // instead of a bare tap.
+    openSignaturePad_(
+      'Safety Officer Closure Signature — ' + permitId,
+      (_me||'Safety Officer') + ' — please sign to confirm the receiver has signed and this permit is closed for good.',
+      function(dataUrl){
+        postJSON('update', {tab:REG_TAB, idCol:REG_ID, id:permitId}, {
+          'Status':'Closed', 'Closed By': (s && s.username) || 'unknown', 'Closed Date': new Date().toLocaleString(),
+          'Closure Safety Officer': _me, 'Closure Safety Officer Email': my ? my.email : '',
+          'Closure Safety Officer Signature': dataUrl
+        }).then(function(res){
+          if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + '\n\nThe signature was NOT saved — please try again.'); return; }
+          afterApprovalSaved_();
+          // Rev.81 — final "Closed" notice to the Area Manager, Issuer
+          // and Issuer's department manager, same recipients/priority as
+          // ptw-register.html's own approveClosureSafetyOfficer_.
+          var issuerEmail = lookupIssuerEmail_(rec['Permit Issuer - Name']);
+          var closedRecipients = [
+            { email: rec['Unit Manager Email'], name: rec['Unit Manager'] },
+            { email: issuerEmail, name: issuerDisplayNameFromField_(rec['Permit Issuer - Name']) },
+            { email: lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name']), name: '' }
+          ].filter(function(r){ return !!r.email; });
+          if (closedRecipients.length){
+            var primary = closedRecipients[0];
+            var ccEmails = closedRecipients.slice(1).map(function(r){ return r.email; });
+            notifyPtwStage_(permitId, 'closed', primary.email, primary.name, rec, ccEmails);
+          }
+        }).catch(function(){ alert('Could not reach the server — the signature was not saved. Try again.'); });
+      },
+      function(){ /* cancelled — stays Awaiting Safety Officer Closure */ }
+    );
   }
 
   // Same multi-word AND search + date normalisation as
@@ -1015,9 +1069,11 @@
     return regRecords().filter(function(rec){
       var status = String(rec['Status']||'').trim();
       if (status === 'Awaiting Area Manager') return namesMatch(rec['Unit Manager'], _me) || String(rec['Unit Manager']||'').trim().toLowerCase() === _me.toLowerCase();
-      // Rev.65 — claim-based: ANY eligible Safety Officer sees it as
-      // awaiting their approval, not just one named person.
-      if (status === 'Awaiting Safety Officer' || status === 'Awaiting Safety Officer Closure') return !!_amEligibleSafetyOfficer;
+      // Rev.110 — only the permit's own Assigned Safety Officer sees it
+      // as awaiting their approval, once one is named (falls back to
+      // the old any-eligible-user claim for an older permit with none
+      // assigned).
+      if (status === 'Awaiting Safety Officer' || status === 'Awaiting Safety Officer Closure') return isAssignedSafetyOfficerForPermit_(rec);
       return false;
     }).sort(function(a,b){ return String(b['Permit ID']||'').localeCompare(String(a['Permit ID']||'')); });
   }
@@ -1031,7 +1087,12 @@
     // Rev.101 (Issam, voice, 2026-11-23) — closing is now its own
     // three-step ladder: the issuer initiates it, the receiver signs,
     // then a Safety Officer approves and the permit is actually Closed.
-    'Awaiting Closing Signature': ['pm-b-amber','Awaiting Closing Signature'],
+    // Rev.109 (Issam, voice walkthrough, 2026-12-02) — "the status
+    // should explicitly name who must act next"; this badge used to
+    // just repeat the raw status name with no role in it. Matches
+    // ptw-register.html's own "Awaiting Receiver Signature (Closing)"
+    // heading for this same stage.
+    'Awaiting Closing Signature': ['pm-b-amber','Awaiting Receiver Signature (Closing)'],
     'Awaiting Safety Officer Closure': ['pm-b-blue','Awaiting Safety Officer Closure'],
     'Closed': ['pm-b-grey','Closed'],
     'Cancelled': ['pm-b-red','Cancelled'],
@@ -1083,7 +1144,10 @@
     // computed once per load in loadAll) may act here, not just one
     // name fixed on the permit. Covers both the start-of-permit stage
     // and the closure-approval stage.
-    if ((status === 'Awaiting Safety Officer' || status === 'Awaiting Safety Officer Closure') && _amEligibleSafetyOfficer) return 'safetyOfficer';
+    // Rev.110 — restricted to the permit's own Assigned Safety Officer
+    // when one is named (falls back to the old any-eligible-user claim
+    // for a permit with none assigned).
+    if ((status === 'Awaiting Safety Officer' || status === 'Awaiting Safety Officer Closure') && isAssignedSafetyOfficerForPermit_(rec)) return 'safetyOfficer';
     // Rev.102 (Issam, voice, 2026-11-23) — a super admin gets full
     // access at every stage: wherever a specific role (receiver,
     // manager) would unlock the next mobile form, a super admin gets
@@ -1138,7 +1202,9 @@
     if ((role === 'issuer' || role === 'other-issuer') && status === 'Active') return 'Close Permit';
     if (role === 'receiver'){
       if (status === 'Awaiting Receiver Signature') return 'Sign as Receiver';
-      if (status === 'Awaiting Closing Signature') return 'Sign Closing';
+      // Rev.109 (Issam, voice walkthrough, 2026-12-02) — named the role
+      // explicitly instead of the bare, unlabelled "Sign Closing".
+      if (status === 'Awaiting Closing Signature') return 'Receiver Closing Signature';
     }
     if (status === 'Waiting') return 'Open Checklist';
     return 'Open Permit';
@@ -1328,6 +1394,7 @@
     area:'', location:'', workInvolved:'', heightAccessMethod:'', description:'',
     projectName:'', contractingCompany:'',
     issuer:'', receiver:'', unitManager:'', unitManagerEmail:'',
+    safetyOfficer:'', safetyOfficerEmail:'', // Rev.110 — issuer's named Safety Officer pick
     // Rev.93 — one ticked-labels array and one "Others:" detail string
     // per checkbox-group field, keyed by the exact sheet column name
     // so createPermit() can join and write them straight through.
@@ -1521,6 +1588,16 @@
     });
     return out;
   }
+  // Rev.110 (Issam, voice walkthrough, 2026-12-02) — "only that named
+  // person receives the stage email". Mirrors ptw-register.html's own
+  // safetyOfficerNotifyRecipientsFor_ exactly: the permit's Assigned
+  // Safety Officer alone when one is named, falling back to the old
+  // broadcast-to-everyone-eligible for a permit with none assigned.
+  function safetyOfficerNotifyRecipientsFor_(rec){
+    var email = String((rec && rec['Assigned Safety Officer Email']) || '').trim();
+    if (email) return [{ email: email, name: (rec && rec['Assigned Safety Officer']) || '' }];
+    return safetyOfficerNotifyRecipients_();
+  }
   // Fire-and-forget notification for one approval-chain step —
   // identical action/payload to ptw-register.html's own
   // notifyPtwStage_, so the same Apps Script mail handler serves both
@@ -1633,6 +1710,11 @@
       + '<div class="pm-field"><label>Permit Receiver (name) <span style="color:var(--pdw-red)">*</span></label><input id="pm-f-receiver" list="pm-dl-receiver" value="' + esc(_new.receiver) + '" placeholder="Full name"></div>'
       + buildDatalist_('pm-dl-receiver', 'Permit Receiver - Name')
       + '<div class="pm-field"><label>Unit / Area Manager <span style="color:var(--pdw-red)">*</span></label><select id="pm-f-um">' + roleOptionsHtml(isManager, _new.unitManager) + '</select></div>'
+      // Rev.110 (Issam, voice walkthrough, 2026-12-02) — "the issuer
+      // pick[s]" one named Safety Officer at creation time, replacing
+      // the old claim-based-only model; only this person gets the
+      // stage emails and can approve (see isAssignedSafetyOfficer_).
+      + '<div class="pm-field"><label>Safety Officer <span style="color:var(--pdw-red)">*</span></label><select id="pm-f-so">' + roleOptionsHtml(isSafety, _new.safetyOfficer) + '</select></div>'
       + '<div class="pm-err" id="pm-err2">Please fill in every required field above.</div>'
       + '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="PM.backFromStep2()">← Back</button><button type="button" class="pm-btn-next" onclick="PM.toStep3()">Review →</button></div>';
   }
@@ -1653,6 +1735,10 @@
     var umSel = document.getElementById('pm-f-um');
     _new.unitManager = umSel.value;
     _new.unitManagerEmail = umSel.selectedOptions[0] ? umSel.selectedOptions[0].getAttribute('data-email') : '';
+    // Rev.110 — the issuer's named Safety Officer pick.
+    var soSel = document.getElementById('pm-f-so');
+    _new.safetyOfficer = soSel.value;
+    _new.safetyOfficerEmail = soSel.selectedOptions[0] ? soSel.selectedOptions[0].getAttribute('data-email') : '';
   }
   function renderNew3(){
     var rows = [
@@ -1670,7 +1756,7 @@
     });
     rows = rows.concat([
       ['Issuer', _new.issuer], ['Receiver', _new.receiver],
-      ['Unit Manager', _new.unitManager]
+      ['Unit Manager', _new.unitManager], ['Safety Officer', _new.safetyOfficer]
     ]);
     root.innerHTML = header() + '<button type="button" class="pm-back" onclick="PM.backToPeople()">← Back</button>'
       + dots(4)
@@ -1809,7 +1895,7 @@
     backToPeople: function(){ renderNew2(); },
     toStep3: function(){
       captureStep2Values_();
-      if (!_new.issuer || !_new.receiver || !_new.unitManager){ document.getElementById('pm-err2').style.display = 'block'; return; }
+      if (!_new.issuer || !_new.receiver || !_new.unitManager || !_new.safetyOfficer){ document.getElementById('pm-err2').style.display = 'block'; return; }
       renderNew3();
     },
     backFromStep2: function(){
@@ -1846,6 +1932,8 @@
         'Permit Receiver - Name': _new.receiver,
         'Unit Manager': _new.unitManager,
         'Unit Manager Email': _new.unitManagerEmail,
+        'Assigned Safety Officer': _new.safetyOfficer,
+        'Assigned Safety Officer Email': _new.safetyOfficerEmail,
         'Permit Valid From': toDatetimeLocalValue(now),
         'Permit Valid To': toDatetimeLocalValue(validTo),
         'Status': 'Awaiting Receiver Signature',
