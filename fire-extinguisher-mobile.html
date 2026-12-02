@@ -297,6 +297,16 @@
   // QR button), not by typing/tapping it in. Carried into goInspect()
   // so Monthly Inspection from that record is marked 'Scanned' too.
   var _recordOpenedViaScan = false;
+  // Rev.117 (Issam, voice, 2026-12-01) — quick on-phone Action form
+  // shown after Close Round instead of opening the full
+  // action-register.html wizard: owner picked from the live user
+  // directory, due date defaults to +7 days. _userDirectory is
+  // {name, email}[] loaded once per session from the 'users' tab,
+  // same fallback to IMS_AUTH.getUsers() capa-wizard.js's own
+  // loadUserDirectory() uses. _quickAction holds the in-progress form.
+  var _userDirectory = null;
+  var _quickAction = null;
+  var _actionSaving = false;
 
   function esc(v){
     return String(v == null ? '' : v)
@@ -393,6 +403,30 @@
     var a = getActiveRound(register);
     return a ? a.roundId : '';
   }
+  // Rev.117 (Issam, voice, 2026-12-01) — the banner showed the round ID
+  // and who started it, but never a units-checked/open-findings count,
+  // unlike the desktop's own round banner (renderRoundArea()) — so a
+  // saved inspection never visibly changed it. Counts from whatever is
+  // already in _cache.inspection (refreshed on load and after every
+  // saved inspection), same 'Open'/'Escalated' = defective rule
+  // closeInspectionRound() uses for its own confirm summary.
+  function getRoundCounts(roundId){
+    var data = _cache.inspection;
+    if (!data || !data.headers || !data.rows) return { total: 0, ok: 0, open: 0 };
+    var ridIdx = colIdx(data.headers, 'Round ID'), findIdx = colIdx(data.headers, 'Finding Status'),
+        statIdx = colIdx(data.headers, 'Record Status');
+    var rows = data.rows.filter(function(r){
+      if (statIdx > -1 && String(r[statIdx] || '').trim().toLowerCase() === 'removed') return false;
+      return ridIdx > -1 && String(r[ridIdx] || '').trim() === roundId;
+    });
+    var total = rows.length;
+    var openCount = rows.filter(function(r){
+      if (findIdx < 0) return false;
+      var v = String(r[findIdx] || '').trim();
+      return v === 'Open' || v === 'Escalated';
+    }).length;
+    return { total: total, ok: total - openCount, open: openCount };
+  }
   function roundBannerHtml(){
     if (!_canEdit) return '';
     var active = getActiveRound('Inspection');
@@ -401,8 +435,11 @@
         '<button type="button" class="fe-action-btn" style="width:100%" onclick="FEM.startInspectionRound(this)">' +
         '<span class="ic">▶</span><span class="lb">Start Monthly Round</span></button></div>';
     }
+    var c = getRoundCounts(active.roundId);
     return '<div class="fe-round-banner"><div class="fe-round-title">Round ' + esc(active.roundId) + ' — in progress</div>' +
       '<div class="fe-round-sub">Started ' + esc(active.startedDate || '') + ' by ' + esc(active.startedBy || 'you') + '</div>' +
+      '<div class="fe-round-sub">' + c.total + ' unit' + (c.total === 1 ? '' : 's') + ' checked so far (' +
+      c.ok + ' OK, ' + c.open + ' open finding' + (c.open === 1 ? '' : 's') + ')</div>' +
       '<button type="button" class="fe-action-btn" style="width:100%" id="fe-round-close-btn" onclick="FEM.closeInspectionRound(this)">' +
       '<span class="ic">⏹</span><span class="lb">Close Round</span></button></div>';
   }
@@ -520,20 +557,27 @@
           if (btnEl){ btnEl.disabled = false; btnEl.textContent = 'Close Round'; }
           return Promise.reject('handled');
         }
-        if (openRows.length){
-          var ctx = {
-            roundId: active.roundId,
-            description: 'Inspection Round ' + active.roundId + ' (' + total + ' units checked, ' +
-              openRows.length + ' with findings):\n' + openRows.map(findingLine).join('\n'),
-            date: todayStr()
-          };
-          try { sessionStorage.setItem('incomingFireExtinguisherRoundContext', JSON.stringify(ctx)); } catch(e){ /* not fatal */ }
-          window.open('action-register.html?fromFireExtinguisherRound=' + encodeURIComponent(active.roundId) + '&lane=ACT', '_blank');
-        }
-        return fetchTab('fe_rounds');
-      }).then(function(rdata){
-        if (rdata) _cache.rounds = rdata;
-        render();
+        // Rev.117 (Issam, voice, 2026-12-01) — instead of jumping to
+        // the full action-register.html wizard, hand off to a small
+        // on-phone quick-action form (owner from the user list, due
+        // date defaults +7 days). Description text and roundId are
+        // identical to what the old hand-off context carried, so the
+        // full wizard's own fromFireExtinguisherRound hand-off still
+        // works unchanged if reached some other way (e.g. desktop).
+        var ctx = openRows.length ? {
+          roundId: active.roundId,
+          description: 'Inspection Round ' + active.roundId + ' (' + total + ' units checked, ' +
+            openRows.length + ' with findings):\n' + openRows.map(findingLine).join('\n')
+        } : null;
+        return fetchTab('fe_rounds').then(function(rdata){
+          if (rdata) _cache.rounds = rdata;
+          if (!ctx){ render(); return; }
+          loadUserDirectory(function(){
+            _quickAction = { roundId: ctx.roundId, description: ctx.description, dueDate: plusDaysStr(7), ownerIdx: -1 };
+            _view = 'quick_action';
+            render();
+          });
+        });
       }).catch(function(err){
         if (err !== 'handled') alert('Could not close the round — check your connection.');
       });
@@ -562,6 +606,49 @@
     return full + numStr;
   }
   function todayStr(){ return new Date().toISOString().slice(0, 10); }
+  function plusDaysStr(n){
+    var d = new Date();
+    d.setDate(d.getDate() + n);
+    return d.toISOString().slice(0, 10);
+  }
+  // Rev.117 — same live 'users' tab + IMS_AUTH.getUsers() fallback as
+  // capa-wizard.js's loadUserDirectory(), trimmed to {name, email}.
+  function loadUserDirectory(cb){
+    if (_userDirectory){ cb(); return; }
+    fetchTab('users').then(function(data){
+      var nameIdx = colIdx(data.headers, 'Full Name'), emailIdx = colIdx(data.headers, 'Email'),
+          statIdx = colIdx(data.headers, 'Account Status');
+      _userDirectory = (data.rows || [])
+        .filter(function(r){ return statIdx < 0 || String(r[statIdx] || '').toLowerCase() === 'active'; })
+        .map(function(r){ return { name: nameIdx > -1 ? (r[nameIdx] || '') : '', email: emailIdx > -1 ? (r[emailIdx] || '') : '' }; })
+        .filter(function(u){ return u.name && u.email; });
+      if (!_userDirectory.length && window.IMS_AUTH && IMS_AUTH.getUsers){
+        _userDirectory = IMS_AUTH.getUsers()
+          .filter(function(u){ return u.status === 'Active' && u.email; })
+          .map(function(u){ return { name: u.name, email: u.email }; });
+      }
+      cb();
+    });
+  }
+  // Rev.117 — same prefix-scoped next-ID scheme as capa-wizard.js's
+  // nextId(cb, 'ACT'): reads the live 'capa' tab fresh (never the
+  // mobile page's own cache, which doesn't carry this tab) so two
+  // people raising an Action at the same moment don't collide.
+  function nextActionId(cb){
+    var year = String(new Date().getFullYear());
+    fetchTab('capa').then(function(data){
+      var idIdx = colIdx(data.headers, 'CAPA ID');
+      var max = 0;
+      (data.rows || []).forEach(function(r){
+        var v = idIdx > -1 ? String(r[idIdx] || '') : '';
+        var m = v.match(new RegExp('^ACT-' + year + '-(\\d+)$'));
+        if (m) max = Math.max(max, parseInt(m[1], 10));
+      });
+      var numStr = String(max + 1);
+      while (numStr.length < 3) numStr = '0' + numStr;
+      cb('ACT-' + year + '-' + numStr);
+    });
+  }
   function rowObj(headers, row){
     var o = {};
     headers.forEach(function(h, i){
@@ -708,9 +795,9 @@
       shown.forEach(function(u){ html += unitCardHtml(u); });
       if (results.length > shown.length) html += '<div class="fe-more">+ ' + (results.length - shown.length) + ' more — refine your search</div>';
     }
-    if (_canEdit){
-      html += '<div style="text-align:center;margin-top:18px"><a class="pm-full-link" href="fire-extinguisher-qr-labels.html">🏷️ Print QR Labels</a></div>';
-    }
+    // Rev.117 (Issam, voice, 2026-12-01) — Print QR Labels hidden on
+    // the phone page; printing is a desktop task. Still on the classic
+    // desktop page (fire-extinguisher-log.html) unchanged.
     root.innerHTML = html;
     var inp = document.getElementById('fe-search-input');
     inp.focus();
@@ -1890,6 +1977,96 @@
     });
   }
 
+  /* ── Quick Action form (Rev.117) ──────────────────────────────────── */
+  function renderQuickAction(){
+    var qa = _quickAction;
+    var html = '<div class="pm-header"><div><h1>Raise Action</h1><div class="pm-sub">Round ' + esc(qa.roundId) + '</div></div></div>';
+    html += '<div class="pm-field"><label>Finding(s)</label><textarea rows="4" readonly style="opacity:.8">' + esc(qa.description) + '</textarea></div>';
+    html += '<div class="pm-field"><label>Owner</label><select id="fe-qa-owner" onchange="FEM.setQuickActionOwner(this.selectedIndex - 1)">'
+      + '<option value="">Select an owner…</option>'
+      + (_userDirectory || []).map(function(u, i){
+          return '<option value="' + i + '"' + (qa.ownerIdx === i ? ' selected' : '') + '>' + esc(u.name) + '</option>';
+        }).join('')
+      + '</select></div>';
+    html += '<div class="pm-field"><label>Due Date</label><input type="date" id="fe-qa-due" value="' + esc(qa.dueDate) + '" onchange="FEM.setQuickActionDueDate(this.value)"></div>';
+    html += '<div class="pm-err" id="fe-qa-err"></div>';
+    html += '<div class="pm-step-nav">'
+      + '<button type="button" class="pm-btn-next" id="fe-qa-save-btn" onclick="FEM.saveQuickAction(this)">Save Action</button>'
+      + '</div>';
+    html += '<div style="text-align:center;margin-top:14px"><a class="pm-full-link" href="javascript:void(0)" onclick="FEM.openFullActionRegister()">Open full Action Register instead ↗</a></div>';
+    root.innerHTML = html;
+  }
+  function setQuickActionOwner(idx){ _quickAction.ownerIdx = idx; }
+  function setQuickActionDueDate(val){ _quickAction.dueDate = val; }
+  // Escape hatch to the full wizard (RCA, approval, etc.), same
+  // hand-off action-register.html's fromFireExtinguisherRound already
+  // understands — kept for anything the quick form can't cover.
+  function openFullActionRegister(){
+    var qa = _quickAction;
+    try { sessionStorage.setItem('incomingFireExtinguisherRoundContext', JSON.stringify({ roundId: qa.roundId, description: qa.description, date: todayStr() })); } catch(e){ /* not fatal */ }
+    window.open('action-register.html?fromFireExtinguisherRound=' + encodeURIComponent(qa.roundId) + '&lane=ACT', '_blank');
+  }
+  function saveQuickAction(btnEl){
+    if (_actionSaving) return;
+    var qa = _quickAction;
+    var errEl = document.getElementById('fe-qa-err');
+    var owner = (qa.ownerIdx > -1 && _userDirectory) ? _userDirectory[qa.ownerIdx] : null;
+    if (!owner){
+      if (errEl){ errEl.textContent = 'Please select an owner.'; errEl.style.display = 'block'; }
+      return;
+    }
+    if (!qa.dueDate){
+      if (errEl){ errEl.textContent = 'Please set a due date.'; errEl.style.display = 'block'; }
+      return;
+    }
+    if (errEl){ errEl.style.display = 'none'; }
+    _actionSaving = true;
+    if (btnEl){ btnEl.disabled = true; btnEl.textContent = 'Saving…'; }
+    var signedIn = resolveSignedInUser();
+    var me = window.IMS_AUTH && IMS_AUTH.getUser ? IMS_AUTH.getUser() : null;
+    nextActionId(function(actId){
+      var row = {
+        'CAPA ID': actId,
+        'Type': 'Action',
+        'Source': 'Fire Extinguisher Round',
+        'Description': qa.description,
+        'Date Raised': todayStr(),
+        'Owner': owner.name,
+        'Owner Email': owner.email,
+        'Due Date': qa.dueDate,
+        'CA Plan Approved': 'N/A',
+        'Status': 'Open',
+        'Verified': 'No',
+        'Process Stage': 'Action',
+        'Definition Complete': 'Yes',
+        'Created By ID': me ? (me.userId || '') : '',
+        'Created By Name': (me && me.name) || signedIn.name || '',
+        'Created By Email': me ? (me.email || '') : ''
+      };
+      postJSON('write', { tab: 'capa' }, [row]).then(function(res){
+        if (res && res.status === 'error'){
+          _actionSaving = false;
+          if (btnEl){ btnEl.disabled = false; btnEl.textContent = 'Save Action'; }
+          alert('Could not save the Action: ' + (res.message || 'unknown error'));
+          return;
+        }
+        // Same durable back-reference capa-wizard.js's own
+        // notifySourceFireExtinguisherRound() writes — fire-and-forget,
+        // the Action itself is already safely saved either way.
+        postJSON('update', { tab: 'fe_rounds', idCol: 'Round ID', id: qa.roundId }, { 'Action Reference': actId }).catch(function(){});
+        _actionSaving = false;
+        _savedMsg = 'Action ' + actId + ' raised — owner ' + owner.name + ', due ' + qa.dueDate + '.';
+        _quickAction = null;
+        _view = 'saved';
+        render();
+      }).catch(function(){
+        _actionSaving = false;
+        if (btnEl){ btnEl.disabled = false; btnEl.textContent = 'Save Action'; }
+        alert('Could not save the Action — check your connection and try again.');
+      });
+    });
+  }
+
   /* ── Saved confirmation ──────────────────────────────────────────── */
   function renderSaved(){
     var html = '<div class="pm-result-banner" style="background:rgba(79,203,158,.15); color:var(--pdw-grn); border:1px solid var(--pdw-grn)">✓ ' + esc(_savedMsg) + '</div>';
@@ -1953,6 +2130,7 @@
     if (_view === 'assign') return renderAssign();
     if (_view === 'replace_prompt') return renderReplacePrompt();
     if (_view === 'add_location') return renderAddLocation();
+    if (_view === 'quick_action') return renderQuickAction();
     if (_view === 'saved') return renderSaved();
     return renderSearch();
   }
@@ -1970,6 +2148,10 @@
     goInspect: goInspect,
     goActivity: goActivity,
     goRelocate: goRelocate,
+    setQuickActionOwner: setQuickActionOwner,
+    setQuickActionDueDate: setQuickActionDueDate,
+    saveQuickAction: saveQuickAction,
+    openFullActionRegister: openFullActionRegister,
     setInspItem: setInspItem,
     onDamagedPhotoChange: onDamagedPhotoChange,
     saveInspect: saveInspect,
