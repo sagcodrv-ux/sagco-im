@@ -2018,7 +2018,94 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function permitHasAnyChecklist_(rec){
     return getChecklistNeeds(rec).some(function(n){ return n.need; });
   }
-  function buildPermitPackHtml(rec){
+  // Rev.107 (Issam, voice, 2026-12-02) — "enclose it on the permit
+  // pack as the last document, as annex" (Issam's own words). Each
+  // attached PDF is rasterized page-by-page into images (via pdf.js,
+  // loaded lazily only when a pack with attachments is actually
+  // opened) and embedded directly in the Pack, after every checklist
+  // section — same popup-window, print-to-PDF flow as the rest of the
+  // Pack, so Ctrl+P / Save as PDF produces one single combined
+  // document with the annex pages as its final pages. Trade-off,
+  // flagged honestly in the Pack itself: the annex pages are images,
+  // so their text isn't selectable/searchable in the exported file —
+  // same as a scanned page — but this is what reliably survives
+  // printing across browsers, unlike an embedded PDF viewer.
+  var _pdfJsLoadPromise = null;
+  function ensurePdfJsLoaded_(){
+    if (window.pdfjsLib) return Promise.resolve();
+    if (_pdfJsLoadPromise) return _pdfJsLoadPromise;
+    _pdfJsLoadPromise = new Promise(function(resolve, reject){
+      var s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+      s.onload = function(){
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+        resolve();
+      };
+      s.onerror = function(){ reject(new Error('pdf.js failed to load')); };
+      document.head.appendChild(s);
+    });
+    return _pdfJsLoadPromise;
+  }
+  function rasterizePdfToImages_(base64){
+    var raw = atob(base64);
+    var bytes = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return window.pdfjsLib.getDocument({ data: bytes }).promise.then(function(pdf){
+      var pagePromises = [];
+      for (var p = 1; p <= pdf.numPages; p++){
+        pagePromises.push(pdf.getPage(p).then(function(page){
+          var viewport = page.getViewport({ scale: 2 });
+          var canvas = document.createElement('canvas');
+          canvas.width = viewport.width; canvas.height = viewport.height;
+          var ctx = canvas.getContext('2d');
+          return page.render({ canvasContext: ctx, viewport: viewport }).promise.then(function(){
+            return canvas.toDataURL('image/png');
+          });
+        }));
+      }
+      return Promise.all(pagePromises);
+    });
+  }
+  // One network round-trip per attachment through the Apps Script
+  // endpoint's own getPtwAttachmentFile action (not a direct Drive
+  // link), so this never hits a cross-origin/sharing-permission wall —
+  // the script reads the file with its own access regardless of the
+  // file's sharing setting.
+  function fetchAndRasterizeAttachment_(att){
+    return fetch(SHEETS_URL + '?action=getPtwAttachmentFile&fileId=' + encodeURIComponent(att['Drive File ID']))
+      .then(function(r){ return r.json(); })
+      .then(function(res){
+        if (!res || res.status === 'error' || !res.dataBase64){
+          return { fileName: att['File Name'], uploadedBy: att['Uploaded By'], uploadedDate: att['Uploaded Date'], viewUrl: att['View URL'], error: true, pages: [] };
+        }
+        return ensurePdfJsLoaded_().then(function(){
+          return rasterizePdfToImages_(res.dataBase64).then(function(pages){
+            return { fileName: att['File Name'], uploadedBy: att['Uploaded By'], uploadedDate: att['Uploaded Date'], viewUrl: att['View URL'], error: false, pages: pages };
+          });
+        });
+      })
+      .catch(function(){
+        return { fileName: att['File Name'], uploadedBy: att['Uploaded By'], uploadedDate: att['Uploaded Date'], viewUrl: att['View URL'], error: true, pages: [] };
+      });
+  }
+  function buildAnnexPackSectionHtml_(a, idx){
+    var hd = '<div class="pack-hd">Annex ' + (idx + 1) + ' — ' + pfEsc(a.fileName) + '</div>';
+    var metaBits = [];
+    if (a.uploadedDate) metaBits.push('attached ' + pfEsc(a.uploadedDate) + (a.uploadedBy ? ' by ' + pfEsc(a.uploadedBy) : ''));
+    if (!a.error && a.pages.length) metaBits.push('rendered as image for reliable printing — text not selectable');
+    var meta = metaBits.length ? '<div class="pack-annex-meta">' + metaBits.join(' · ') + '</div>' : '';
+    if (a.error || !a.pages.length){
+      return '<div class="pack-section">' + hd + meta
+        + '<div class="pack-missing">This attachment could not be loaded for printing'
+        + (a.viewUrl ? ' — <a href="' + pfEsc(a.viewUrl) + '" target="_blank">open it directly</a> instead.' : '.')
+        + '</div></div>';
+    }
+    var pagesHtml = '<div class="pack-annex-pages">' + a.pages.map(function(src){
+      return '<div class="pack-annex-page"><img src="' + src + '" style="width:100%;display:block"></div>';
+    }).join('') + '</div>';
+    return '<div class="pack-section">' + hd + meta + pagesHtml + '</div>';
+  }
+  function buildPermitPackHtml(rec, annexResults){
     var parts = extractDocParts_(buildPermitPrintHtml(rec));
     // Tags each getChecklistNeeds() entry with the matching
     // CHECKLIST_VIEW_SOURCES_ key, by name, so the Pack's sections use
@@ -2033,7 +2120,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var tbtSectionHtml = buildToolboxTalkPackSectionHtml_(rec);
     var checklistSections = needs.map(function(n){ return buildChecklistPackSectionHtml_(n, rec['Permit ID']); });
     var extraStyles = checklistSections.map(function(s){ return s.style; }).filter(Boolean).join('\n');
-    var sectionsHtml = tbtSectionHtml + checklistSections.map(function(s){ return s.html; }).join('');
+    // Annexes (Rev.107) — always last, after every checklist section,
+    // exactly as Issam asked for.
+    var annexSections = (annexResults || []).map(function(a, i){ return buildAnnexPackSectionHtml_(a, i); }).join('');
+    var sectionsHtml = tbtSectionHtml + checklistSections.map(function(s){ return s.html; }).join('') + annexSections;
     return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
       + '<title>Permit Pack — ' + pfEsc(rec['Permit ID']) + '</title>'
       + '<style>' + parts.style
@@ -2048,6 +2138,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + '.pack-tbt-tbl{width:100%;border-collapse:collapse;font-size:10px;margin-top:4px}'
       + '.pack-tbt-tbl th,.pack-tbt-tbl td{border:1px solid #999;padding:4px 8px;text-align:left;vertical-align:middle}'
       + '.pack-tbt-tbl th{background:#f0f0f0}'
+      + '.pack-annex-meta{font-size:10px;opacity:.75;margin:-4px 0 8px}'
+      + '.pack-annex-pages .pack-annex-page{page-break-before:always}'
+      + '.pack-annex-pages .pack-annex-page:first-child{page-break-before:avoid}'
       + '</style></head><body>'
       + '<div class="pack-section">' + parts.body + '</div>'
       + sectionsHtml
@@ -2093,9 +2186,21 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     loadPromises.push(loadTbtAttendeeRecords());
 
     Promise.all(loadPromises).then(function(){
+      return loadPtwAttachments();
+    }).then(function(){
+      var attachments = findAttachmentsForPermit_(rec['Permit ID']);
+      if (!attachments.length) return [];
+      if (!w.closed){
+        w.document.open();
+        w.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Permit Pack — '+pfEsc(rec['Permit ID'])+'</title></head>'
+          + '<body style="font-family:Arial,Helvetica,sans-serif;padding:40px;color:#555">Rendering ' + attachments.length + ' attached document' + (attachments.length>1?'s':'') + ' for the annex pages…</body></html>');
+        w.document.close();
+      }
+      return Promise.all(attachments.map(fetchAndRasterizeAttachment_));
+    }).then(function(annexResults){
       if (w.closed) return;
       w.document.open();
-      w.document.write(buildPermitPackHtml(rec));
+      w.document.write(buildPermitPackHtml(rec, annexResults));
       w.document.close();
     });
   }
@@ -2270,7 +2375,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         loadHotWorkRecords(), loadScaffoldRecords(), loadHarnessRecords(),
         loadPaintingRecords(), loadCivilRecords(), loadPipelineRecords(),
         loadElectricalRecords(), loadTbtAttendeeRecords(),
-        loadUsersRecords()
+        loadUsersRecords(), loadPtwAttachments()
       ])
     ).then(function(){
       renderDashboard();
@@ -2814,6 +2919,113 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       return _tbtAttendeeCache;
     }).catch(function(){ _tbtAttendeeCache = {headers:[],rows:[]}; return _tbtAttendeeCache; });
     return _tbtAttendeeFetchPromise;
+  }
+
+  // Rev.107 (Issam, voice, 2026-12-02) — PDF attachments (method
+  // statement / risk assessment / JSA, etc.) linked to a permit, one
+  // metadata row per file in a new 'ptw_attachments' tab (same generic
+  // read/write/update plumbing as toolbox_talk_attendees above — no new
+  // backend action needed for any of this part). The file bytes
+  // themselves can't live in a sheet cell (a real PDF blows well past
+  // a cell's ~50,000-character limit once base64-encoded), so those go
+  // through two small Apps Script additions instead: uploadPtwAttachmentFile
+  // (stores the bytes in Drive, returns a file id) and getPtwAttachmentFile
+  // (reads them back, used by the Permit Pack's Annexes section below).
+  var _attachmentsCache = null, _attachmentsFetchPromise = null;
+  function loadPtwAttachments(){
+    if (_attachmentsCache) return Promise.resolve(_attachmentsCache);
+    if (_attachmentsFetchPromise) return _attachmentsFetchPromise;
+    _attachmentsFetchPromise = fetch(SHEETS_URL + '?tab=ptw_attachments&action=read').then(function(r){ return r.json(); }).then(function(data){
+      _attachmentsCache = (data && data.headers && data.rows) ? data : {headers:[],rows:[]};
+      return _attachmentsCache;
+    }).catch(function(){ _attachmentsCache = {headers:[],rows:[]}; return _attachmentsCache; });
+    return _attachmentsFetchPromise;
+  }
+  function invalidatePtwAttachmentsCache_(){ _attachmentsCache = null; _attachmentsFetchPromise = null; }
+  function findAttachmentsForPermit_(permitId){
+    var data = _attachmentsCache;
+    if (!data || !data.headers || !data.rows) return [];
+    var pIdx = colIdx(data.headers, 'Permit ID');
+    var statusIdx = colIdx(data.headers, 'Record Status');
+    if (pIdx < 0) return [];
+    return data.rows.filter(function(r){
+      if (String(r[pIdx]) !== String(permitId)) return false;
+      if (statusIdx >= 0 && String(r[statusIdx]||'').trim().toLowerCase() === 'removed') return false;
+      return true;
+    }).map(function(r){
+      var rec = {};
+      data.headers.forEach(function(h,i){ rec[h] = r[i]; });
+      return rec;
+    });
+  }
+  var PTW_ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024;
+  function uploadPtwAttachmentFlow_(permitId, file, afterDone){
+    if (!file) return;
+    if (file.type !== 'application/pdf'){ alert('Only PDF files can be attached.'); return; }
+    if (file.size > PTW_ATTACHMENT_MAX_BYTES){ alert('That file is too large (max 8 MB). Please compress or split it and try again.'); return; }
+    var reader = new FileReader();
+    reader.onload = function(){
+      var base64 = String(reader.result).split(',')[1] || '';
+      postJSON('uploadPtwAttachmentFile', {}, { permitId: permitId, fileName: file.name, mimeType: file.type || 'application/pdf', dataBase64: base64 })
+        .then(function(res){
+          if (!res || res.status === 'error'){ alert('Upload failed: ' + ((res && res.message) || 'unknown error')); return; }
+          var row = {
+            'Record ID': permitId + '-ATT-' + Date.now(), 'Permit ID': permitId, 'File Name': file.name,
+            'Mime Type': file.type || 'application/pdf', 'Drive File ID': res.fileId, 'View URL': res.viewUrl,
+            'Uploaded By': (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser && IMS_AUTH.getUser().displayName) || 'unknown',
+            'Uploaded Date': new Date().toLocaleString(), 'Record Status': 'Active'
+          };
+          return postJSON('write', {tab:'ptw_attachments'}, [row]).then(function(){
+            invalidatePtwAttachmentsCache_();
+            if (afterDone) afterDone();
+          });
+        })
+        .catch(function(){ alert('Could not reach the server — try again.'); });
+    };
+    reader.readAsDataURL(file);
+  }
+  function removePtwAttachmentFlow_(recordId, afterDone){
+    if (!confirm('Remove this attachment from the permit?')) return;
+    postJSON('update', {tab:'ptw_attachments', idCol:'Record ID', id: recordId}, {'Record Status':'Removed'})
+      .then(function(){ invalidatePtwAttachmentsCache_(); if (afterDone) afterDone(); })
+      .catch(function(){ alert('Could not reach the server — try again.'); });
+  }
+  // Mirrors renderLinkedSafetyPanel's own root-div pattern: a small
+  // self-contained panel the Edit modal mounts into a placeholder div,
+  // listing what's attached and offering to add/remove.
+  function renderAttachmentsPanel(rootEl, rec){
+    var permitId = rec['Permit ID'];
+    if (!permitId){ rootEl.innerHTML = ''; return; }
+    function draw(){
+      loadPtwAttachments().then(function(){
+        var list = findAttachmentsForPermit_(permitId);
+        var rowsHtml = list.length ? list.map(function(a){
+          return '<div class="ptw-linked-row"><strong>' + pfEsc(a['File Name']) + '</strong>'
+            + ' <span style="opacity:.7;font-size:10px">attached ' + pfEsc(a['Uploaded Date']) + ' by ' + pfEsc(a['Uploaded By']) + '</span>'
+            + ' <a class="ptw-btn" href="' + pfEsc(a['View URL']) + '" target="_blank">👁️ View</a>'
+            + ' <button type="button" class="ptw-btn ptw-attach-remove-btn" data-id="' + pfEsc(a['Record ID']) + '" style="background:var(--pdw-red);color:#fff">Remove</button>'
+            + '</div>';
+        }).join('') : '<div class="ptw-note" style="margin-bottom:8px">No documents attached yet.</div>';
+        rootEl.innerHTML = '<div class="ptw-linked-panel"><div class="ptw-sub-hd" style="border-top:none;padding-top:0;margin-top:0">Attachments (Method Statement / Risk Assessment / JSA, etc.)</div>'
+          + rowsHtml
+          + '<div style="margin-top:8px"><label class="ptw-btn" for="ptw-attach-file-input">📎 Add PDF Attachment'
+          + '<input type="file" id="ptw-attach-file-input" accept="application/pdf" style="display:none"></label>'
+          + ' <span id="ptw-attach-upload-status" style="font-size:10px;margin-left:6px"></span></div></div>';
+        var fileInput = rootEl.querySelector('#ptw-attach-file-input');
+        if (fileInput) fileInput.onchange = function(){
+          var f = fileInput.files && fileInput.files[0];
+          if (!f) return;
+          var statusEl = rootEl.querySelector('#ptw-attach-upload-status');
+          if (statusEl) statusEl.textContent = 'Uploading…';
+          uploadPtwAttachmentFlow_(permitId, f, draw);
+        };
+        rootEl.querySelectorAll('.ptw-attach-remove-btn').forEach(function(btn){
+          btn.onclick = function(){ removePtwAttachmentFlow_(btn.getAttribute('data-id'), draw); };
+        });
+      });
+    }
+    rootEl.innerHTML = '<div class="ptw-note">Loading attachments…</div>';
+    draw();
   }
 
   function findLinkedRecord(data, permitNum, idColName, ownIdColName){
@@ -4361,6 +4573,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // Permit # yet to link against). See renderLinkedSafetyPanel above.
     var linkedPanelHtml = (tKeyName === 'register' && initialValues) ? '<div id="ptw-linked-safety-root"></div>' : '';
 
+    // Attachments (Rev.107, Issam, voice, 2026-12-02) — method
+    // statement / risk assessment / JSA PDFs, enclosed in the Permit
+    // Pack as annexes. Same existing-permit-only gating as the linked
+    // safety panel above (a file needs a saved Permit ID to attach to).
+    var attachmentsPanelHtml = (tKeyName === 'register' && initialValues) ? '<div id="ptw-attachments-root"></div>' : '';
+
     // Rev.29 (Issam, voice, 2026-11-15) — the Approve/Close ladder,
     // shown only when editing an existing permit (a brand-new one has
     // no Status yet to act on — see openAdd, which sets it on save).
@@ -4376,7 +4594,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var cancelBtnHtml = showCancelBtn ? '<button type="button" class="ptw-btn" id="ptw-modal-cancel-permit" style="background:var(--pdw-red);color:#fff;margin-right:auto">Cancel Permit</button>' : '';
 
     root.innerHTML = '<div class="ptw-modal-bg" id="ptw-modal-bg"><div class="ptw-modal'+(useSections?' wide':'')+'">' +
-      '<h3>'+title+'</h3>' + linkedPanelHtml + approvalBlockHtml + fieldsHtml + photoFieldHtml +
+      '<h3>'+title+'</h3>' + linkedPanelHtml + attachmentsPanelHtml + approvalBlockHtml + fieldsHtml + photoFieldHtml +
       '<div id="ptw-modal-save-status" style="font-size:10px;min-height:14px;margin-top:2px"></div>' +
       '<div class="ptw-modal-actions">' + cancelBtnHtml + '<button class="ptw-btn ptw-btn-cancel" id="ptw-modal-cancel">Cancel</button>' +
       '<button class="ptw-btn ptw-btn-add" id="ptw-modal-save">Save</button></div></div></div>';
@@ -4393,6 +4611,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (tKeyName === 'register' && initialValues){
       var linkedRoot = document.getElementById('ptw-linked-safety-root');
       if (linkedRoot) renderLinkedSafetyPanel(linkedRoot, initialValues);
+      var attachmentsRoot = document.getElementById('ptw-attachments-root');
+      if (attachmentsRoot) renderAttachmentsPanel(attachmentsRoot, initialValues);
     }
 
     // Staged photo files, picked but not yet uploaded. Re-picking the

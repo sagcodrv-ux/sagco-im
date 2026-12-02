@@ -190,6 +190,13 @@
   // same checklist requirements here as it does on the full site.
   var _hw = null, _elec = null, _loto = null, _cs = null;
   var _crane = null, _scaffold = null, _harness = null, _paint = null, _civil = null, _pipe = null;
+  // Rev.107 (Issam, voice, 2026-12-02) — PDF attachments (method
+  // statement / risk assessment / JSA, etc.), stored one metadata row
+  // per file in a new 'ptw_attachments' tab (same generic read/write
+  // plumbing as every other linked record here); the actual file bytes
+  // live in Drive via two small backend additions (uploadPtwAttachmentFile
+  // / getPtwAttachmentFile) since a sheet cell can't hold a real PDF.
+  var _attachments = null;
   function permitNeedsConfinedSpace(rec){ return /confined/i.test(String(rec['Work Involved']||'')); }
   function permitNeedsLoto(rec){
     if (String(rec['Service Isolation']||'').trim()) return true;
@@ -259,12 +266,14 @@
     Promise.all([fetchTab(REG_TAB), fetchTab('ptw_authorized_issuers'), fetchTab('users'),
       fetchTab('hotwork_checklist'), fetchTab('electrical_checklist'), fetchTab('loto_register'), fetchTab('cs_entry'),
       fetchTab('crane_checklist'), fetchTab('scaffold_inspection'), fetchTab('harness_fall_protection'),
-      fetchTab('painting_checklist'), fetchTab('civil_work_checklist'), fetchTab('pipeline_checklist')
+      fetchTab('painting_checklist'), fetchTab('civil_work_checklist'), fetchTab('pipeline_checklist'),
+      fetchTab('ptw_attachments')
     ]).then(function(r){
       _reg = r[0]; _issuers = r[1]; _users = r[2];
       _hw = r[3]; _elec = r[4]; _loto = r[5]; _cs = r[6];
       _crane = r[7]; _scaffold = r[8]; _harness = r[9];
       _paint = r[10]; _civil = r[11]; _pipe = r[12];
+      _attachments = r[13];
       // Rev.96 (Issam, voice, 2026-11-23) — the super admin account
       // counts as an authorized issuer as an exception, even when it
       // isn't itself listed on the ptw_authorized_issuers roster, so
@@ -287,6 +296,101 @@
       _amEligibleSafetyOfficer = _amSuperAdmin || (myRec ? isSafety(myRec.role, myRec.title) : false);
       cb();
     });
+  }
+  // Rev.107 — all active attachment rows for one permit, as plain
+  // objects keyed by header name (same shape recFromRow_-style helpers
+  // elsewhere here already produce).
+  function attachmentsForPermit_(permitId){
+    var data = _attachments;
+    if (!data || !data.headers || !data.rows) return [];
+    var pIdx = colIdx(data.headers, 'Permit ID');
+    var statusIdx = colIdx(data.headers, 'Record Status');
+    if (pIdx < 0) return [];
+    return data.rows.filter(function(r){
+      if (String(r[pIdx]) !== String(permitId)) return false;
+      if (statusIdx >= 0 && String(r[statusIdx]||'').trim().toLowerCase() === 'removed') return false;
+      return true;
+    }).map(function(r){
+      var rec = {};
+      data.headers.forEach(function(h,i){ rec[h] = r[i]; });
+      return rec;
+    });
+  }
+  // Rev.107 — PDFs only, capped at 8MB: keeps uploads (base64'd over
+  // the same Apps Script exec endpoint everything else uses) well
+  // inside normal request limits, and matches what this feature is
+  // actually for (method statements / risk assessments / JSAs), not a
+  // general file-storage dumping ground.
+  var PTW_ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024;
+  function uploadPtwAttachmentFlow_(permitId, file, afterDone){
+    if (!file) return;
+    if (file.type !== 'application/pdf'){ alert('Only PDF files can be attached.'); return; }
+    if (file.size > PTW_ATTACHMENT_MAX_BYTES){ alert('That file is too large (max 8 MB). Please compress or split it and try again.'); return; }
+    var reader = new FileReader();
+    reader.onload = function(){
+      var base64 = String(reader.result).split(',')[1] || '';
+      postJSON('uploadPtwAttachmentFile', {}, { permitId: permitId, fileName: file.name, mimeType: file.type || 'application/pdf', dataBase64: base64 })
+        .then(function(res){
+          if (!res || res.status === 'error'){ alert('Upload failed: ' + ((res && res.message) || 'unknown error')); return; }
+          var row = {
+            'Record ID': permitId + '-ATT-' + Date.now(), 'Permit ID': permitId, 'File Name': file.name,
+            'Mime Type': file.type || 'application/pdf', 'Drive File ID': res.fileId, 'View URL': res.viewUrl,
+            'Uploaded By': _me || 'unknown', 'Uploaded Date': new Date().toLocaleString(), 'Record Status': 'Active'
+          };
+          return postJSON('write', {tab:'ptw_attachments'}, [row]).then(function(){
+            return fetchTab('ptw_attachments').then(function(data){ _attachments = data; if (afterDone) afterDone(); });
+          });
+        })
+        .catch(function(){ alert('Could not reach the server — try again.'); });
+    };
+    reader.readAsDataURL(file);
+  }
+  function removePtwAttachmentFlow_(recordId, afterDone){
+    if (!confirm('Remove this attachment from the permit?')) return;
+    postJSON('update', {tab:'ptw_attachments', idCol:'Record ID', id: recordId}, {'Record Status':'Removed'})
+      .then(function(){ return fetchTab('ptw_attachments').then(function(data){ _attachments = data; if (afterDone) afterDone(); }); })
+      .catch(function(){ alert('Could not reach the server — try again.'); });
+  }
+  // Rev.107 — a lightweight modal (same pm-modal-root pattern as every
+  // other mobile modal) rather than a new full screen: list what's
+  // attached, add more, remove one. No approval/role gate here — same
+  // as the desktop panel, anyone who can open the permit can manage its
+  // attachments.
+  function openAttachmentsModal_(permitId){
+    var root = document.getElementById('pm-modal-root');
+    function draw(){
+      var list = attachmentsForPermit_(permitId);
+      var rowsHtml = list.length ? list.map(function(a){
+        return '<div class="pm-attach-row" style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--pdw-border,#eee)">'
+          + '<div style="flex:1;min-width:0"><div style="font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(a['File Name']) + '</div>'
+          + '<div style="font-size:10.5px;color:var(--pdw-text-muted)">' + esc(a['Uploaded Date']) + ' · ' + esc(a['Uploaded By']) + '</div></div>'
+          + '<a href="' + esc(a['View URL']) + '" target="_blank" class="pm-mini-btn">View</a>'
+          + '<button type="button" class="pm-mini-btn pm-attach-remove" data-id="' + esc(a['Record ID']) + '" style="background:var(--pdw-red,#c0392b);color:#fff">✕</button>'
+          + '</div>';
+      }).join('') : '<div style="font-size:12px;color:var(--pdw-text-muted);padding:8px 0">No documents attached yet.</div>';
+      root.innerHTML = '<div class="pm-modal-bg"><div class="pm-modal">'
+        + '<h3>Attachments — ' + esc(permitId) + '</h3>'
+        + '<div class="pm-modal-sub">Method statement, risk assessment, JSA, etc. — PDF only, enclosed in the Permit Pack as annexes.</div>'
+        + rowsHtml
+        + '<label class="pm-mini-btn pm-mini-primary" for="pm-attach-file" style="display:inline-block;margin-top:10px">📎 Add PDF'
+          + '<input type="file" id="pm-attach-file" accept="application/pdf" style="display:none"></label>'
+        + ' <span id="pm-attach-status" style="font-size:11px"></span>'
+        + '<div class="pm-modal-nav"><button type="button" class="pm-modal-cancel" id="pm-attach-close" style="flex:1">Close</button></div>'
+        + '</div></div>';
+      document.getElementById('pm-attach-close').onclick = function(){ root.innerHTML = ''; };
+      var fileInput = document.getElementById('pm-attach-file');
+      if (fileInput) fileInput.onchange = function(){
+        var f = fileInput.files && fileInput.files[0];
+        if (!f) return;
+        var statusEl = document.getElementById('pm-attach-status');
+        if (statusEl) statusEl.textContent = 'Uploading…';
+        uploadPtwAttachmentFlow_(permitId, f, draw);
+      };
+      root.querySelectorAll('.pm-attach-remove').forEach(function(btn){
+        btn.onclick = function(){ removePtwAttachmentFlow_(btn.getAttribute('data-id'), draw); };
+      });
+    }
+    draw();
   }
   function findLinkedRow_(tabData, permitId, idColName, ownIdCol){
     if (!tabData || !tabData.headers || !tabData.rows) return null;
@@ -608,6 +712,9 @@
         }, onBehalfPayload_(rec, 'receiver', 'Receiver Signature'))).then(function(res){
           if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + '\n\nThe signature was NOT saved — please try again.'); return; }
           afterApprovalSaved_();
+          // Rev.81 — this was the missing email: the Area Manager was
+          // never notified when the receiver signed via this page.
+          if (rec['Unit Manager Email']) notifyPtwStage_(permitId, 'areaManager', rec['Unit Manager Email'], rec['Unit Manager'], rec, [lookupIssuerEmail_(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
         }).catch(function(){ alert('Could not reach the server — the signature was not saved. Try again.'); });
       },
       function(){ /* cancelled — stays Awaiting Receiver Signature */ }
@@ -725,7 +832,13 @@
   // one-tap confirm, mirroring ptw-register.html's own
   // approveAreaManager / approveSafetyOfficer_ exactly (same columns,
   // same next Status).
-  function openSimpleApprovalModal_(permitId, title, subtitle, confirmLabel, payload){
+  // Rev.81 — onSaved is an optional callback fired after a successful
+  // save, before afterApprovalSaved_() re-renders; this is where a
+  // caller hooks in its own stage-notification email (see
+  // openAreaManagerModal_ / openSafetyOfficerCloseApproveModal_ below),
+  // same point ptw-register.html's own equivalent functions send
+  // theirs from.
+  function openSimpleApprovalModal_(permitId, title, subtitle, confirmLabel, payload, onSaved){
     var root = document.getElementById('pm-modal-root');
     root.innerHTML = '<div class="pm-modal-bg"><div class="pm-modal">'
       + '<h3>' + esc(title) + '</h3>'
@@ -741,13 +854,25 @@
       postJSON('update', {tab:REG_TAB, idCol:REG_ID, id:permitId}, payload).then(function(res){
         if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); btn.disabled = false; btn.textContent = confirmLabel; return; }
         afterApprovalSaved_();
+        if (onSaved) onSaved();
       }).catch(function(){ alert('Could not reach the server — check your connection.'); btn.disabled = false; btn.textContent = confirmLabel; });
     };
   }
   function openAreaManagerModal_(permitId, rec){
     openSimpleApprovalModal_(permitId, 'Approve as Area Manager — ' + permitId,
       'Confirms the conditions for this permit are in place and sends it on to the Safety Officer.',
-      'Approve', extendPayload_({ 'Status':'Awaiting Safety Officer', 'Area Manager Approval Date': new Date().toLocaleString() }, onBehalfPayload_(rec, 'manager', 'Area Manager Approval')));
+      'Approve', extendPayload_({ 'Status':'Awaiting Safety Officer', 'Area Manager Approval Date': new Date().toLocaleString() }, onBehalfPayload_(rec, 'manager', 'Area Manager Approval')),
+      function(){
+        // Rev.81 — broadcast to every eligible Safety Officer, same as
+        // ptw-register.html's own approveAreaManager.
+        var recipients = safetyOfficerNotifyRecipients_();
+        if (recipients.length){
+          var primary = recipients[0];
+          var cc = recipients.slice(1).map(function(r){ return r.email; })
+            .concat([lookupIssuerEmail_(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
+          notifyPtwStage_(permitId, 'safetyOfficer', primary.email, primary.name, rec, cc);
+        }
+      });
   }
   // Rev.65 (Issam, voice, 2026-12-02) — the Safety Officer's final
   // start-approval: claim-based (any eligible Safety/HSE user, see
@@ -791,9 +916,16 @@
       document.getElementById('pm-close-ok').onclick = function(){ root.innerHTML = ''; };
       return;
     }
+    // Rev.81 (found while fixing the stage-email gap) — this used to
+    // write 'Closure Initiated By'/'Closure Initiated Date', different
+    // column names from ptw-register.html's own 'Closing Initiated By'/
+    // 'Closing Initiated Date'. The permit pack's print section reads
+    // the desktop names, so a permit closed from this page silently
+    // showed a blank "Closing initiated by" on the printed report.
+    // Renamed to match exactly — same fields either page writes.
     openSimpleApprovalModal_(permitId, 'Close Permit — ' + permitId,
       'Every linked checklist is finished. This sends the permit to ' + esc(rec['Permit Receiver - Name']||'the Receiver') + ' for their closing signature, then to a Safety Officer for final closure approval.',
-      'Start Closing', { 'Status':'Awaiting Closing Signature', 'Closure Initiated By': (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser && IMS_AUTH.getUser().username) || 'unknown', 'Closure Initiated Date': new Date().toLocaleString() });
+      'Start Closing', { 'Status':'Awaiting Closing Signature', 'Closing Initiated By': (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser && IMS_AUTH.getUser().displayName) || _me || 'unknown', 'Closing Initiated Date': new Date().toLocaleString() });
   }
   // 5b. Receiver's closing signature — the checklist gate and the
   // issuer's own authority were both already confirmed at the Close
@@ -811,6 +943,16 @@
         }, onBehalfPayload_(rec, 'receiver', 'Receiver Closing Signature'))).then(function(res){
           if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + '\n\nThe signature was NOT saved — please try again.'); return; }
           afterApprovalSaved_();
+          // Rev.81 — broadcast to every eligible Safety Officer for the
+          // final closure approval, same as ptw-register.html's own
+          // promptReceiverClosingSignature_.
+          var recipients = safetyOfficerNotifyRecipients_();
+          if (recipients.length){
+            var primary = recipients[0];
+            var cc = recipients.slice(1).map(function(r){ return r.email; })
+              .concat([lookupIssuerEmail_(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
+            notifyPtwStage_(permitId, 'safetyOfficerClosure', primary.email, primary.name, rec, cc);
+          }
         }).catch(function(){ alert('Could not reach the server — the signature was not saved. Try again.'); });
       },
       function(){ /* cancelled — permit stays Awaiting Closing Signature */ }
@@ -828,7 +970,23 @@
     openSimpleApprovalModal_(permitId, 'Approve Closure — ' + permitId,
       'Confirms the receiver has signed and closes this permit for good.',
       'Approve & Close', { 'Status':'Closed', 'Closed By': (s && s.username) || 'unknown', 'Closed Date': new Date().toLocaleString(),
-        'Closure Safety Officer': _me, 'Closure Safety Officer Email': my ? my.email : '' });
+        'Closure Safety Officer': _me, 'Closure Safety Officer Email': my ? my.email : '' },
+      function(){
+        // Rev.81 — final "Closed" notice to the Area Manager, Issuer
+        // and Issuer's department manager, same recipients/priority as
+        // ptw-register.html's own approveClosureSafetyOfficer_.
+        var issuerEmail = lookupIssuerEmail_(rec['Permit Issuer - Name']);
+        var closedRecipients = [
+          { email: rec['Unit Manager Email'], name: rec['Unit Manager'] },
+          { email: issuerEmail, name: issuerDisplayNameFromField_(rec['Permit Issuer - Name']) },
+          { email: lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name']), name: '' }
+        ].filter(function(r){ return !!r.email; });
+        if (closedRecipients.length){
+          var primary = closedRecipients[0];
+          var ccEmails = closedRecipients.slice(1).map(function(r){ return r.email; });
+          notifyPtwStage_(permitId, 'closed', primary.email, primary.name, rec, ccEmails);
+        }
+      });
   }
 
   // Same multi-word AND search + date normalisation as
@@ -1029,6 +1187,7 @@
       // pack the desktop register already builds (deep link &pack=1,
       // same one the approval emails use), not a separate mobile page.
       + '<a class="pm-pack-link" href="' + permitUrl + '&pack=1" target="_blank">📦 Permit Pack</a>'
+      + '<button type="button" class="pm-pack-link" onclick="PM.openAttachments(\'' + esc(rec['Permit ID']) + '\')" style="background:none;border:none;cursor:pointer">📎 Attachments</button>'
       + checklistChipsHtml(rec)
       + '</div>';
   }
@@ -1277,6 +1436,113 @@
     return found;
   }
 
+  // Rev.81 (Issam, voice+text, 2026-12-02) — this page never actually
+  // sent any stage-notification email: ptw-register.html's own
+  // notifyPtwStage_ call was added at each approval step during the
+  // Safety Officer rebuild, but the matching calls were never ported
+  // into this mobile page, so every mobile-driven stage change
+  // (receiver sign, area manager approve, closing) silently saved the
+  // permit but never emailed anyone. Found live during Issam's own
+  // phone test on PTW-0790 — the Area Manager never got an email
+  // after the receiver signed. The functions below mirror
+  // ptw-register.html's own lookupIssuerEmail / lookupIssuerDeptManagerEmail_ /
+  // safetyOfficerNotifyRecipients_ / notifyPtwStage_ exactly (same
+  // backend action, same payload shape, same recipients per stage) —
+  // just reading from this page's {headers,rows} _users shape instead
+  // of desktop's array-of-objects _usersCache.
+  function issuerDisplayNameFromField_(val){
+    var s = String(val||'').trim();
+    var m = /^\d+\s*-\s*(.+)$/.exec(s);
+    return m ? m[1].trim() : s;
+  }
+  function lookupIssuerEmail_(issuerNameFieldVal){
+    var name = issuerDisplayNameFromField_(issuerNameFieldVal);
+    if (!name || !_users || !_users.headers || !_users.rows) return '';
+    var nameIdx = colIdx(_users.headers, 'Full Name'), name2Idx = colIdx(_users.headers, 'Name');
+    var emailIdx = colIdx(_users.headers, 'Email');
+    var statusIdx = colIdx(_users.headers, 'Account Status');
+    var nameLower = name.toLowerCase();
+    var found = '';
+    _users.rows.some(function(r){
+      if (statusIdx >= 0){ var st = String(r[statusIdx]||'active').trim().toLowerCase(); if (st && st !== 'active') return false; }
+      var rName = String((nameIdx>=0 && r[nameIdx]) || (name2Idx>=0 && r[name2Idx]) || '').trim();
+      if (rName.toLowerCase() !== nameLower) return false;
+      found = emailIdx>=0 ? String(r[emailIdx]||'').trim() : '';
+      return true;
+    });
+    return found;
+  }
+  function lookupIssuerDeptManagerEmail_(issuerNameFieldVal){
+    var name = issuerDisplayNameFromField_(issuerNameFieldVal);
+    if (!name || !_users || !_users.headers || !_users.rows) return '';
+    var nameIdx = colIdx(_users.headers, 'Full Name'), name2Idx = colIdx(_users.headers, 'Name');
+    var emailIdx = colIdx(_users.headers, 'Email');
+    var deptIdx = colIdx(_users.headers, 'Department');
+    var roleIdx = colIdx(_users.headers, 'Role'), titleIdx = colIdx(_users.headers, 'Job Title');
+    var statusIdx = colIdx(_users.headers, 'Account Status');
+    var nameLower = name.toLowerCase();
+    var dept = '';
+    _users.rows.some(function(r){
+      var rName = String((nameIdx>=0 && r[nameIdx]) || (name2Idx>=0 && r[name2Idx]) || '').trim();
+      if (rName.toLowerCase() !== nameLower) return false;
+      dept = deptIdx>=0 ? String(r[deptIdx]||'').trim() : '';
+      return true;
+    });
+    if (!dept) return '';
+    var mgrEmail = '';
+    _users.rows.some(function(r){
+      if (statusIdx >= 0){ var st = String(r[statusIdx]||'active').trim().toLowerCase(); if (st && st !== 'active') return false; }
+      var rDept = deptIdx>=0 ? String(r[deptIdx]||'').trim() : '';
+      if (rDept.toLowerCase() !== dept.toLowerCase()) return false;
+      var role = roleIdx>=0 ? String(r[roleIdx]||'') : '';
+      var title = titleIdx>=0 ? String(r[titleIdx]||'') : '';
+      if (!isManager(role, title)) return false;
+      mgrEmail = emailIdx>=0 ? String(r[emailIdx]||'').trim() : '';
+      return true;
+    });
+    return mgrEmail;
+  }
+  function safetyOfficerNotifyRecipients_(){
+    if (!_users || !_users.headers || !_users.rows) return [];
+    var nameIdx = colIdx(_users.headers, 'Full Name'), name2Idx = colIdx(_users.headers, 'Name');
+    var emailIdx = colIdx(_users.headers, 'Email');
+    var roleIdx = colIdx(_users.headers, 'Role'), titleIdx = colIdx(_users.headers, 'Job Title');
+    var statusIdx = colIdx(_users.headers, 'Account Status');
+    var out = [];
+    _users.rows.forEach(function(r){
+      if (statusIdx >= 0){ var st = String(r[statusIdx]||'active').trim().toLowerCase(); if (st && st !== 'active') return; }
+      var role = roleIdx>=0 ? String(r[roleIdx]||'') : '';
+      var title = titleIdx>=0 ? String(r[titleIdx]||'') : '';
+      if (!isSafety(role, title)) return;
+      var email = emailIdx>=0 ? String(r[emailIdx]||'').trim() : '';
+      if (!email) return;
+      var name = String((nameIdx>=0 && r[nameIdx]) || (name2Idx>=0 && r[name2Idx]) || '').trim();
+      out.push({ email: email, name: name });
+    });
+    return out;
+  }
+  // Fire-and-forget notification for one approval-chain step —
+  // identical action/payload to ptw-register.html's own
+  // notifyPtwStage_, so the same Apps Script mail handler serves both
+  // pages without any backend change.
+  function notifyPtwStage_(permitId, stage, toEmail, toName, rec, ccEmails){
+    if (!toEmail) return;
+    var seenCc = {};
+    var cc = (ccEmails||[]).filter(function(e){
+      if (!e || e === toEmail || seenCc[e]) return false;
+      seenCc[e] = true;
+      return true;
+    });
+    var payload = {
+      permitId: permitId, stage: stage, toEmail: toEmail, toName: toName,
+      area: (rec && rec['Area']) || '', location: (rec && rec['Location']) || '',
+      workInvolved: (rec && rec['Work Involved']) || '', date: (rec && rec['Date']) || ''
+    };
+    if (cc.length) payload.cc = cc.join(',');
+    fetch(SHEETS_URL + '?action=sendPtwStageEmail', { method:'POST', body: JSON.stringify(payload) })
+      .catch(function(){ /* best-effort — the sheet update already succeeded regardless */ });
+  }
+
   function renderNew1(){
     root.innerHTML = header() + '<button type="button" class="pm-back" onclick="PM.go(\'home\')">← Cancel</button>'
       + dots(0)
@@ -1478,6 +1744,7 @@
       else if (stage === 'closingSign') openClosingSignModal_(permitId, rec);
       else if (stage === 'safetyOfficerCloseApprove') openSafetyOfficerCloseApproveModal_(permitId, rec);
     },
+    openAttachments: function(permitId){ openAttachmentsModal_(permitId); },
     onSearchInput: function(val){
       // only the list below redraws — '#pm-search' itself is never
       // touched, so typing keeps its focus and cursor naturally.
