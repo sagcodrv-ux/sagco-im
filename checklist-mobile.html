@@ -1058,6 +1058,13 @@
     if (TYPE === 'loto_continue' && f === 'Reinstatement Date / Time'){
       return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><input type="text" data-field="' + esc(f) + '" value="' + esc(v) + '" readonly title="Filled in automatically with the current date/time"></div>';
     }
+    if (f === 'Verification Date / Time'){
+      // Rev.113 (Issam, voice, 2026-12-02) — cosmetic guard matching
+      // loto-register.html's own future-time block: the hard check that
+      // actually blocks the save lives in validateStep().
+      var maxAttr = ' max="' + esc(toLocalDatetimeValue_(new Date())) + '"';
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><input type="datetime-local" data-field="' + esc(f) + '" value="' + esc(v) + '"' + maxAttr + '></div>';
+    }
     var type = isDateLike(f) ? (isTimeLike(f) ? 'datetime-local' : 'date') : (isTimeLike(f) ? 'time' : (isNumericLike(f) ? 'number' : 'text'));
     var step = isNumericLike(f) ? ' step="0.1"' : '';
     // Suggestions only make sense for plain free text, not dates,
@@ -1237,6 +1244,19 @@
   function validateStep(){
     var missingGeneral = missingFieldsInStep(cfg.steps[_stepIdx]);
     if (missingGeneral.length) return 'Please fill in the following before continuing:\n- ' + missingGeneral.join('\n- ');
+    // Rev.113 (Issam, voice, 2026-12-02) — future-time block, mirroring
+    // the same guard added to loto-register.html: checked whenever the
+    // current step holds the field, so it's caught the moment it's
+    // typed rather than only at final save.
+    if ((cfg.steps[_stepIdx].fields||[]).indexOf('Verification Date / Time') > -1){
+      var verifyTypedRaw = String(_values['Verification Date / Time']||'').trim();
+      if (verifyTypedRaw){
+        var verifyTypedMs = new Date(verifyTypedRaw).getTime();
+        if (!isNaN(verifyTypedMs) && verifyTypedMs > Date.now()){
+          return 'Verification Date / Time cannot be in the future. Please enter the actual time the isolation was verified.';
+        }
+      }
+    }
     // Rev.100 — Hot Work's Execution/Post/Closure gate: Closure Result
     // can only be Cleared once every item above (not just this step's
     // own) is answered; Issues Noted carries no such requirement,
@@ -1269,15 +1289,16 @@
     if (TYPE === 'loto_continue' && isLastStep()){
       var missingLt = (cfg.closureItems||[]).filter(function(f){ return String(_values[f]||'').trim().toLowerCase() !== 'yes'; });
       if (missingLt.length) return 'This LOTO job cannot be closed yet — the following reinstatement checks must be confirmed as "Yes" first:\n- ' + missingLt.join('\n- ') + '\n\nThe job will remain Open until all checks are confirmed.';
-      // Rev.112 — Reinstatement must not be dated before Verification,
-      // mirroring loto-register.html's own date-gate exactly.
+      // Rev.112 — flags (doesn't block) a Reinstatement dated before
+      // Verification; relaxed to a warning per Issam, voice,
+      // 2026-12-03 — mirrors loto-register.html's own confirm-to-save
+      // gate rather than refusing the save outright.
       var verifyRaw = String(_values['Verification Date / Time']||'').trim();
       var reinstRaw = String(_values['Reinstatement Date / Time']||'').trim();
       if (verifyRaw && reinstRaw){
         var verifyMs = new Date(verifyRaw).getTime(), reinstMs = new Date(reinstRaw).getTime();
         if (!isNaN(verifyMs) && !isNaN(reinstMs) && reinstMs < verifyMs){
-          return 'Reinstatement Date / Time cannot be earlier than the Verification Date / Time. This job will remain Open until corrected.'
-            + '\n\n[DEBUG2] verifyRaw="' + verifyRaw + '" reinstRaw="' + reinstRaw + '" verifyMs=' + verifyMs + ' reinstMs=' + reinstMs;
+          if (!confirm('Reinstatement Date / Time is earlier than Verification Date / Time.\n\nSave anyway?')) return 'Save cancelled.';
         }
       }
       return '';

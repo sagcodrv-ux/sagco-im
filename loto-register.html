@@ -950,7 +950,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var suggestions = hasDate ? [] : getSuggestions(tKeyName, fieldName);
     var dlId = 'lt-dl-job-' + fi;
     var dlHtml = suggestions.length ? ('<datalist id="'+dlId+'">' + suggestions.map(function(s){ return '<option value="'+String(s).replace(/"/g,'&quot;')+'">'; }).join('') + '</datalist>') : '';
-    return '<div class="lt-field"><label>'+fieldName+'</label><input type="'+inputType+'" data-field="'+fieldName+'" value="'+vEsc+'"'+(suggestions.length?' list="'+dlId+'"':'')+'>'+dlHtml+'</div>';
+    // Rev.113 (Issam, voice, 2026-12-02) — Verification Date / Time must
+    // never be a future value (a future entry here is exactly what made
+    // the Reinstatement-vs-Verification gate misfire during live
+    // testing). The browser's own 'max' blocks picking a future value in
+    // the native picker; finishSave below still re-checks on save, since
+    // 'max' is cosmetic only and a typed value can still get past it.
+    var maxAttr = (fieldName === 'Verification Date / Time') ? ' max="'+toLocalDatetimeValue_(new Date())+'"' : '';
+    return '<div class="lt-field"><label>'+fieldName+'</label><input type="'+inputType+'" data-field="'+fieldName+'" value="'+vEsc+'"'+(suggestions.length?' list="'+dlId+'"':'')+maxAttr+'>'+dlHtml+'</div>';
   }
 
   function lotoTextareaHtml(fieldName, value, isFull){
@@ -1375,6 +1382,21 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         alert('This LOTO job cannot be saved yet — the following pre-task isolation checks must be confirmed as "Yes" first:\n\n- ' + missingPreTask.join('\n- ') + '\n\nA blank or "No" check means the isolation isn\'t actually confirmed.');
         return;
       }
+      // Rev.113 (Issam, voice, 2026-12-02) — Verification Date / Time is
+      // typed by hand, and a mis-typed future value is exactly what made
+      // the Reinstatement-vs-Verification gate misfire during live
+      // testing (reinstatement always happens now, so any future
+      // verification time looks later than it). The 'max' attribute on
+      // the field is cosmetic only — a typed value can still get past
+      // it — so this is the real block, checked again here on save.
+      var verifyTyped = String(values['Verification Date / Time']||'').trim();
+      if (verifyTyped){
+        var verifyTypedMs = new Date(verifyTyped).getTime();
+        if (!isNaN(verifyTypedMs) && verifyTypedMs > Date.now()){
+          alert('Verification Date / Time cannot be in the future. Please enter the actual time the isolation was verified.');
+          return;
+        }
+      }
       values[STATUS_COL] = 'Active';
       values['Status'] = 'Open'; // reinstatement is completed later via Continue
       var saveBtn = document.getElementById('lt-modal-save');
@@ -1446,17 +1468,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         alert('This LOTO job cannot be closed yet — the following reinstatement checks must be confirmed as "Yes" first:\n\n- ' + missing.join('\n- ') + '\n\nThe job will remain Open until all checks are confirmed.');
         return;
       }
-      // Rev.111 — reinstatement can't be logged as happening before the
-      // isolation it reverses was even verified; guards against a stray
-      // or mis-stamped Reinstatement Date / Time slipping past review.
+      // Rev.111 — flags (doesn't block) reinstatement logged as
+      // happening before the isolation it reverses was even verified;
+      // relaxed to a warning per Issam, voice, 2026-12-03 — the permit
+      // already records both times, so a confirmed save is allowed
+      // through rather than refused outright.
       var verDt = values['Verification Date / Time'] || initial['Verification Date / Time'];
       var reinDt = values['Reinstatement Date / Time'] || initial['Reinstatement Date / Time'];
       if (verDt && reinDt){
         var verMs = new Date(verDt).getTime();
         var reinMs = new Date(reinDt).getTime();
         if (!isNaN(verMs) && !isNaN(reinMs) && reinMs < verMs){
-          alert('Reinstatement Date / Time cannot be earlier than Verification Date / Time.');
-          return;
+          if (!confirm('Reinstatement Date / Time is earlier than Verification Date / Time.\n\nSave anyway?')) return;
         }
       }
       values['Status'] = 'Closed';
@@ -1559,6 +1582,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     document.getElementById('lt-modal-bg').onclick = function(e){ if (e.target.id === 'lt-modal-bg') root.innerHTML = ''; };
     document.getElementById('lt-modal-save').onclick = function(){
       var values = collectLotoModalValues(root);
+      // Rev.113 (Issam, voice, 2026-12-02) — same future-time block as
+      // the Add modal: correcting a record here shouldn't be a way to
+      // leave (or introduce) an impossible Verification time either.
+      var verifyTypedEdit = String(values['Verification Date / Time']||'').trim();
+      if (verifyTypedEdit){
+        var verifyTypedEditMs = new Date(verifyTypedEdit).getTime();
+        if (!isNaN(verifyTypedEditMs) && verifyTypedEditMs > Date.now()){
+          alert('Verification Date / Time cannot be in the future. Please enter the actual time the isolation was verified.');
+          return;
+        }
+      }
       // Closing from Edit goes through the same "every post-task check
       // must be Yes" gate as the dedicated Continue flow — correcting a
       // record here shouldn't be a back door around that requirement.
@@ -1568,17 +1602,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           alert('Status can\'t be set to Closed yet — the following reinstatement checks must be confirmed as "Yes" first:\n\n- ' + missing.join('\n- '));
           return;
         }
-        // Rev.111 — same not-before-isolation-was-verified gate as the
-        // dedicated Continue flow, so correcting a record here can't be
-        // used to close it with an impossible reinstatement time.
+        // Rev.111 — same not-before-isolation-was-verified flag as the
+        // dedicated Continue flow; relaxed to a warning per Issam,
+        // voice, 2026-12-03 — correcting a record here can still be
+        // saved once confirmed, rather than refused outright.
         var verDt2 = values['Verification Date / Time'] || initial['Verification Date / Time'];
         var reinDt2 = values['Reinstatement Date / Time'] || initial['Reinstatement Date / Time'];
         if (verDt2 && reinDt2){
           var verMs2 = new Date(verDt2).getTime();
           var reinMs2 = new Date(reinDt2).getTime();
           if (!isNaN(verMs2) && !isNaN(reinMs2) && reinMs2 < verMs2){
-            alert('Reinstatement Date / Time cannot be earlier than Verification Date / Time.');
-            return;
+            if (!confirm('Reinstatement Date / Time is earlier than Verification Date / Time.\n\nSave anyway?')) return;
           }
         }
       }
