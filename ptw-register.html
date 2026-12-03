@@ -1069,8 +1069,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   // it hasn't, so this falls back to the ordinary blank pfSignBlock.
   // note is optional small print under the name, for a signature
   // recorded on someone else's behalf (the Receiver has no login).
+  //
+  // Rev.114 (Issam, text, 2026-12-03) — found the actual cause of
+  // "the signature shows empty": Issam confirmed the drawn signature
+  // IS saved in the sheet (the cell holds the full
+  // data:image/png;base64,... string) for both the Safety Officer
+  // activation signature and the Receiver closing signature. But this
+  // function used to gate the ENTIRE signed block — image included —
+  // on signedDate alone: `if (!signedDate) return pfSignBlock(...)`.
+  // So whenever the paired date field (Safety Officer Approval Date /
+  // Receiver Closing Signature Date) came back empty for any reason,
+  // the real signature that WAS on file got thrown away too, and the
+  // Pack printed the blank "Sign: ____" placeholder as if nothing had
+  // ever been signed. Fixed so the image shows whenever signatureImg
+  // is present, independent of signedDate — only truly nothing on
+  // file (no date AND no image) falls back to the blank placeholder.
   function pfSignBlockDigital(role, roleAr, name, signedDate, note, signatureImg){
-    if (!signedDate){
+    if (!signedDate && !signatureImg){
       return pfSignBlock(role, roleAr, name);
     }
     // Rev.72 (Issam, voice, 2026-11-18) — when an actual drawn
@@ -1083,7 +1098,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + (signatureImg
         ? '<div class="pf-sign-line" style="margin:4px 0"><img src="'+signatureImg+'" style="max-height:48px;max-width:160px;background:#fff;border:1px solid #ccc;border-radius:4px"></div>'
         : '')
-      + '<div class="pf-sign-line pf-sign-done">✓ Signed on <strong>'+pfEsc(signedDate)+'</strong></div>'
+      + (signedDate
+        ? '<div class="pf-sign-line pf-sign-done">✓ Signed on <strong>'+pfEsc(signedDate)+'</strong></div>'
+        : '<div class="pf-sign-line pf-sign-done">✓ Signed</div>')
       + (note ? '<div class="pf-sign-note">'+pfEsc(note)+'</div>' : '')
       + '</div>';
   }
@@ -1920,6 +1937,78 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     + '</div></body></html>';
   }
 
+  // -- Harness / Fall Protection Inspection (Rev.113, Issam, voice,
+  // 2026-12-03) — "please just show it as a report slip format... a
+  // compact one-page layout like the other pack pages." Harness had no
+  // dedicated builder yet, so the Pack fell back to the generic
+  // data-summary table. Modeled on buildCranePackPrintHtml_ /
+  // buildElectricalPackPrintHtml_'s compact single-table layout, with
+  // a 3-column Yes/No/N-A grid since harness items (unlike crane's or
+  // electrical's) allow an N/A answer. --
+  var HARNESS_ITEMS_ = [
+    'Webbing / Straps Free of Cuts, Fraying, Burns or Chemical Damage',
+    'Stitching Intact, No Loose or Broken Threads',
+    'D-Rings, Buckles and Hardware Free of Cracks, Corrosion or Deformation',
+    'Lanyard / Lifeline Free of Damage, Kinks or Excessive Wear',
+    'Shock / Energy Absorber Pack Intact and Not Previously Deployed',
+    "Labels and Tags Legible (Manufacture Date, Capacity, Standard)",
+    "Within Manufacturer's Service Life"
+  ];
+  function harnPfRow_(label, val){
+    var v = String(val||'').trim().toLowerCase();
+    return '<tr><td>'+pfEsc(label)+'</td><td style="text-align:center">'+(v==='yes'?'&#10003;':'')+'</td>'
+      + '<td style="text-align:center">'+(v==='no'?'&#10003;':'')+'</td><td style="text-align:center">'+(v==='n/a'?'&#10003;':'')+'</td></tr>';
+  }
+  function buildHarnessPackPrintHtml_(rec){
+    var printedAt = new Date().toLocaleString();
+    var resultVal = String(rec['Overall Result']||'').trim();
+    var resultColor = resultVal === 'Unsatisfactory' ? '#B33' : '#1a7a3c';
+    var statusVal = String(rec['Status']||'').trim();
+    var statusColor = statusVal === 'Removed from Service' ? '#B33' : '#1a7a3c';
+    var itemRows = HARNESS_ITEMS_.map(function(it){ return harnPfRow_(it, rec[it]); }).join('');
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
+    + '<title>Harness / Fall Protection Inspection '+pfEsc(rec['Inspection ID'])+'</title>'
+    + '<style>'
+    + 'body{font-family:Arial,Helvetica,sans-serif;font-size:10px;color:#111;margin:0;padding:16px;background:#fff}'
+    + '.pf-toolbar{text-align:right;margin-bottom:10px}'
+    + '.pf-toolbar button{font-size:12px;padding:7px 16px;border-radius:6px;border:1px solid #333;background:#f4f4f4;cursor:pointer}'
+    + '.pf-sheet{max-width:800px;margin:0 auto;border:1px solid #333;padding:14px}'
+    + '.pf-head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #333;padding-bottom:6px;margin-bottom:8px}'
+    + '.pf-head h1{font-size:15px;margin:0}'
+    + '.pf-head .pf-code{font-size:10px;text-align:right}'
+    + '.pf-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:3px 14px;margin-bottom:8px}'
+    + '.pf-field{font-size:10px}'
+    + '.pf-field b{display:block;font-size:8.5px;text-transform:uppercase;color:#555}'
+    + '.pf-tbl{width:100%;border-collapse:collapse;font-size:9.5px;margin-bottom:4px}'
+    + '.pf-tbl th,.pf-tbl td{border:1px solid #999;padding:3px 6px;text-align:left}'
+    + '.pf-tbl th{background:#f6f6f6;text-align:center}'
+    + '.pf-tbl td:first-child{text-align:left}'
+    + '.pf-result{margin-top:8px;padding:8px;border:2px solid '+resultColor+';border-radius:4px;text-align:center;font-weight:700;font-size:13px;color:'+resultColor+'}'
+    + '.pf-status{margin-top:4px;padding:5px;border:1px solid '+statusColor+';border-radius:4px;text-align:center;font-weight:700;font-size:11px;color:'+statusColor+'}'
+    + '.pf-footer{margin-top:8px;font-size:8px;color:#666;border-top:1px solid #999;padding-top:4px}'
+    + '@media print{.pf-toolbar{display:none}body{padding:0}.pf-sheet{border:none}@page{size:A4;margin:10mm}}'
+    + '</style></head><body>'
+    + '<div class="pf-toolbar"><button onclick="window.print()">Print / Save as PDF</button></div>'
+    + '<div class="pf-sheet">'
+      + '<div class="pf-head"><h1>Harness / Fall Protection Inspection</h1>'
+      + '<div class="pf-code">Inspection ID: <b>'+pfEsc(rec['Inspection ID'])+'</b></div></div>'
+      + '<div class="pf-grid3">'
+        + '<div class="pf-field"><b>Date</b>'+pfEsc(rec['Date'])+'</div>'
+        + '<div class="pf-field"><b>Inspection Type</b>'+pfEsc(rec['Inspection Type'])+'</div>'
+        + '<div class="pf-field"><b>Permit Number</b>'+pfEsc(rec['PTW Number'])+'</div>'
+      + '</div>'
+      + '<table class="pf-tbl"><thead><tr><th style="text-align:left">Item</th><th>Yes</th><th>No</th><th>N/A</th></tr></thead><tbody>'
+      + itemRows
+      + '</tbody></table>'
+      + (resultVal === 'Unsatisfactory' ? '<div class="pf-field" style="margin-top:4px"><b>Failed Harness Tag(s) / Notes</b>'+pfEsc(rec['Failed Harness Tag(s) / Notes'])+'</div>' : '')
+      + '<div class="pf-field" style="margin-top:4px"><b>Remarks</b>'+pfEsc(rec['Remarks'])+'</div>'
+      + '<div class="pf-result">'+pfEsc(resultVal || 'NOT YET ASSESSED')+'</div>'
+      + (statusVal ? '<div class="pf-status">Status: '+pfEsc(statusVal)+'</div>' : '')
+      + '<div class="pf-grid3" style="margin-top:8px"><div class="pf-field"><b>Inspected By</b>'+pfEsc(rec['Inspected By'])+'</div></div>'
+      + '<div class="pf-footer">Generated from the SAGCO IMS Portal on '+pfEsc(printedAt)+'. Not valid without original signature.</div>'
+    + '</div></body></html>';
+  }
+
   // Maps a CHECKLIST_VIEW_SOURCES_ key to its ported exact-layout
   // builder, for the six checklist types that have one. A key with
   // no entry here (harness, painting, civil, pipeline) falls through
@@ -1932,7 +2021,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     cs: buildCsPreEntryPackPrintHtml_,
     crane: buildCranePackPrintHtml_,
     scaffold: buildScaffoldPackPrintHtml_,
-    electrical: buildElectricalPackPrintHtml_
+    electrical: buildElectricalPackPrintHtml_,
+    harness: buildHarnessPackPrintHtml_
   };
 
   // Full attendee-table Toolbox Talk section for the Pack (Rev.80) —
