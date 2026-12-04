@@ -197,6 +197,55 @@
   // live in Drive via two small backend additions (uploadPtwAttachmentFile
   // / getPtwAttachmentFile) since a sheet cell can't hold a real PDF.
   var _attachments = null;
+  // Rev.119 (Issam, voice, 2026-12-04) — Task 35's second half: "the
+  // permit just shows the count of our actions". The Action Register
+  // ('capa' tab) has no Permit ID column of its own — every escalation
+  // is tied to the SOURCE checklist record it came from (e.g. 'Source
+  // Harness Inspection ID'), per the real capa-wizard.js hand-off
+  // contract (Rev.18–23). So counting a permit's open actions means:
+  // find this permit's own linked record in each of the 9 PTW
+  // checklist tabs (same findLinkedRow_ lookup every readiness check
+  // above already uses), then count capa rows whose matching Source-
+  // <Type> ID column names one of those record IDs and whose Status
+  // isn't Closed. Mirrors ptw-register.html's own
+  // ACTION_LINK_MAP_/countOpenActionsForPermit_ exactly — keep both in
+  // step if a new checklist type is ever added.
+  var _capa = null;
+  var ACTION_LINK_MAP_ = {
+    cs:       { data: function(){ return _cs; },      permitCol:'PTW Number',    ownCol:'Entry ID',      srcCol:'Source Confined Space Entry ID' },
+    loto:     { data: function(){ return _loto; },    permitCol:'PTW Number',    ownCol:'LOTO ID',       srcCol:'Source LOTO Job ID' },
+    crane:    { data: function(){ return _crane; },   permitCol:'PTW Number',    ownCol:'Inspection ID', srcCol:'Source Crane Inspection ID' },
+    hotwork:  { data: function(){ return _hw; },      permitCol:'PTW Number',    ownCol:'Record ID',     srcCol:'Source Hot Work ID' },
+    scaffold: { data: function(){ return _scaffold; },permitCol:'Permit Number', ownCol:'Inspection ID', srcCol:'Source Scaffold Inspection ID' },
+    harness:  { data: function(){ return _harness; }, permitCol:'PTW Number',    ownCol:'Inspection ID', srcCol:'Source Harness Inspection ID' },
+    painting: { data: function(){ return _paint; },   permitCol:'PTW Number',    ownCol:'Checklist ID',  srcCol:'Source Painting Checklist ID' },
+    civilwork:{ data: function(){ return _civil; },   permitCol:'PTW Number',    ownCol:'Checklist ID',  srcCol:'Source Civil Work Checklist ID' },
+    pipeline: { data: function(){ return _pipe; },    permitCol:'PTW Number',    ownCol:'Checklist ID',  srcCol:'Source Pipeline Checklist ID' }
+  };
+  function openActionsCountForPermit_(rec){
+    var capa = _capa;
+    if (!capa || !capa.headers || !capa.rows) return 0;
+    var permitId = rec['Permit ID'];
+    var statusIdx = colIdx(capa.headers, 'Status');
+    var ids = [];
+    Object.keys(ACTION_LINK_MAP_).forEach(function(key){
+      var m = ACTION_LINK_MAP_[key];
+      var found = findLinkedRow_(m.data(), permitId, m.permitCol, m.ownCol);
+      if (found && found.id) ids.push({ srcCol: m.srcCol, id: found.id });
+    });
+    if (!ids.length) return 0;
+    var count = 0;
+    capa.rows.forEach(function(row){
+      var status = statusIdx>=0 ? String(row[statusIdx]||'').trim().toLowerCase() : '';
+      if (status === 'closed') return;
+      var matched = ids.some(function(entry){
+        var idx = colIdx(capa.headers, entry.srcCol);
+        return idx>=0 && String(row[idx]||'').trim() === entry.id;
+      });
+      if (matched) count++;
+    });
+    return count;
+  }
   function permitNeedsConfinedSpace(rec){ return /confined/i.test(String(rec['Work Involved']||'')); }
   function permitNeedsLoto(rec){
     if (String(rec['Service Isolation']||'').trim()) return true;
@@ -267,13 +316,13 @@
       fetchTab('hotwork_checklist'), fetchTab('electrical_checklist'), fetchTab('loto_register'), fetchTab('cs_entry'),
       fetchTab('crane_checklist'), fetchTab('scaffold_inspection'), fetchTab('harness_fall_protection'),
       fetchTab('painting_checklist'), fetchTab('civil_work_checklist'), fetchTab('pipeline_checklist'),
-      fetchTab('ptw_attachments')
+      fetchTab('ptw_attachments'), fetchTab('capa')
     ]).then(function(r){
       _reg = r[0]; _issuers = r[1]; _users = r[2];
       _hw = r[3]; _elec = r[4]; _loto = r[5]; _cs = r[6];
       _crane = r[7]; _scaffold = r[8]; _harness = r[9];
       _paint = r[10]; _civil = r[11]; _pipe = r[12];
-      _attachments = r[13];
+      _attachments = r[13]; _capa = r[14];
       // Rev.96 (Issam, voice, 2026-11-23) — the super admin account
       // counts as an authorized issuer as an exception, even when it
       // isn't itself listed on the ptw_authorized_issuers roster, so
@@ -1252,6 +1301,12 @@
     // lives inside the classic page's own Edit view once they're in).
     // Permit Pack below stays active for everyone regardless.
     var isClosedCard = String(rec['Status']||'').trim().toLowerCase() === 'closed';
+    // Rev.119 (Issam, voice, 2026-12-04) — Task 35's permit-side count
+    // of open actions raised off this permit's own checklists.
+    var openActions = openActionsCountForPermit_(rec);
+    var openActionsHtml = openActions > 0
+      ? '<span class="pm-badge pm-b-red" style="margin-left:6px">⚡ ' + openActions + ' Open Action' + (openActions > 1 ? 's' : '') + '</span>'
+      : '';
     var actionHtml = (mine && (!isClosedCard || _amSuperAdmin))
       ? (stage
           ? '<button type="button" class="pm-card-action pm-act-main" onclick="PM.openApproval(\'' + esc(rec['Permit ID']) + '\')">' + esc(actionLabel(rec, role)) + '</button>'
@@ -1261,7 +1316,7 @@
       + (isNew ? '<div class="pm-new-badge">✓ Just created</div>' : '')
       + '<div class="pm-card-top"><span class="pm-card-id">' + id + '</span>'
         + (mine ? '' : '<span class="pm-badge pm-b-grey" style="margin-right:6px">View Only</span>')
-        + badgeHtml(rec['Status'], stage ? rec['Permit ID'] : null) + '</div>'
+        + badgeHtml(rec['Status'], stage ? rec['Permit ID'] : null) + openActionsHtml + '</div>'
       + '<div class="pm-card-meta">'
         + '<b>' + esc(rec['Area']||'—') + '</b>' + (rec['Location'] ? ' · ' + esc(rec['Location']) : '') + (rec['Date'] ? ' · ' + esc(displayDate_(rec['Date'])) : '') + '<br>'
         + esc(rec['Work Involved']||'—') + '<br>'

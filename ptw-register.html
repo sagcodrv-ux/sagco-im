@@ -2573,13 +2573,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // so the two sit side by side: Status is the person-set state,
     // Workflow is what's automatically known about its linked
     // checklists. Register table only.
-    if (tKeyName === 'register') html += '<th>Workflow</th>';
+    if (tKeyName === 'register') html += '<th>Workflow</th><th>Open Actions</th>';
     html += '</tr></thead><tbody>';
 
     var issuerColIdx = colIdx(data.headers, 'Permit Issuer - Name');
 
     if (!visibleRows.length){
-      var colspan = data.headers.length - (statusIdx>-1?1:0) + (tKeyName==='register'?1:0);
+      var colspan = data.headers.length - (statusIdx>-1?1:0) + (tKeyName==='register'?2:0);
       html += '<tr><td colspan="'+colspan+'"><div class="empty-state"><strong>No matching records</strong>Try a different search or clear the filter.</div></td></tr>';
     } else {
       var selId = _selected[tKeyName];
@@ -2604,6 +2604,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           data.headers.forEach(function(h,hi){ rec[h] = row[hi]; });
           var ws = computeWorkflowStatus(rec);
           html += '<td><span class="badge kc-' + ws.color + '">' + String(ws.label).replace(/</g,'&lt;') + '</span></td>';
+          var openActions = countOpenActionsForPermit_(rec['Permit ID']);
+          html += '<td>' + (openActions > 0 ? '<span class="badge kc-red">⚡ ' + openActions + '</span>' : '<span style="color:var(--text-lt)">—</span>') + '</td>';
         }
         html += '</tr>';
       });
@@ -2674,7 +2676,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         loadHotWorkRecords(), loadScaffoldRecords(), loadHarnessRecords(),
         loadPaintingRecords(), loadCivilRecords(), loadPipelineRecords(),
         loadElectricalRecords(), loadTbtAttendeeRecords(),
-        loadUsersRecords(), loadPtwAttachments()
+        loadUsersRecords(), loadPtwAttachments(), loadCapaRecords()
       ])
     ).then(function(){
       renderDashboard();
@@ -3191,6 +3193,65 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       return _pipelineCache;
     }).catch(function(){ _pipelineCache = {headers:[],rows:[]}; return _pipelineCache; });
     return _pipelineFetchPromise;
+  }
+  // Rev.119 (Issam, voice, 2026-12-04) — Task 35's second half: "the
+  // permit just shows the count of our actions". Mirrors
+  // ptw-mobile.html's own ACTION_LINK_MAP_/openActionsCountForPermit_
+  // exactly — keep both in step if a new checklist type is ever
+  // added. The Action Register ('capa' tab) has no Permit ID column
+  // of its own; every escalation is tied to the SOURCE checklist
+  // record it came from (e.g. 'Source Harness Inspection ID', per the
+  // real capa-wizard.js hand-off contract, Rev.18–23), so counting a
+  // permit's open actions means: find this permit's own linked record
+  // in each of the 9 PTW checklist tabs (reusing CHECKLIST_VIEW_SOURCES_
+  // and findAllLinkedRows_ above), then count capa rows whose matching
+  // Source-<Type> ID column names one of those record IDs and whose
+  // Status isn't Closed.
+  var _capaCache = null, _capaFetchPromise = null;
+  function loadCapaRecords(){
+    if (_capaCache) return Promise.resolve(_capaCache);
+    if (_capaFetchPromise) return _capaFetchPromise;
+    _capaFetchPromise = fetch(SHEETS_URL + '?tab=capa&action=read').then(function(r){ return r.json(); }).then(function(data){
+      _capaCache = (data && data.headers && data.rows) ? data : {headers:[],rows:[]};
+      return _capaCache;
+    }).catch(function(){ _capaCache = {headers:[],rows:[]}; return _capaCache; });
+    return _capaFetchPromise;
+  }
+  var ACTION_OWN_ID_COL_ = { cs:'Entry ID', loto:'LOTO ID', crane:'Inspection ID', hotwork:'Record ID',
+    scaffold:'Inspection ID', harness:'Inspection ID', painting:'Checklist ID', civil:'Checklist ID', pipeline:'Checklist ID' };
+  var ACTION_SOURCE_COL_ = { cs:'Source Confined Space Entry ID', loto:'Source LOTO Job ID', crane:'Source Crane Inspection ID',
+    hotwork:'Source Hot Work ID', scaffold:'Source Scaffold Inspection ID', harness:'Source Harness Inspection ID',
+    painting:'Source Painting Checklist ID', civil:'Source Civil Work Checklist ID', pipeline:'Source Pipeline Checklist ID' };
+  function countOpenActionsForPermit_(permitId){
+    var capa = _capaCache;
+    if (!capa || !capa.headers || !capa.rows) return 0;
+    var statusIdx = colIdx(capa.headers, 'Status');
+    var ids = [];
+    Object.keys(ACTION_OWN_ID_COL_).forEach(function(key){
+      var src = CHECKLIST_VIEW_SOURCES_[key];
+      if (!src) return;
+      var data = src.cache();
+      var rows = findAllLinkedRows_(data, permitId, src.idCol);
+      if (!rows.length) return;
+      var ownIdx = colIdx(data.headers, ACTION_OWN_ID_COL_[key]);
+      if (ownIdx < 0) return;
+      rows.forEach(function(row){
+        var v = String(row[ownIdx]||'').trim();
+        if (v) ids.push({ srcCol: ACTION_SOURCE_COL_[key], id: v });
+      });
+    });
+    if (!ids.length) return 0;
+    var count = 0;
+    capa.rows.forEach(function(row){
+      var status = statusIdx>=0 ? String(row[statusIdx]||'').trim().toLowerCase() : '';
+      if (status === 'closed') return;
+      var matched = ids.some(function(entry){
+        var idx = colIdx(capa.headers, entry.srcCol);
+        return idx>=0 && String(row[idx]||'').trim() === entry.id;
+      });
+      if (matched) count++;
+    });
+    return count;
   }
   // Rev.76 (Issam, voice, 2026-11-18) — same single-record "last
   // matching row wins" convention as Painting/Civil Work/Pipeline.
