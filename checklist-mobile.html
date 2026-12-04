@@ -379,24 +379,30 @@
         { title:'Execution — Continuous Monitoring', fields:['Firewatch Maintained Throughout (Y/N/NA)','Combustible Gas Levels Monitored (Y/N/NA)'] },
         { title:'Post Hot Work — Fire Safety', fields:['Firewatch 30 Min After Completion (Y/N/NA)','Area Inspected For Smoldering Materials (Y/N/NA)','Fire Detection Systems Verified (Y/N/NA)'] },
         { title:'Post Hot Work — Clean-up', fields:['Tools And Equipment Removed (Y/N/NA)','Shields And Barriers Removed (Y/N/NA)','Combustibles Returned Only When Safe (Y/N/NA)'] },
-        { title:'Permit Closure', fields:['Work Completed Time','Work Completed And Area Inspected (Y/N)','Inspector Name','Final Inspection Date/Time','Remarks','Closure Result','Action Reference'] }
+        { title:'Permit Closure', fields:['Work Completed Time','Inspector Name','Final Inspection Date/Time','Remarks','Closure Result','Action Reference'] }
       ],
-      closureItems: ['Hot Work Permit Displayed (Y/N/NA)','Only Authorized Personnel Conduct Work (Y/N/NA)',
+      // Rev.120 (Issam, voice, 2026-12-04) — "Work Completed And Area
+      // Inspected (Y/N)" removed outright: Issam's own point was that a
+      // single Yes/No restating the checklist's own verdict is
+      // redundant, and worse, it let Closure Result say Cleared even
+      // when a real item further up had just been answered No — a
+      // contradiction an auditor would catch immediately. Closure
+      // Result now computes the same way every other checklist's
+      // Result/Tag Status/Inspection Result does (see cfg.autoResult):
+      // any one of the 13 Execution/Post Hot Work items below answered
+      // No makes it Issues Noted; all Yes/N-A makes it Cleared. N/A is
+      // a valid answer and never counts as a failure, same convention
+      // as every other (Y/N/NA) checklist in this file.
+      items: ['Hot Work Permit Displayed (Y/N/NA)','Only Authorized Personnel Conduct Work (Y/N/NA)',
         'Hot Work Equipment Inspected (Y/N/NA)','Gas Cylinders Secured (Y/N/NA)','Hoses Checked For Leaks (Y/N/NA)',
         'Firewatch Maintained Throughout (Y/N/NA)','Combustible Gas Levels Monitored (Y/N/NA)',
         'Firewatch 30 Min After Completion (Y/N/NA)','Area Inspected For Smoldering Materials (Y/N/NA)','Fire Detection Systems Verified (Y/N/NA)',
-        'Tools And Equipment Removed (Y/N/NA)','Shields And Barriers Removed (Y/N/NA)','Combustibles Returned Only When Safe (Y/N/NA)',
-        'Work Completed And Area Inspected (Y/N)'],
-      segFields: { 'Work Completed And Area Inspected (Y/N)': YESNO },
-      // Rev.119 (Issam, voice, 2026-12-04) — Closure Result used to be
-      // a manual Cleared/Issues Noted pick; now computed automatically
-      // from the single "Work Completed And Area Inspected (Y/N)"
-      // answer, same concept as every other checklist's computed
-      // Result/Tag Status/Inspection Result (see cfg.autoResult), just
-      // driven by one field instead of a list of items. This also
-      // makes the "⚡ Save & Escalate to Action" button show here on
-      // Issues Noted, same as the other 9 checklist types.
-      singleFieldResult: { source: 'Work Completed And Area Inspected (Y/N)', field: 'Closure Result', pass: 'Cleared', fail: 'Issues Noted' },
+        'Tools And Equipment Removed (Y/N/NA)','Shields And Barriers Removed (Y/N/NA)','Combustibles Returned Only When Safe (Y/N/NA)'],
+      autoResult: { field:'Closure Result', pass:'Cleared', fail:'Issues Noted', requireAllItems:true },
+      // Populated automatically below by the ['hotwork','hotwork_continue']
+      // (Y/N/NA) auto-detect loop — must exist as an object (even
+      // empty) for that loop to write into.
+      segFields: {},
       textareaFields: ['Remarks'],
       // Rev.119 (Issam, voice, 2026-12-04) — Action Reference used to be
       // a required field, blocking the save until something was typed
@@ -685,12 +691,14 @@
   };
   // Auto-detect Hot Work's (Y/N/NA) items as segmented fields —
   // listed explicitly above would just repeat the same long names.
-  // Rev.112 — hotwork_continue's own Execution/Post Hot Work (Y/N/NA)
-  // items get the same treatment (mirrors hot-work.html's own
-  // SELECT_FIELDS-driven dropdowns for these exact fields); its two
-  // already-explicit segFields (Work Completed And Area Inspected,
-  // Closure Result) are left untouched by the `if (c.segFields[f])
-  // return`-style guard below.
+  // Rev.112/Rev.120 — hotwork_continue's own Execution/Post Hot Work
+  // (Y/N/NA) items get the same treatment (mirrors hot-work.html's own
+  // SELECT_FIELDS-driven dropdowns for these exact fields). Closure
+  // Result itself is never a segfield (it's rendered read-only via
+  // cfg.autoResult in fieldHtml, same as every other checklist type),
+  // so this loop's `if (c.segFields[f]) return` guard never actually
+  // fires for hotwork_continue any more — kept generic since every
+  // other type using this loop still relies on it.
   ['hotwork','hotwork_continue'].forEach(function(key){
     (CONFIGS[key].steps||[]).forEach(function(step){
       (step.fields||[]).forEach(function(f){
@@ -1277,21 +1285,6 @@
       var arColor = arClass === 'pm-sel-yes' ? 'var(--pdw-grn)' : arClass === 'pm-sel-no' ? 'var(--pdw-red)' : 'var(--pdw-text)';
       return '<div class="pm-field"><label>' + esc(f) + '</label><input type="text" value="' + esc(arVal) + '" readonly style="color:' + arColor + ';font-weight:700;border-color:' + arColor + '" title="Calculated automatically from the checklist answers above"></div>';
     }
-    // Rev.119 (Issam, voice, 2026-12-04) — same idea as cfg.autoResult
-    // just driven by one Yes/No field (Hot Work's "Work Completed And
-    // Area Inspected (Y/N)") instead of a list of items: computed and
-    // shown read-only, recalculated every time this step is reached.
-    // Left blank until the source is actually answered, so it never
-    // misleadingly shows "Cleared" before the person has answered.
-    if (cfg.singleFieldResult && f === cfg.singleFieldResult.field){
-      var sfr = cfg.singleFieldResult;
-      var sfrSrcVal = String(_values[sfr.source]||'').trim();
-      var sfrVal = sfrSrcVal ? (sfrSrcVal === 'No' ? sfr.fail : sfr.pass) : '';
-      _values[f] = sfrVal;
-      var sfrClass = segClass_(sfrVal);
-      var sfrColor = sfrClass === 'pm-sel-yes' ? 'var(--pdw-grn)' : sfrClass === 'pm-sel-no' ? 'var(--pdw-red)' : 'var(--pdw-text)';
-      return '<div class="pm-field"><label>' + esc(f) + '</label><input type="text" value="' + esc(sfrVal) + '" readonly style="color:' + sfrColor + ';font-weight:700;border-color:' + sfrColor + '" title="Calculated automatically from \'' + esc(sfr.source) + '\'"></div>';
-    }
     var type = isDateLike(f) ? (isTimeLike(f) ? 'datetime-local' : 'date') : (isTimeLike(f) ? 'time' : (isNumericLike(f) ? 'number' : 'text'));
     var step = isNumericLike(f) ? ' step="0.1"' : '';
     // Suggestions only make sense for plain free text, not dates,
@@ -1373,15 +1366,6 @@
           _values[f] = btn.getAttribute('data-val');
           segEl.querySelectorAll('button').forEach(function(b){ b.className = ''; });
           btn.className = segClass_(btn.getAttribute('data-val'));
-          // Rev.119 (Issam, voice, 2026-12-04) — when this field drives
-          // a computed result shown on this SAME step (Hot Work's
-          // Closure Result, from "Work Completed And Area Inspected
-          // (Y/N)"), re-render right away so the computed value and
-          // the Escalate to Action button both reflect it immediately,
-          // not only the next time this step happens to be reached.
-          if (cfg.singleFieldResult && cfg.singleFieldResult.source === f){
-            renderStep();
-          }
         };
       });
     });
@@ -1592,15 +1576,15 @@
         }
       }
     }
-    // Rev.100 — Hot Work's Execution/Post/Closure gate: Closure Result
-    // can only be Cleared once every item above (not just this step's
-    // own) is answered; Issues Noted carries no such requirement,
-    // mirroring hot-work.html's own openContinue save-check exactly.
+    // Rev.100/Rev.120 — Hot Work's Execution/Post/Closure gate: every
+    // item must be answered (Yes/No/N/A, never blank) before this can
+    // save at all — Closure Result is computed from them (cfg.items/
+    // cfg.autoResult above), so there's no longer a "only required if
+    // picking Cleared" escape; mirroring hot-work.html's own
+    // openContinue save-check exactly.
     if (TYPE === 'hotwork_continue' && isLastStep()){
-      if (String(_values['Closure Result']||'').trim() === 'Cleared'){
-        var missingHw = (cfg.closureItems||[]).filter(function(f){ return !String(_values[f]||'').trim(); });
-        if (missingHw.length) return 'This checklist cannot be saved as Cleared yet — the following items must be answered first:\n- ' + missingHw.join('\n- ');
-      }
+      var missingHw = (cfg.items||[]).filter(function(f){ return !String(_values[f]||'').trim(); });
+      if (missingHw.length) return 'This checklist cannot be saved yet — the following items must be answered first:\n- ' + missingHw.join('\n- ');
       // Rev.112 — the mandatory 30-minute fire watch itself: closure
       // can't be saved at all until it's both been stamped and run its
       // full course, same as hot-work.html's own desktop gate.
@@ -1730,15 +1714,6 @@
       if (ar.statusField && !String(_values[ar.statusField.field]||'').trim()){
         _values[ar.statusField.field] = anyNo ? ar.statusField.fail : ar.statusField.pass;
       }
-    }
-    // Rev.119 — defense in depth alongside fieldHtml's own live
-    // recalculation: make sure Closure Result is right at save time
-    // even if the Permit Closure step was never actually re-rendered
-    // after the last change to its source field.
-    if (cfg.singleFieldResult){
-      var sfr2 = cfg.singleFieldResult;
-      var sfrSrcVal2 = String(_values[sfr2.source]||'').trim();
-      if (sfrSrcVal2) _values[sfr2.field] = sfrSrcVal2 === 'No' ? sfr2.fail : sfr2.pass;
     }
     if (cfg.correctiveAction){
       var ca = cfg.correctiveAction;
