@@ -387,7 +387,16 @@
         'Firewatch 30 Min After Completion (Y/N/NA)','Area Inspected For Smoldering Materials (Y/N/NA)','Fire Detection Systems Verified (Y/N/NA)',
         'Tools And Equipment Removed (Y/N/NA)','Shields And Barriers Removed (Y/N/NA)','Combustibles Returned Only When Safe (Y/N/NA)',
         'Work Completed And Area Inspected (Y/N)'],
-      segFields: { 'Work Completed And Area Inspected (Y/N)': YESNO, 'Closure Result': ['Cleared','Issues Noted'] },
+      segFields: { 'Work Completed And Area Inspected (Y/N)': YESNO },
+      // Rev.119 (Issam, voice, 2026-12-04) — Closure Result used to be
+      // a manual Cleared/Issues Noted pick; now computed automatically
+      // from the single "Work Completed And Area Inspected (Y/N)"
+      // answer, same concept as every other checklist's computed
+      // Result/Tag Status/Inspection Result (see cfg.autoResult), just
+      // driven by one field instead of a list of items. This also
+      // makes the "⚡ Save & Escalate to Action" button show here on
+      // Issues Noted, same as the other 9 checklist types.
+      singleFieldResult: { source: 'Work Completed And Area Inspected (Y/N)', field: 'Closure Result', pass: 'Cleared', fail: 'Issues Noted' },
       textareaFields: ['Remarks'],
       // Rev.119 (Issam, voice, 2026-12-04) — Action Reference used to be
       // a required field, blocking the save until something was typed
@@ -1268,6 +1277,21 @@
       var arColor = arClass === 'pm-sel-yes' ? 'var(--pdw-grn)' : arClass === 'pm-sel-no' ? 'var(--pdw-red)' : 'var(--pdw-text)';
       return '<div class="pm-field"><label>' + esc(f) + '</label><input type="text" value="' + esc(arVal) + '" readonly style="color:' + arColor + ';font-weight:700;border-color:' + arColor + '" title="Calculated automatically from the checklist answers above"></div>';
     }
+    // Rev.119 (Issam, voice, 2026-12-04) — same idea as cfg.autoResult
+    // just driven by one Yes/No field (Hot Work's "Work Completed And
+    // Area Inspected (Y/N)") instead of a list of items: computed and
+    // shown read-only, recalculated every time this step is reached.
+    // Left blank until the source is actually answered, so it never
+    // misleadingly shows "Cleared" before the person has answered.
+    if (cfg.singleFieldResult && f === cfg.singleFieldResult.field){
+      var sfr = cfg.singleFieldResult;
+      var sfrSrcVal = String(_values[sfr.source]||'').trim();
+      var sfrVal = sfrSrcVal ? (sfrSrcVal === 'No' ? sfr.fail : sfr.pass) : '';
+      _values[f] = sfrVal;
+      var sfrClass = segClass_(sfrVal);
+      var sfrColor = sfrClass === 'pm-sel-yes' ? 'var(--pdw-grn)' : sfrClass === 'pm-sel-no' ? 'var(--pdw-red)' : 'var(--pdw-text)';
+      return '<div class="pm-field"><label>' + esc(f) + '</label><input type="text" value="' + esc(sfrVal) + '" readonly style="color:' + sfrColor + ';font-weight:700;border-color:' + sfrColor + '" title="Calculated automatically from \'' + esc(sfr.source) + '\'"></div>';
+    }
     var type = isDateLike(f) ? (isTimeLike(f) ? 'datetime-local' : 'date') : (isTimeLike(f) ? 'time' : (isNumericLike(f) ? 'number' : 'text'));
     var step = isNumericLike(f) ? ' step="0.1"' : '';
     // Suggestions only make sense for plain free text, not dates,
@@ -1349,6 +1373,15 @@
           _values[f] = btn.getAttribute('data-val');
           segEl.querySelectorAll('button').forEach(function(b){ b.className = ''; });
           btn.className = segClass_(btn.getAttribute('data-val'));
+          // Rev.119 (Issam, voice, 2026-12-04) — when this field drives
+          // a computed result shown on this SAME step (Hot Work's
+          // Closure Result, from "Work Completed And Area Inspected
+          // (Y/N)"), re-render right away so the computed value and
+          // the Escalate to Action button both reflect it immediately,
+          // not only the next time this step happens to be reached.
+          if (cfg.singleFieldResult && cfg.singleFieldResult.source === f){
+            renderStep();
+          }
         };
       });
     });
@@ -1450,6 +1483,18 @@
         _values['Work Completed Time'] = toLocalDatetimeValue_(now);
         _values['_wctStampedMs'] = now.getTime();
         renderStep();
+        // Rev.119 (Issam, voice, 2026-12-04) — "if the stamp
+        // completed, no need to restamp it again after reopening": a
+        // stamp is a record of when something happened, so it's
+        // persisted the moment it's taken, not only at final Save.
+        // This also covers resuming later — the safety officer can
+        // leave this form and come back without waiting the full
+        // 30-minute fire watch out in the app, since the reload path
+        // (mode:'continue') already pulls every saved column, and
+        // _wctStampedMs itself always falls back to re-parsing this
+        // same persisted value (see tickFireWatch_ above).
+        postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: RECORD_ID_PARAM}, { 'Work Completed Time': _values['Work Completed Time'] })
+          .catch(function(){ /* best-effort — the in-memory stamp still drives this session's own fire watch either way */ });
       };
     }
   }
@@ -1486,6 +1531,7 @@
       // "once the result of the questionnaire showed failed... you can
       // show the button of raising to action mode."
       + ((isLast && TYPE_ESCALATE_MAP_[TYPE] && (cfg.items||[]).length && hasFailedItem_())
+          || (isLast && TYPE === 'hotwork_continue' && _values['Closure Result'] === 'Issues Noted')
         ? '<button type="button" class="pm-btn-back" style="margin-top:10px;width:100%;border-color:var(--pdw-red)!important;color:var(--pdw-red)" onclick="CHKM.escalateAndSave()">⚡ Save &amp; Escalate to Action</button>'
         : '');
     wireFieldEvents(root);
@@ -1685,6 +1731,15 @@
         _values[ar.statusField.field] = anyNo ? ar.statusField.fail : ar.statusField.pass;
       }
     }
+    // Rev.119 — defense in depth alongside fieldHtml's own live
+    // recalculation: make sure Closure Result is right at save time
+    // even if the Permit Closure step was never actually re-rendered
+    // after the last change to its source field.
+    if (cfg.singleFieldResult){
+      var sfr2 = cfg.singleFieldResult;
+      var sfrSrcVal2 = String(_values[sfr2.source]||'').trim();
+      if (sfrSrcVal2) _values[sfr2.field] = sfrSrcVal2 === 'No' ? sfr2.fail : sfr2.pass;
+    }
     if (cfg.correctiveAction){
       var ca = cfg.correctiveAction;
       var anyNoCa = (cfg.items||[]).some(function(f){ return _values[f] === 'No'; });
@@ -1735,10 +1790,13 @@
             if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
             return;
           }
-          // Rev.112 — mirrors hot-work.html's own closure save exactly:
-          // "Issues Noted" auto-escalates to the Action Register unless
-          // one is already on file for this record.
-          if (TYPE === 'hotwork_continue' && String(updateValues['Closure Result']||'').trim() === 'Issues Noted'){
+          // Rev.119 (Issam, voice, 2026-12-04) — used to auto-escalate
+          // silently on any save where Closure Result was Issues
+          // Noted; now matches the other 9 checklist types exactly —
+          // only the explicit "⚡ Save & Escalate to Action" button
+          // (_pendingEscalate_) opens the Action Register, same as
+          // everywhere else in the app.
+          if (TYPE === 'hotwork_continue' && _pendingEscalate_){
             var recForEsc = {};
             Object.keys(_values).forEach(function(k){ recForEsc[k] = _values[k]; });
             doEscalate_(RECORD_ID_PARAM, recForEsc);
