@@ -917,7 +917,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           if (window._reenableModalSave) window._reenableModalSave();
           return;
         }
-        if (Date.now() - new Date(wctVal).getTime() < FIRE_WATCH_MS){
+        // Prefer the exact-ms stamp set the instant the button was
+        // pressed (this same session) over re-parsing the minute-
+        // precision display string — same preference order as the
+        // live countdown in wireFireWatchTimer_'s render() above, and
+        // immune either way to the device's own ambient timezone.
+        var wctInputEl = root.querySelector('#hw-wct-input');
+        var wctStampedMsAttr = wctInputEl ? wctInputEl.getAttribute('data-stamped-ms') : null;
+        var wctStampedMs = wctStampedMsAttr ? parseInt(wctStampedMsAttr, 10) : riyadhStringToEpochMs_(wctVal);
+        if (Date.now() - wctStampedMs < FIRE_WATCH_MS){
           alert('The 30-minute post-work fire watch is still running — please wait until it completes before closing this checklist.');
           if (window._reenableModalSave) window._reenableModalSave();
           return;
@@ -1077,6 +1085,35 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var pad = function(n){ return n < 10 ? '0'+n : ''+n; };
     return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
   }
+  // Rev.122 (Issam, voice+text, 2026-12-04/05 — live PTW-800 fire-watch
+  // misread: "607/627 minutes remaining" for a stamp that had actually
+  // already elapsed) — every "Work Completed Time" value this page
+  // ever reads back from the sheet was written by SAGCO_IMS_AppsScript_
+  // UPDATED.gs's readSheet(), which formats it with an EXPLICIT
+  // 'Asia/Riyadh' zone (its own TZ constant, Rev.112) regardless of
+  // the Apps Script project's own Time Zone setting — so the string is
+  // ALWAYS Riyadh wall-clock time, e.g. "2026-12-04 23:13". The bug:
+  // parsing that string back with the browser's own `new Date(...)`
+  // (both here and in the save-time gate below) silently assumes the
+  // DEVICE's own system timezone is also Asia/Riyadh — true most of
+  // the time, but not guaranteed, and when it's briefly off (a
+  // webview/OS timezone quirk, roaming, a stale locale) the stamp is
+  // misread by however many hours that device differs from Riyadh —
+  // confirmed live: sheet held Dec 4 23:13 (correct, matches when
+  // Issam actually tapped the stamp), the page showed Dec 5 10:13 and
+  // counted 627 minutes still remaining on an already-elapsed 30-
+  // minute window. This parses the stored string explicitly as Riyadh
+  // time, every time, with NO dependency on the device's own ambient
+  // timezone — matching TZ='Asia/Riyadh' on the backend exactly, so
+  // the two sides can never disagree again regardless of what
+  // timezone any given device/browser happens to be in.
+  var RIYADH_OFFSET_MS_ = 3 * 60 * 60 * 1000; // Asia/Riyadh is a fixed UTC+3, no DST
+  function riyadhStringToEpochMs_(s){
+    var m = String(s || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+    if (!m) return NaN;
+    var utcMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+    return utcMs - RIYADH_OFFSET_MS_;
+  }
   // Overridable in tests (window.__HW_FIRE_WATCH_MS) so a Playwright
   // run can verify the gating without waiting out a real 30 minutes.
   var FIRE_WATCH_MS = window.__HW_FIRE_WATCH_MS || (30 * 60 * 1000);
@@ -1107,15 +1144,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // pressed; a record reopened later (no attribute, only the saved
       // minute-precision value) falls back to parsing the value itself.
       var stampedMsAttr = wctInput.getAttribute('data-stamped-ms');
-      var stamped = stampedMsAttr ? new Date(parseInt(stampedMsAttr, 10)) : new Date(wct);
-      if (isNaN(stamped.getTime())) return;
-      var remaining = FIRE_WATCH_MS - (Date.now() - stamped.getTime());
+      var stampedMs = stampedMsAttr ? parseInt(stampedMsAttr, 10) : riyadhStringToEpochMs_(wct);
+      if (isNaN(stampedMs)) return;
+      var remaining = FIRE_WATCH_MS - (Date.now() - stampedMs);
       if (remaining > 0){
         var mm = Math.floor(remaining/60000), ss = Math.floor((remaining%60000)/1000);
         if (timerEl) timerEl.innerHTML = '<span style="display:inline-block;padding:6px 12px;border-radius:8px;background:rgba(240,104,92,.18);color:var(--hwred);font-weight:700;font-size:12px">🔥 Fire watch in progress — ' + mm + ':' + (ss<10?'0':'') + ss + ' remaining</span>';
         if (saveBtn){ saveBtn.disabled = true; saveBtn.title = 'The 30-minute post-work fire watch is still running.'; }
       } else {
-        var doneAt = new Date(stamped.getTime() + FIRE_WATCH_MS);
+        var doneAt = new Date(stampedMs + FIRE_WATCH_MS);
         if (timerEl) timerEl.innerHTML = '<span style="display:inline-block;padding:6px 12px;border-radius:8px;background:rgba(79,203,158,.18);color:var(--hwgrn);font-weight:700;font-size:12px">✓ 30-minute fire watch complete (at ' + doneAt.toLocaleTimeString() + ')</span>';
         if (saveBtn){ saveBtn.disabled = false; saveBtn.title = ''; }
         if (fi && !fi.value) fi.value = toLocalDatetimeValue_(doneAt);

@@ -879,10 +879,29 @@
   var _hwFireWatchMs = window.__HW_FIRE_WATCH_MS || (30 * 60 * 1000);
   var _fwInterval = null;
   function clearFireWatchInterval_(){ if (_fwInterval){ clearInterval(_fwInterval); _fwInterval = null; } }
+  // Rev.122 (Issam, voice+text, 2026-12-04/05 — live PTW-800 fire-watch
+  // misread on hot-work.html, "627 minutes remaining" for a stamp that
+  // had actually already elapsed): the SAME fallback bug exists here —
+  // _values['Work Completed Time'] is whatever SAGCO_IMS_AppsScript_
+  // UPDATED.gs's readSheet() last sent back, which is ALWAYS formatted
+  // in an explicit 'Asia/Riyadh' zone (its TZ constant, Rev.112)
+  // regardless of the Apps Script project's own Time Zone setting —
+  // e.g. "2026-12-04 23:13". Parsing that with the browser's own `new
+  // Date(...)` silently assumes the DEVICE's own ambient timezone is
+  // also Asia/Riyadh, which isn't guaranteed. Same fix as hot-work.html:
+  // parse it explicitly as Riyadh time, every time, with no dependency
+  // on the device's own clock/timezone at all.
+  var RIYADH_OFFSET_MS_ = 3 * 60 * 60 * 1000; // Asia/Riyadh is a fixed UTC+3, no DST
+  function riyadhStringToEpochMs_(s){
+    var m = String(s || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+    if (!m) return NaN;
+    var utcMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+    return utcMs - RIYADH_OFFSET_MS_;
+  }
   function tickFireWatch_(){
     var el = document.getElementById('pm-fw-status');
     if (!el){ clearFireWatchInterval_(); return; }
-    var stampedMs = Number(_values['_wctStampedMs']) || new Date(_values['Work Completed Time']).getTime();
+    var stampedMs = Number(_values['_wctStampedMs']) || riyadhStringToEpochMs_(_values['Work Completed Time']);
     if (isNaN(stampedMs)){ clearFireWatchInterval_(); return; }
     var remaining = _hwFireWatchMs - (Date.now() - stampedMs);
     if (remaining > 0){
@@ -1591,7 +1610,7 @@
       if (!String(_values['Work Completed Time']||'').trim()){
         return 'Please stamp the Work Completed Time to start the 30-minute fire watch before closing this checklist.';
       }
-      var stampedMs = Number(_values['_wctStampedMs']) || new Date(_values['Work Completed Time']).getTime();
+      var stampedMs = Number(_values['_wctStampedMs']) || riyadhStringToEpochMs_(_values['Work Completed Time']);
       if (!isNaN(stampedMs) && (Date.now() - stampedMs) < _hwFireWatchMs){
         return 'The 30-minute fire watch is still in progress — please wait until it completes before closing this checklist.';
       }
