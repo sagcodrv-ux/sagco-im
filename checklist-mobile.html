@@ -1806,6 +1806,47 @@
     }
   }
 
+  // Rev.126 (Issam, voice, 2026-12-05) — the permit auto-fill block
+  // used to live inline in the initial-load .then() callback only;
+  // pulled out here so redoChecklist() (below, in window.CHKM) can run
+  // the exact same field-for-field defaults on a fresh blank form,
+  // instead of duplicating or drifting from this logic.
+  function applyPermitAutoFill_(){
+    if (!(_permitRec && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs'))) return;
+    // Rev.112 — permit auto-fill for the two create-mode types,
+    // mirroring loto-register.html's own wirePermitAutoFill_ and
+    // hot-work.html's own PTW-linked fill exactly (field-for-field,
+    // same source columns), only ever filling a currently-empty
+    // field so nothing the person already typed is clobbered.
+    if (TYPE === 'loto'){
+      if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
+      if (!_values['Department / Location']) _values['Department / Location'] = _permitRec['Area'] || _permitRec['Location'] || '';
+      if (!_values['Description of Work']) _values['Description of Work'] = _permitRec['Description of Work'] || '';
+      if (!_values['Performing Team / Contractor']) _values['Performing Team / Contractor'] = _permitRec['Contracting Company'] || '';
+    } else if (TYPE === 'hotwork'){
+      if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
+      if (!_values['Job Location']) _values['Job Location'] = _permitRec['Location'] || '';
+      if (!_values['Description of Work']) _values['Description of Work'] = _permitRec['Description of Work'] || '';
+    } else if (TYPE === 'scaffold'){
+      // Rev.114 (Issam, voice, 2026-12-03) — Date and Location of
+      // Scaffold should come from the permit automatically, same
+      // as every other permit-linked checklist's own Date/Location.
+      if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
+      if (!_values['Location of Scaffold']) _values['Location of Scaffold'] = _permitRec['Location'] || _permitRec['Area'] || '';
+    } else if (TYPE === 'crane'){
+      if (!_values['Date of Inspection']) _values['Date of Inspection'] = new Date().toISOString().slice(0,10);
+    } else if (TYPE === 'harness' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs'){
+      // These sheets carry no Location column of their own (the
+      // linked PTW Number/Permit Number is the only location
+      // reference), so only Date is auto-filled. Rev.115 (Issam,
+      // voice, 2026-12-03) — confirmed live on the Confined Space
+      // simulation: Date was never auto-filled here, unlike every
+      // other reworked checklist ("the date is not preferred,
+      // which is wrong... it should be preferred").
+      if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
+    }
+  }
+
   function finishSave(){
     applyComputedFields();
     var btn = document.querySelector('.pm-btn-next');
@@ -1951,6 +1992,20 @@
       if (err){ var el = document.getElementById('pm-err'); el.textContent = err; el.style.display = 'block'; return; }
       _pendingEscalate_ = true;
       finishSave();
+    },
+    // Rev.126 (Issam, voice, 2026-12-05) — starts a genuinely NEW
+    // record for this permit's checklist, abandoning the link to the
+    // failed one (which stays on file untouched). Clearing
+    // _existingChecklistRecordId_ is what makes saveCreate() mint a
+    // fresh id via nextSequentialId instead of updating the old row —
+    // same fallback it already uses for a permit's very first save.
+    redoChecklist: function(){
+      _existingChecklistRecordId_ = null;
+      _canEditChecklist_ = true;
+      _values = {};
+      _stepIdx = 0;
+      applyPermitAutoFill_();
+      renderStep();
     }
   };
 
@@ -2037,13 +2092,26 @@
           // so reopening an already-saved checklist shows what was
           // saved instead of a blank form. Editing it back is then
           // restricted to the permit's own Issuer.
+          // Rev.126 (Issam, voice, 2026-12-05) — a permit can now have
+          // MORE THAN ONE record once a failed checklist is redone (see
+          // below), so this must resolve to the NEWEST matching row,
+          // same as every *IsReady_/findCraneOrHotWorkRecord lookup in
+          // ptw-register.html and ptwChecklistIsReady_ in the Apps
+          // Script already do (both keep overwriting `found` across a
+          // forEach/for loop, so the LAST match wins) — confirmed
+          // against both before this change, so this was the one place
+          // still picking the FIRST match instead.
           if (PERMIT_ID && cfg.permitField && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs')){
             var pfIdx_ = colIdx(data.headers, cfg.permitField);
             var selfIdIdx_ = colIdx(data.headers, cfg.idCol);
             var statusIdx_ = colIdx(data.headers, 'Record Status');
-            var existingRow_ = pfIdx_ >= 0 ? data.rows.find(function(r){
-              return String(r[pfIdx_]) === String(PERMIT_ID) && (statusIdx_ < 0 || String(r[statusIdx_]||'').trim() !== 'Removed');
-            }) : null;
+            var existingRow_ = null;
+            if (pfIdx_ >= 0){
+              data.rows.forEach(function(r){
+                if (statusIdx_ >= 0 && String(r[statusIdx_]||'').trim() === 'Removed') return;
+                if (String(r[pfIdx_]) === String(PERMIT_ID)) existingRow_ = r;
+              });
+            }
             if (existingRow_){
               data.headers.forEach(function(h,i){ if (existingRow_[i] !== undefined && existingRow_[i] !== '') _values[h] = existingRow_[i]; });
               _existingChecklistRecordId_ = selfIdIdx_ >= 0 ? existingRow_[selfIdIdx_] : null;
@@ -2053,49 +2121,50 @@
             }
           }
         }
-        if (_permitRec && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs')){
-          // Rev.112 — permit auto-fill for the two create-mode types,
-          // mirroring loto-register.html's own wirePermitAutoFill_ and
-          // hot-work.html's own PTW-linked fill exactly (field-for-field,
-          // same source columns), only ever filling a currently-empty
-          // field so nothing the person already typed is clobbered.
-          if (TYPE === 'loto'){
-            if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
-            if (!_values['Department / Location']) _values['Department / Location'] = _permitRec['Area'] || _permitRec['Location'] || '';
-            if (!_values['Description of Work']) _values['Description of Work'] = _permitRec['Description of Work'] || '';
-            if (!_values['Performing Team / Contractor']) _values['Performing Team / Contractor'] = _permitRec['Contracting Company'] || '';
-          } else if (TYPE === 'hotwork'){
-            if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
-            if (!_values['Job Location']) _values['Job Location'] = _permitRec['Location'] || '';
-            if (!_values['Description of Work']) _values['Description of Work'] = _permitRec['Description of Work'] || '';
-          } else if (TYPE === 'scaffold'){
-            // Rev.114 (Issam, voice, 2026-12-03) — Date and Location of
-            // Scaffold should come from the permit automatically, same
-            // as every other permit-linked checklist's own Date/Location.
-            if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
-            if (!_values['Location of Scaffold']) _values['Location of Scaffold'] = _permitRec['Location'] || _permitRec['Area'] || '';
-          } else if (TYPE === 'crane'){
-            if (!_values['Date of Inspection']) _values['Date of Inspection'] = new Date().toISOString().slice(0,10);
-          } else if (TYPE === 'harness' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs'){
-            // These sheets carry no Location column of their own (the
-            // linked PTW Number/Permit Number is the only location
-            // reference), so only Date is auto-filled. Rev.115 (Issam,
-            // voice, 2026-12-03) — confirmed live on the Confined Space
-            // simulation: Date was never auto-filled here, unlike every
-            // other reworked checklist ("the date is not preferred,
-            // which is wrong... it should be preferred").
-            if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
+        applyPermitAutoFill_();
+        // Rev.126 (Issam, voice, 2026-12-05) — "once the checklist has
+        // an issue (No), the checklist should be possible to be
+        // resumed... another person who redoes the checklist should
+        // not be stopped." A FAILED existing record (any cfg.items
+        // entry answered No — hasFailedItem_ already computes exactly
+        // this, and by this point _values already holds the loaded
+        // record's answers) now offers "Redo checklist" to the
+        // permit's Issuer, Safety Officer, or Receiver instead of the
+        // old unconditional lock: redoChecklist() below starts a
+        // genuinely NEW record (own id, via saveCreate()'s existing
+        // _existingChecklistRecordId_-is-null fallback to
+        // nextSequentialId), leaving the failed one on file as
+        // history. A PASSED existing record keeps the old Rev.119
+        // behavior untouched — only the Issuer may reopen/edit it.
+        if (_existingChecklistRecordId_){
+          var meLower2_ = String(_me||'').trim().toLowerCase();
+          if (hasFailedItem_()){
+            var soLower_ = _permitRec ? String(_permitRec['Assigned Safety Officer']||'').trim().toLowerCase() : '';
+            var recvLower_ = _permitRec ? String(_permitRec['Permit Receiver - Name']||'').trim().toLowerCase() : '';
+            var canRedo_ = !!(meLower2_ && (_canEditChecklist_ || (soLower_ && soLower_ === meLower2_) || (recvLower_ && recvLower_ === meLower2_)));
+            if (canRedo_){
+              root.innerHTML = '<div class="pm-loading"><div style="color:var(--pdw-red);font-weight:700;margin-bottom:10px">This checklist was saved with a FAILED result.</div>'
+                + 'The earlier record stays on file. You may redo it as a new checklist.'
+                + '<br><button type="button" class="pm-btn-next" style="margin-top:14px" onclick="CHKM.redoChecklist()">Redo checklist</button>'
+                + '<br><br><a href="' + RETURN_URL + '" style="color:var(--pdw-gold-lt)">← Back to ' + RETURN_LABEL + '</a></div>';
+              return;
+            }
+            root.innerHTML = '<div class="pm-loading"><div style="color:var(--pdw-red);font-weight:700;margin-bottom:10px">This checklist was saved with a FAILED result.</div>'
+              + 'Only the permit\'s Issuer, Safety Officer, or Receiver can redo it.'
+              + '<br><a href="' + RETURN_URL + '" style="color:var(--pdw-gold-lt)">← Back to ' + RETURN_LABEL + '</a></div>';
+            return;
           }
-        }
-        // Rev.119 — a record already exists for this permit on this
-        // checklist and the logged-in person isn't its Issuer: show
-        // what was saved, read-only, rather than letting them resave
-        // over it (or, with the old bug, blank it and start over).
-        if (_existingChecklistRecordId_ && !_canEditChecklist_){
-          root.innerHTML = '<div class="pm-loading">This checklist has already been completed and saved.<br>Only the permit\'s Issuer'
-            + (_permitRec && _permitRec['Permit Issuer - Name'] ? ' (' + esc(_permitRec['Permit Issuer - Name']) + ')' : '')
-            + ' can edit it.<br><a href="' + RETURN_URL + '" style="color:var(--pdw-gold-lt)">← Back to ' + RETURN_LABEL + '</a></div>';
-          return;
+          // Rev.119 — a PASSED record already exists for this permit on
+          // this checklist and the logged-in person isn't its Issuer:
+          // show what was saved, read-only, rather than letting them
+          // resave over it (or, with the old bug, blank it and start
+          // over).
+          if (!_canEditChecklist_){
+            root.innerHTML = '<div class="pm-loading">This checklist has already been completed and saved.<br>Only the permit\'s Issuer'
+              + (_permitRec && _permitRec['Permit Issuer - Name'] ? ' (' + esc(_permitRec['Permit Issuer - Name']) + ')' : '')
+              + ' can edit it.<br><a href="' + RETURN_URL + '" style="color:var(--pdw-gold-lt)">← Back to ' + RETURN_LABEL + '</a></div>';
+            return;
+          }
         }
         renderStep();
       });
