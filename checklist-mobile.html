@@ -389,6 +389,14 @@
         'Work Completed And Area Inspected (Y/N)'],
       segFields: { 'Work Completed And Area Inspected (Y/N)': YESNO, 'Closure Result': ['Cleared','Issues Noted'] },
       textareaFields: ['Remarks'],
+      // Rev.119 (Issam, voice, 2026-12-04) — Action Reference used to be
+      // a required field, blocking the save until something was typed
+      // in, even for a perfectly normal "Cleared" closure with nothing
+      // to reference. It's optional now; when there IS something to
+      // escalate, doEscalate_ above already raises it to the Action
+      // Register automatically (no manual reference needed for that
+      // either).
+      optionalFields: ['Action Reference'],
       statusDefault: null,
       note: null
     },
@@ -721,6 +729,25 @@
   // directly or the new "every field required" check would wrongly
   // treat its own displayed value as missing.
   if (LOTO_ID_PARAM) _values['LOTO Reference'] = LOTO_ID_PARAM;
+  // Rev.119 (Issam, voice, 2026-12-04) — "once you edit [a saved
+  // checklist] you should retype again... it will be like a new form,
+  // not editing the form": for a first-stage checklist type (not a
+  // mode:'continue' one, which already loads its own existing record by
+  // RECORD_ID_PARAM), reopening it from the permit used to only ever
+  // run the blank-permit-auto-fill branch, with no attempt to find and
+  // load whatever had already been saved for this permit — and on
+  // Save, it always wrote a brand-new record with a freshly generated
+  // ID, so a second fill-in just created a second, duplicate row rather
+  // than updating the first. _existingChecklistRecordId_ / _canEditChecklist_
+  // below fix both halves: find the existing row (if any) and load it,
+  // then save back to that SAME id instead of minting a new one — and
+  // only the permit's own Issuer may edit a record that already exists
+  // (Issam: "just only the issuer... not from anybody else"); anyone can
+  // still fill a checklist that hasn't been saved yet (that's the
+  // normal first-pass, done by whoever fills it: the Safety Officer,
+  // etc. — unchanged).
+  var _existingChecklistRecordId_ = null;
+  var _canEditChecklist_ = true;
 
   // Rev.112 (Issam, voice walkthrough, 2026-12-02) — porting the Hot
   // Work / LOTO desktop rework into this shared mobile engine. The
@@ -1031,13 +1058,25 @@
       _values[f] = vv;
       return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><input type="text" data-field="' + esc(f) + '" value="' + esc(vv) + '" readonly title="Filled in automatically — this permit\'s named Safety Officer"></div>';
     }
+    // Rev.119 (Issam, voice, 2026-12-04) — Authorized Personnel used to
+    // be a misaligned checkbox group with no default, forcing a pick
+    // from scratch every time. The person who may authorize hot work
+    // to start is, in practice, the permit's own Safety Officer, so
+    // this is now a clean single-pick dropdown defaulting to them —
+    // same auto-fill-but-changeable pattern as the Inspector Name field
+    // below — with the authorized-personnel roster still reachable for
+    // anyone else. Adding a NEW authorized person stays desktop-only
+    // (Issam: "limited only on the web page version").
     if (TYPE === 'hotwork' && f === 'Authorized Personnel'){
+      var soNameAp = _permitRec ? String(_permitRec['Assigned Safety Officer']||'').trim() : '';
       var apNames = _usersCache || [];
-      var apSelected = String(v||'').split(';').map(function(s){ return s.trim(); }).filter(Boolean);
-      apSelected.forEach(function(n){ if (apNames.indexOf(n) === -1) apNames.push(n); });
-      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><div data-apcheck style="display:flex;flex-direction:column;gap:6px;max-height:180px;overflow:auto;padding:8px;border:1px solid var(--pdw-border);border-radius:8px">'
-        + apNames.map(function(n){ return '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px"><input type="checkbox" value="'+esc(n)+'"'+(apSelected.indexOf(n)>-1?' checked':'')+'> '+esc(n)+'</label>'; }).join('')
-        + '</div></div>';
+      var apVal = v || soNameAp;
+      if (apVal && apNames.indexOf(apVal) === -1) apNames = apNames.concat([apVal]);
+      _values[f] = apVal; // readonly-equivalent default never fires 'change', see Rev.112 note above
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><select data-field="' + esc(f) + '">'
+        + '<option value="">— select —</option>'
+        + apNames.map(function(n){ return '<option value="'+esc(n)+'"'+(apVal===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
+        + '</select></div>';
     }
     // Rev.115 (Issam, voice, 2026-12-03) — Confined Space fixes from
     // the live simulation:
@@ -1073,12 +1112,20 @@
         + standbyNames.map(function(n){ return '<option value="'+esc(n)+'"'+(v===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
         + '</select></div>';
     }
+    // Rev.119 (Issam, voice, 2026-12-04) — Inspector Name on the Hot
+    // Work post-execution step used to come up blank with a free pick
+    // from the whole roster; now defaults to the permit's own Safety
+    // Officer, same as every other Safety-Officer-locked field, while
+    // still letting anyone else be chosen from the dropdown.
     if (TYPE === 'hotwork_continue' && f === 'Inspector Name'){
+      var soNameIns = _permitRec ? String(_permitRec['Assigned Safety Officer']||'').trim() : '';
       var insNames = _usersCache || [];
-      if (v && insNames.indexOf(v) === -1) insNames = insNames.concat([v]);
+      var insVal = v || soNameIns;
+      if (insVal && insNames.indexOf(insVal) === -1) insNames = insNames.concat([insVal]);
+      _values[f] = insVal;
       return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><select data-field="' + esc(f) + '">'
         + '<option value="">— select —</option>'
-        + insNames.map(function(n){ return '<option value="'+esc(n)+'"'+(v===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
+        + insNames.map(function(n){ return '<option value="'+esc(n)+'"'+(insVal===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
         + '</select></div>';
     }
     // Rev.112 — the fire-watch gate itself: a stamp button starts the
@@ -1259,16 +1306,10 @@
         };
       });
     });
-    // Rev.112 — Hot Work's Authorized Personnel checkbox group,
-    // joined into a single semicolon-separated string the same way
-    // hot-work.html's own desktop multiselect stores it.
-    container.querySelectorAll('[data-apcheck]').forEach(function(groupEl){
-      function sync(){
-        var checked = Array.prototype.slice.call(groupEl.querySelectorAll('input[type=checkbox]:checked')).map(function(c){ return c.value; });
-        _values['Authorized Personnel'] = checked.join('; ');
-      }
-      groupEl.querySelectorAll('input[type=checkbox]').forEach(function(cb){ cb.addEventListener('change', sync); });
-    });
+    // Rev.119 — Authorized Personnel is now a plain <select data-field>
+    // (see fieldHtml above), so the generic [data-field] 'input'
+    // listener above already covers it; the old checkbox-group gather
+    // logic that used to live here is gone along with the checkboxes.
     // Rev.115 — Confined Space's Entrant(s) checkbox group + free-text
     // "other" line, same join pattern as Authorized Personnel above,
     // the free-text names appended after the checked roster names.
@@ -1672,9 +1713,13 @@
     }
     var tabData = _tabData;
     var idIdx = colIdx(tabData.headers, cfg.idCol);
-    var newId = cfg.idYearScoped
+    // Rev.119 — editing an already-saved checklist (see the
+    // _existingChecklistRecordId_ load above) writes back to that SAME
+    // id, instead of minting a new one and leaving the old row stranded
+    // as a duplicate.
+    var newId = _existingChecklistRecordId_ || (cfg.idYearScoped
       ? nextYearScopedId(tabData, cfg.idCol, cfg.idPrefix, cfg.idPad)
-      : nextSequentialId(tabData, cfg.idCol, cfg.idPrefix, cfg.idPad);
+      : nextSequentialId(tabData, cfg.idCol, cfg.idPrefix, cfg.idPad));
     var values = {};
     Object.keys(_values).forEach(function(k){ values[k] = _values[k]; });
     values[cfg.idCol] = newId;
@@ -1688,7 +1733,12 @@
     values['Record Status'] = 'Active';
     if (cfg.statusDefault) values[cfg.statusDefault.col] = cfg.statusDefault.value;
     function saveCreate(){
-      postJSON('write', {tab: cfg.tabKey}, [values]).then(function(res){
+      var action = _existingChecklistRecordId_ ? 'update' : 'write';
+      var payload = _existingChecklistRecordId_
+        ? {tab: cfg.tabKey, idCol: cfg.idCol, id: _existingChecklistRecordId_}
+        : {tab: cfg.tabKey};
+      var body = _existingChecklistRecordId_ ? values : [values];
+      postJSON(action, payload, body).then(function(res){
         if (res && res.status === 'error'){
           alert('Could not save: ' + (res.message||'unknown error'));
           if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
@@ -1813,7 +1863,31 @@
           if (TYPE === 'loto_continue' && !_values['Reinstatement Date / Time']){
             _values['Reinstatement Date / Time'] = toLocalDatetimeValue_(new Date());
           }
-        } else if (_permitRec && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs')){
+        } else {
+          // Rev.119 — look for a record this permit already has on this
+          // checklist tab (matched the same way the Permit Pack and
+          // getChecklistNeeds already link them, by cfg.permitField ===
+          // PERMIT_ID) and load it exactly like mode:'continue' does,
+          // so reopening an already-saved checklist shows what was
+          // saved instead of a blank form. Editing it back is then
+          // restricted to the permit's own Issuer.
+          if (PERMIT_ID && cfg.permitField && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs')){
+            var pfIdx_ = colIdx(data.headers, cfg.permitField);
+            var selfIdIdx_ = colIdx(data.headers, cfg.idCol);
+            var statusIdx_ = colIdx(data.headers, 'Record Status');
+            var existingRow_ = pfIdx_ >= 0 ? data.rows.find(function(r){
+              return String(r[pfIdx_]) === String(PERMIT_ID) && (statusIdx_ < 0 || String(r[statusIdx_]||'').trim() !== 'Removed');
+            }) : null;
+            if (existingRow_){
+              data.headers.forEach(function(h,i){ if (existingRow_[i] !== undefined && existingRow_[i] !== '') _values[h] = existingRow_[i]; });
+              _existingChecklistRecordId_ = selfIdIdx_ >= 0 ? existingRow_[selfIdIdx_] : null;
+              var issuerLower_ = _permitRec ? String(_permitRec['Permit Issuer - Name']||'').trim().toLowerCase() : '';
+              var meLower_ = String(_me||'').trim().toLowerCase();
+              _canEditChecklist_ = !!(issuerLower_ && meLower_ && issuerLower_ === meLower_);
+            }
+          }
+        }
+        if (_permitRec && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs')){
           // Rev.112 — permit auto-fill for the two create-mode types,
           // mirroring loto-register.html's own wirePermitAutoFill_ and
           // hot-work.html's own PTW-linked fill exactly (field-for-field,
@@ -1846,6 +1920,16 @@
             // which is wrong... it should be preferred").
             if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
           }
+        }
+        // Rev.119 — a record already exists for this permit on this
+        // checklist and the logged-in person isn't its Issuer: show
+        // what was saved, read-only, rather than letting them resave
+        // over it (or, with the old bug, blank it and start over).
+        if (_existingChecklistRecordId_ && !_canEditChecklist_){
+          root.innerHTML = '<div class="pm-loading">This checklist has already been completed and saved.<br>Only the permit\'s Issuer'
+            + (_permitRec && _permitRec['Permit Issuer - Name'] ? ' (' + esc(_permitRec['Permit Issuer - Name']) + ')' : '')
+            + ' can edit it.<br><a href="' + RETURN_URL + '" style="color:var(--pdw-gold-lt)">← Back to ' + RETURN_LABEL + '</a></div>';
+          return;
         }
         renderStep();
       });
