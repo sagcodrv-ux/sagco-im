@@ -112,6 +112,29 @@
    used throughout google-apps-script.js for retired tabs.
    REQUIRES: 'Source Crane Inspection ID' column on this CAPA sheet
    tab (new — parallel to 'Source Crane Lifting ID').
+
+   Rev.121 (Issam, voice+text, 2026-12-04/05) — mandatory Risk Rating
+   on every ACT-lane Action (see ratingFieldHTML()/onSaveAction()/
+   buildActionRow() above the ACT-lane save path): a Likelihood ×
+   Consequence (1-5 each) pick, required before Save, computing Risk
+   Score/Severity through the SAME classify()/SEVERITY_RULES the full
+   CAPA lane already uses. A Critical result fires one email (fire-
+   and-forget, same pattern as every other notifyX() in this file) to
+   every Safety Controller AND every Safety Manager found on the live
+   Users roster — reusing the EXACT recipient lookup
+   (getSafetyControllerEmails_/getPatrolManagerEmails_, both already
+   deployed for the Security Patrol overdue-alert chain) rather than
+   guessing new Job-Title strings.
+   REQUIRES: 'Likelihood' and 'Consequence' columns added to the live
+   CAPA Register sheet tab (parallel to the existing 'Risk Score'/
+   'Severity' columns — writeRows/updateRowById map strictly by header
+   name, so these are silently dropped on save until added). ALSO
+   REQUIRES a new doPost route + function, sendCriticalActionAlert, to
+   be added to SAGCO_IMS_AppsScript_UPDATED.gs and (re-)deployed to
+   Apps Script — see that file's own Rev.121 entry. Until that
+   redeploy happens, the Action itself still saves and nothing breaks;
+   the notification call just gets back "Unknown POST action" and no
+   email goes out.
    ═══════════════════════════════════════════════════════════════ */
 
 (function (global) {
@@ -144,6 +167,98 @@
   function severityByKey(key) {
     for (var i = 0; i < SEVERITY_RULES.length; i++) if (SEVERITY_RULES[i].key === key) return SEVERITY_RULES[i];
     return null;
+  }
+
+  /* ── Risk rating matrix — ACT lane (Rev.121, Issam, voice+text,
+     2026-12-04/05) ─────────────────────────────────────────────
+     "build it once, use it everywhere": a mandatory Likelihood ×
+     Consequence (1-5 each) pick, given by whoever is raising the
+     Action (the Safety Officer escalating a checklist finding, or
+     anyone else raising an Action from any source), scored on the
+     SAME 1-25 scale and run through the SAME classify()/
+     SEVERITY_RULES above the full CAPA lane already uses — so an
+     Action's Severity always follows proc-c10.html §5 exactly like a
+     CAPA's does, never a parallel scale. A score of 1-5 classifies as
+     no formal tier (see classify() above) — matching action-
+     register.html's own severityFromScore()/badgeForSeverity(),
+     which already show "—" for anything below 6 — so riskScoreLabel_
+     below gives the picker itself a plain-English "Low" read on that
+     range, cosmetic only; nothing stored or displayed elsewhere
+     invents a "Low" severity tier that doesn't exist in proc-c10.html
+     §5. Built once, in actionFormHtml() (the ACT lane's one shared
+     intake form) — every checklist/register that already escalates
+     into this lane via ?...&lane=ACT picks this up automatically,
+     with zero per-checklist-file change. */
+  var LIKELIHOOD_LABELS = ['', 'Rare', 'Unlikely', 'Possible', 'Likely', 'Almost Certain'];
+  var CONSEQUENCE_LABELS = ['', 'Negligible', 'Minor', 'Moderate', 'Major', 'Catastrophic'];
+  function riskScoreLabel_(score) {
+    var n = Number(score) || 0;
+    if (!n) return '';
+    var sev = classify(n);
+    return sev ? sev.key : 'Low';
+  }
+  function riskScoreColor_(score) {
+    var n = Number(score) || 0;
+    if (!n) return '';
+    var sev = classify(n);
+    if (sev && sev.key === 'Critical') return '#F0685C';
+    if (sev && sev.key === 'Major') return '#E8A33D';
+    if (sev && sev.key === 'Minor') return '#4FCB9E';
+    return '#7a869a';
+  }
+  function selectOptionsHTML_(current, labels) {
+    var out = '<option value="">-- select --</option>';
+    for (var n = 1; n <= 5; n++) {
+      out += '<option value="' + n + '"' + (String(current) === String(n) ? ' selected' : '') + '>' + n + ' — ' + labels[n] + '</option>';
+    }
+    return out;
+  }
+  /* The rating block itself — inserted into actionFormHtml() below.
+     Mirrors hot-work.html's wireClosureResultCompute_ pattern: a
+     readonly computed display, recomputed live via wireActionRating_()
+     below as each select changes, and recomputed/defended again in
+     onSaveAction() before it can gate the save. */
+  function ratingFieldHTML() {
+    var l = state.likelihood || '';
+    var c = state.consequence || '';
+    var score = (l && c) ? (Number(l) * Number(c)) : '';
+    var label = riskScoreLabel_(score);
+    var color = riskScoreColor_(score);
+    return '<div class="cw-field" id="cw-act-rating-block" style="border:1px solid #e3e8ef;border-radius:8px;padding:10px 12px;background:#fafbfc">'
+      + '<label style="font-weight:700">Risk Rating <span style="font-weight:400;opacity:.7">— required before this Action can be saved</span></label>'
+      + '<div style="display:flex;gap:10px;margin-top:4px;flex-wrap:wrap">'
+      + '<div style="flex:1;min-width:150px"><label style="font-size:11px;font-weight:400;opacity:.75">Likelihood</label>'
+      + '<select id="cw-act-likelihood">' + selectOptionsHTML_(l, LIKELIHOOD_LABELS) + '</select></div>'
+      + '<div style="flex:1;min-width:150px"><label style="font-size:11px;font-weight:400;opacity:.75">Consequence</label>'
+      + '<select id="cw-act-consequence">' + selectOptionsHTML_(c, CONSEQUENCE_LABELS) + '</select></div>'
+      + '<div style="flex:1;min-width:130px"><label style="font-size:11px;font-weight:400;opacity:.75">Risk Score / Severity</label>'
+      + '<input type="text" id="cw-act-score-display" readonly value="' + (score ? (score + ' — ' + label) : '') + '"'
+      + (color ? ' style="color:' + color + ';font-weight:700;border-color:' + color + '"' : '') + '></div>'
+      + '</div></div>';
+  }
+  /* Wires the two selects above to recompute live, same reasoning as
+     hot-work.html's wireClosureResultCompute_ — nothing here blocks
+     Save by itself; onSaveAction() does that. Called once per render()
+     of the ACT lane, right after the form's innerHTML is set. */
+  function wireActionRating_() {
+    var lSel = document.getElementById('cw-act-likelihood');
+    var cSel = document.getElementById('cw-act-consequence');
+    var disp = document.getElementById('cw-act-score-display');
+    if (!lSel || !cSel || !disp) return;
+    function recompute() {
+      var l = lSel.value, c = cSel.value;
+      state.likelihood = l; state.consequence = c;
+      var score = (l && c) ? (Number(l) * Number(c)) : '';
+      state.score = score || '';
+      var label = riskScoreLabel_(score);
+      var color = riskScoreColor_(score);
+      disp.value = score ? (score + ' — ' + label) : '';
+      disp.style.color = color || '';
+      disp.style.fontWeight = score ? '700' : '';
+      disp.style.borderColor = color || '';
+    }
+    lSel.addEventListener('change', recompute);
+    cSel.addEventListener('change', recompute);
   }
 
   /* RCA method: Critical locked to Ishikawa, Minor locked to 5-Why,
@@ -209,6 +324,8 @@
       sourcePatrolId: '', /* Rev.24 (Issam, voice, 2026-11-24) — set when this ACT record was forwarded from the Security Operations Hub's Patrol Tour "📋 Action" button (security-hub.html), keyed by the Patrol ID the item was answered on. Mutually exclusive with the other source-* fields in practice. */
       residualLevel: '', /* Point 4 — RA Residual Level, required before an incident-linked ACT/CAPA record can be set to Closed; see actionFormHtml()/onSaveAction(). */
       residualComment: '',
+      likelihood: '', /* Rev.121 — ACT lane's mandatory Risk Rating pick (1-5); see ratingFieldHTML()/onSaveAction(). */
+      consequence: '', /* Rev.121 — ACT lane's mandatory Risk Rating pick (1-5); see ratingFieldHTML()/onSaveAction(). */
       lockedFromIncident: false,
     };
   }
@@ -352,6 +469,7 @@
       mount.innerHTML = wrapShell(actionFormHtml() + actionFooterHTML());
       bindShellEvents();
       bindStepEvents(); /* owner-select/manual-toggle bindings — score/evidence listeners no-op, those elements aren't in this form */
+      wireActionRating_(); /* Rev.121 — live Risk Score/Severity recompute as Likelihood/Consequence are picked */
       var saveBtn = document.getElementById('cw-act-save');
       if (saveBtn) saveBtn.addEventListener('click', onSaveAction);
       /* Issam, 2026-10-07 — Continuing a saved Action had no progress-
@@ -461,6 +579,7 @@
         + '<div id="cw-act-progress-area"><div class="cw-hint">Loading progress log…</div></div>'
       : '';
     return fromHint
+      + ratingFieldHTML()
       + '<div class="cw-field"><label>Action description</label>'
       + '<textarea id="cw-act-desc" placeholder="What needs to be done">' + esc(state.caAction || state.description) + '</textarea></div>'
       + ownerFieldHTML(false)
@@ -672,6 +791,18 @@
     }
     if (!state.caAction.trim()) { alert('Enter a short action description.'); return; }
     if (!state.caOwnerEmail) { alert('Owner email is required — overdue reminders are sent there automatically.'); return; }
+    /* Rev.121 (Issam, voice+text, 2026-12-04/05) — "It should be
+       mandatory": Risk Rating is required on every save of an Action,
+       not only the first — defended again here rather than trusted to
+       wireActionRating_()'s live display alone, same reasoning as
+       every other field read via val() just above. */
+    state.likelihood = val('cw-act-likelihood');
+    state.consequence = val('cw-act-consequence');
+    if (!state.likelihood || !state.consequence) {
+      alert('Risk Rating is required — pick both Likelihood and Consequence before this Action can be saved.');
+      return;
+    }
+    state.score = Number(state.likelihood) * Number(state.consequence);
     /* Point 4 — closure is gated on a Residual Level for any Action
        linked to an incident. This is a hard requirement, not a
        reminder: closing without recording what the risk looks like
@@ -1104,6 +1235,12 @@
          directly on this lightweight lane, matching the "no RCA/
          approval ceremony" design already documented above. */
       'Risk Score': (state.score !== undefined && state.score !== null) ? state.score : '',
+      /* Rev.121 — the raw Likelihood/Consequence pick behind the Risk
+         Score above, stored separately so resumeById() can restore the
+         exact picker state on a later edit rather than trying to
+         reverse-engineer two factors out of one product. */
+      'Likelihood': state.likelihood || '',
+      'Consequence': state.consequence || '',
       'Source': state.source || 'Incident Investigation',
       'Description': state.description,
       'Date Raised': state.dateRaised,
@@ -1132,6 +1269,79 @@
       method: 'POST',
       body: JSON.stringify({ 'CAPA/ACT Reference': state.capaId }),
     }).catch(function () { /* silent — the incident's own Decision field already records that this was raised; a missed reference-write isn't worth blocking or alarming over */ });
+  }
+
+  /* Rev.121 (Issam, voice+text, 2026-12-04/05) — a plain-English label
+     for whichever single source-* field is set, reusing the same
+     mutually-exclusive-in-practice assumption actionFormHtml()'s
+     fromHint banner already relies on, so the Critical alert email
+     reads like "Raised From: Hot Work Checklist HW-3001" instead of a
+     raw field name. Falls back to state.source (the free-text Source
+     field the full CAPA lane and any freestanding Action use) when no
+     source-* field is set. */
+  function actionSourceRefLabel_() {
+    var m = [
+      [state.sourceIncidentId, 'Incident ' + state.sourceIncidentId],
+      [state.sourceObservationCaseId, 'Observation Case ' + state.sourceObservationCaseId],
+      [state.sourceDrillId, 'Mock Drill ' + state.sourceDrillId],
+      [state.sourceLotoAuditId, 'LOTO Station Audit ' + state.sourceLotoAuditId],
+      [state.sourceConfinedSpaceEntryId, 'Confined Space Entry ' + state.sourceConfinedSpaceEntryId],
+      [state.sourceHeatStressLogId, 'Heat Stress / WBGT Log ' + state.sourceHeatStressLogId],
+      [state.sourceScaffoldInspectionId, 'Scaffold Inspection ' + state.sourceScaffoldInspectionId],
+      [state.sourceFirePumpLogId, 'Fire Pump Test Log ' + state.sourceFirePumpLogId],
+      [state.sourceCraneLiftingId, 'Crane & Lifting Inspection ' + state.sourceCraneLiftingId],
+      [state.sourceCraneInspectionId, 'Crane Inspection ' + state.sourceCraneInspectionId],
+      [state.sourceFirstAidKitId, 'First Aid Kit Inspection ' + state.sourceFirstAidKitId],
+      [state.sourceContractorComplianceId, 'Contractor Compliance Review ' + state.sourceContractorComplianceId],
+      [state.sourceOhSurveillanceId, 'OH Surveillance Round ' + state.sourceOhSurveillanceId],
+      [state.sourceChemicalSdsId, 'Chemical SDS Review ' + state.sourceChemicalSdsId],
+      [state.sourceViolationId, 'HSE Violation ' + state.sourceViolationId],
+      [state.sourceForkliftInspectionId, 'Forklift Inspection ' + state.sourceForkliftInspectionId],
+      [state.sourceLotoJobId, 'LOTO Job ' + state.sourceLotoJobId],
+      [state.sourceHarnessId, 'Harness & Fall Protection Inspection ' + state.sourceHarnessId],
+      [state.sourceHotWorkId, 'Hot Work Checklist ' + state.sourceHotWorkId],
+      [state.sourcePaintingId, 'Painting Checklist ' + state.sourcePaintingId],
+      [state.sourceCivilWorkId, 'Civil Work Checklist ' + state.sourceCivilWorkId],
+      [state.sourcePipelineId, 'Pipeline (LPG / Oil) Checklist ' + state.sourcePipelineId],
+      [state.sourcePatrolId, 'Security Patrol Tour ' + state.sourcePatrolId],
+      [state.sourceFireExtinguisherRoundId, 'Fire Extinguisher Round ' + state.sourceFireExtinguisherRoundId],
+    ];
+    for (var i = 0; i < m.length; i++) if (m[i][0]) return m[i][1];
+    return state.source || '';
+  }
+
+  /* Rev.121 — fires once, right after an ACT-lane save succeeds, when
+     the just-saved Risk Rating classifies as Critical. Fire-and-forget,
+     same reasoning as every other notifyX() in this file: the Action
+     record itself is already safely saved either way, so a failed
+     email here is never worth alarming the user over or blocking on.
+     Hits a NEW Apps Script doPost route — sendCriticalActionAlert —
+     which (server-side) reuses the SAME getSafetyControllerEmails_()/
+     getPatrolManagerEmails_() two-tier recipient lookup the Security
+     Patrol overdue-alert chain already uses, so "Safety Controller"
+     and "Safety Manager" are matched by the SAME Job-Title/role regex
+     already live in production (no new, unverified title strings
+     guessed here) — see SAGCO_IMS_AppsScript_UPDATED.gs. MUST be
+     redeployed to Apps Script for the email to actually send; until
+     then this call simply gets back "Unknown POST action" and the
+     Action itself still saves fine regardless. */
+  function notifyCriticalAction_() {
+    var sev = classify(state.score);
+    if (!sev || sev.key !== 'Critical') return;
+    fetch(SHEETS_URL + '?action=sendCriticalActionAlert', {
+      method: 'POST',
+      body: JSON.stringify({
+        actionId: state.capaId,
+        sourceRef: actionSourceRefLabel_(),
+        description: state.caAction || '',
+        likelihood: state.likelihood,
+        consequence: state.consequence,
+        score: state.score,
+        owner: state.caOwner,
+        dueDate: state.caDueDate,
+        pageUrl: 'action-register.html',
+      }),
+    }).catch(function () { /* silent — same reasoning as every other notifyX() here */ });
   }
 
   /* Closes the loop the other direction: once a lightweight Action
@@ -1742,6 +1952,7 @@
         .then(function (result) {
           saving = false;
           if (result && result.status === 'ok') {
+            notifyCriticalAction_();
             notifySourceIncident();
             notifySourceObservation();
             notifySourceDrill();
@@ -1807,6 +2018,7 @@
         .then(function (result) {
           saving = false;
           if (result && result.status === 'ok') {
+            notifyCriticalAction_();
             notifyIncidentActionCompleted();
             notifyIncidentResidual();
             notifyLotoAuditActionCompleted();
@@ -2071,6 +2283,8 @@
     state.dateRaised = col('Date Raised');
     state.score = col('Risk Score');
     state.severity = col('Severity') ? severityByKey(col('Severity')) : classify(state.score);
+    state.likelihood = col('Likelihood');
+    state.consequence = col('Consequence');
     state.caOwner = col('Owner');
     state.caOwnerEmail = col('Owner Email');
     state.createdById = col('Created By ID');
