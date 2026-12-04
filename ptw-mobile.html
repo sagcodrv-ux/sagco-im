@@ -375,6 +375,17 @@
   // attachments.
   function openAttachmentsModal_(permitId){
     var root = document.getElementById('pm-modal-root');
+    // Rev.115 (Issam, voice, 2026-12-03) — closed-permit lockdown:
+    // once a permit is Closed, Attachments becomes view-only for
+    // everyone except a Superadmin, who can still correct/add the
+    // record's annexes. Viewing and opening existing attachments is
+    // always allowed, Closed or not — only the ability to add a new
+    // one or remove an existing one is gated here.
+    var idIdx = _reg && _reg.headers ? colIdx(_reg.headers, REG_ID) : -1;
+    var permRow = (idIdx >= 0 && _reg.rows) ? _reg.rows.find(function(r){ return String(r[idIdx]) === String(permitId); }) : null;
+    var permRec = permRow ? recFromRow(_reg.headers, permRow) : null;
+    var isClosed = permRec && String(permRec['Status']||'').trim().toLowerCase() === 'closed';
+    var canModify = !isClosed || _amSuperAdmin;
     function draw(){
       var list = attachmentsForPermit_(permitId);
       var rowsHtml = list.length ? list.map(function(a){
@@ -382,16 +393,19 @@
           + '<div style="flex:1;min-width:0"><div style="font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(a['File Name']) + '</div>'
           + '<div style="font-size:10.5px;color:var(--pdw-text-muted)">' + esc(a['Uploaded Date']) + ' · ' + esc(a['Uploaded By']) + '</div></div>'
           + '<a href="' + esc(a['View URL']) + '" target="_blank" class="pm-mini-btn">View</a>'
-          + '<button type="button" class="pm-mini-btn pm-attach-remove" data-id="' + esc(a['Record ID']) + '" style="background:var(--pdw-red,#c0392b);color:#fff">✕</button>'
+          + (canModify ? '<button type="button" class="pm-mini-btn pm-attach-remove" data-id="' + esc(a['Record ID']) + '" style="background:var(--pdw-red,#c0392b);color:#fff">✕</button>' : '')
           + '</div>';
       }).join('') : '<div style="font-size:12px;color:var(--pdw-text-muted);padding:8px 0">No documents attached yet.</div>';
+      var closedNote = (isClosed && !canModify) ? '<div style="font-size:11px;color:var(--pdw-text-muted);margin-top:8px">This permit is Closed — attachments are view-only. Ask a Superadmin to add or remove one.</div>' : '';
       root.innerHTML = '<div class="pm-modal-bg"><div class="pm-modal">'
         + '<h3>Attachments — ' + esc(permitId) + '</h3>'
         + '<div class="pm-modal-sub">Method statement, risk assessment, JSA, etc. — PDF only, enclosed in the Permit Pack as annexes.</div>'
         + rowsHtml
-        + '<label class="pm-mini-btn pm-mini-primary" for="pm-attach-file" style="display:inline-block;margin-top:10px">📎 Add PDF'
-          + '<input type="file" id="pm-attach-file" accept="application/pdf" style="display:none"></label>'
-        + ' <span id="pm-attach-status" style="font-size:11px"></span>'
+        + (canModify
+            ? '<label class="pm-mini-btn pm-mini-primary" for="pm-attach-file" style="display:inline-block;margin-top:10px">📎 Add PDF'
+              + '<input type="file" id="pm-attach-file" accept="application/pdf" style="display:none"></label>'
+              + ' <span id="pm-attach-status" style="font-size:11px"></span>'
+            : closedNote)
         + '<div class="pm-modal-nav"><button type="button" class="pm-modal-cancel" id="pm-attach-close" style="flex:1">Close</button></div>'
         + '</div></div>';
       document.getElementById('pm-attach-close').onclick = function(){ root.innerHTML = ''; };
@@ -969,7 +983,7 @@
     // Renamed to match exactly — same fields either page writes.
     openSimpleApprovalModal_(permitId, 'Close Permit — ' + permitId,
       'Every linked checklist is finished. This sends the permit to ' + esc(rec['Permit Receiver - Name']||'the Receiver') + ' for their closing signature, then to a Safety Officer for final closure approval.',
-      'Start Closing', { 'Status':'Awaiting Closing Signature', 'Closing Initiated By': (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser && IMS_AUTH.getUser().displayName) || _me || 'unknown', 'Closing Initiated Date': new Date().toLocaleString() });
+      'Start Closing', { 'Status':'Awaiting Closing Signature', 'Closing Initiated By': _me || 'unknown', 'Closing Initiated Date': new Date().toLocaleString() });
   }
   // 5b. Receiver's closing signature — the checklist gate and the
   // issuer's own authority were both already confirmed at the Close
@@ -1232,7 +1246,13 @@
     // still linking out to the classic desktop register underneath —
     // that gap was exactly what left "Close Permit" with nowhere
     // mobile-native to go.
-    var actionHtml = mine
+    // Rev.115 (Issam, voice, 2026-12-03) — closed-permit lockdown:
+    // "Open Permit" is disabled for everyone once a permit is Closed,
+    // except a Superadmin, who gets it still (and the Reopen action
+    // lives inside the classic page's own Edit view once they're in).
+    // Permit Pack below stays active for everyone regardless.
+    var isClosedCard = String(rec['Status']||'').trim().toLowerCase() === 'closed';
+    var actionHtml = (mine && (!isClosedCard || _amSuperAdmin))
       ? (stage
           ? '<button type="button" class="pm-card-action pm-act-main" onclick="PM.openApproval(\'' + esc(rec['Permit ID']) + '\')">' + esc(actionLabel(rec, role)) + '</button>'
           : '<a class="pm-card-action pm-act-main" href="' + permitUrl + '" target="_blank">' + esc(actionLabel(rec, role)) + '</a>')
@@ -1398,7 +1418,15 @@
     // Rev.93 — one ticked-labels array and one "Others:" detail string
     // per checkbox-group field, keyed by the exact sheet column name
     // so createPermit() can join and write them straight through.
-    cb: { 'Equipment & Tools':[], 'Potential Hazards':[], 'Safety Precautions':[], 'PPE Required':[], 'Service Isolation':[] },
+    // Rev.117 (Issam, voice, 2026-12-03) — Work Involved joins the
+    // other five checkbox-group fields here: a permit can tick more
+    // than one job family (e.g. hot work done at height), mirroring
+    // the desktop register's own Rev.26 fix, which mobile's create
+    // flow hadn't picked up yet. Still one semicolon-joined string on
+    // the 'Work Involved' sheet column, so permitNeeds*() everywhere
+    // (already regex-substring-matched) and the Permit Pack both keep
+    // working unchanged.
+    cb: { 'Work Involved':[], 'Equipment & Tools':[], 'Potential Hazards':[], 'Safety Precautions':[], 'PPE Required':[], 'Service Isolation':[] },
     cbOther: { 'Equipment & Tools':'', 'Potential Hazards':'', 'Safety Precautions':'', 'PPE Required':'' }
   };
   // Rev.93 — one multi-select chip grid per checkbox-group field.
@@ -1627,16 +1655,15 @@
       + buildDatalist_('pm-dl-area', 'Area')
       + '<div class="pm-field"><label>Location</label><input id="pm-f-location" list="pm-dl-location" value="' + esc(_new.location) + '" placeholder="e.g. Batch House, Switchgear Room"></div>'
       + buildDatalist_('pm-dl-location', 'Location')
-      + '<div class="pm-field"><label>Work Involved <span style="color:var(--pdw-red)">*</span></label><select id="pm-f-work" onchange="PM.onWorkInvolvedChange(this.value)">'
-        + '<option value="">— select —</option>'
-        + PTW_WORK_TYPES.map(function(w){ return '<option value="'+esc(w)+'"'+(w===_new.workInvolved?' selected':'')+'>'+esc(w)+'</option>'; }).join('')
-      + '</select></div>'
+      + '<div class="pm-field"><label>Work Involved <span style="color:var(--pdw-red)">*</span></label>' + cbChipsHtml_('Work Involved', PTW_WORK_TYPES) + '</div>'
       // Rev.92 (Issam, voice, 2026-11-22) — only shown for Working at
       // height, same as the desktop register's own field: it decides
       // whether the Crane Inspection or the Scaffold Inspection chip
       // is required (Harness applies to height work either way, so
-      // isn't affected by this choice).
-      + '<div class="pm-field" id="pm-f-ham-wrap" style="display:' + (_new.workInvolved === 'Working at height' ? 'block' : 'none') + '">'
+      // isn't affected by this choice). Rev.117 — Work Involved can now
+      // have several ticks, so this checks whether 'Working at height'
+      // is ONE of them, not the field's single value.
+      + '<div class="pm-field" id="pm-f-ham-wrap" style="display:' + (_new.cb['Work Involved'].indexOf('Working at height') > -1 ? 'block' : 'none') + '">'
         + '<label>Height Access Method <span style="color:var(--pdw-red)">*</span></label>'
         + '<select id="pm-f-ham">'
           + ['', 'Crane', 'Scaffolding'].map(function(o){ return '<option value="'+o+'"'+(o===_new.heightAccessMethod?' selected':'')+'>'+(o||'— select —')+'</option>'; }).join('')
@@ -1850,21 +1877,21 @@
       if (!pid){ alert('Enter the Permit ID this checklist is for.'); return; }
       window.open('checklist-mobile.html?type=' + encodeURIComponent(window._pmCkType) + '&permitId=' + encodeURIComponent(pid), '_blank');
     },
-    onWorkInvolvedChange: function(val){
-      var wrap = document.getElementById('pm-f-ham-wrap');
-      if (wrap) wrap.style.display = (val === 'Working at height') ? 'block' : 'none';
-    },
     toStepEquip: function(){
       _new.area = document.getElementById('pm-f-area').value.trim();
       _new.location = document.getElementById('pm-f-location').value.trim();
-      _new.workInvolved = document.getElementById('pm-f-work').value;
+      // Rev.117 — Work Involved is now a multi-select chip grid, same
+      // as the other checkbox-group fields: stored as the same
+      // semicolon-joined string the sheet column and every
+      // permitNeeds*() already expect.
+      _new.workInvolved = _new.cb['Work Involved'].join('; ');
+      var needsHam = _new.cb['Work Involved'].indexOf('Working at height') > -1;
       var hamEl = document.getElementById('pm-f-ham');
-      _new.heightAccessMethod = (_new.workInvolved === 'Working at height' && hamEl) ? hamEl.value : '';
+      _new.heightAccessMethod = (needsHam && hamEl) ? hamEl.value : '';
       _new.projectName = document.getElementById('pm-f-project').value.trim();
       _new.contractingCompany = document.getElementById('pm-f-contractor').value.trim();
       _new.description = document.getElementById('pm-f-desc').value.trim();
-      var needsHam = _new.workInvolved === 'Working at height';
-      if (!_new.area || !_new.workInvolved || (needsHam && !_new.heightAccessMethod)){ document.getElementById('pm-err1').style.display = 'block'; return; }
+      if (!_new.area || !_new.cb['Work Involved'].length || (needsHam && !_new.heightAccessMethod)){ document.getElementById('pm-err1').style.display = 'block'; return; }
       renderNewEquip();
     },
     toggleCbChip: function(btn){
@@ -1877,6 +1904,14 @@
       if (/^others:?$/i.test(val.trim())){
         var otherInput = document.getElementById('pm-other-' + group.replace(/[^a-zA-Z0-9]/g,''));
         if (otherInput) otherInput.style.display = nowOn ? 'block' : 'none';
+      }
+      // Rev.117 — Height Access Method only applies once 'Working at
+      // height' is one of the ticked Work Involved chips; it disappears
+      // again the moment that chip is unticked (its own value is kept
+      // in the DOM until toStepEquip re-reads it, same as before).
+      if (group === 'Work Involved' && val === 'Working at height'){
+        var wrap = document.getElementById('pm-f-ham-wrap');
+        if (wrap) wrap.style.display = nowOn ? 'block' : 'none';
       }
     },
     backFromEquip: function(){ captureOtherFields_(); renderNew1(); },
@@ -1905,6 +1940,23 @@
     createPermit: function(){
       var btn = document.getElementById('pm-create-btn');
       btn.disabled = true; btn.textContent = 'Creating…';
+      // Rev.113 (Issam, voice, 2026-12-03) — two permits both saved as
+      // PTW-0793 because nextSequentialId() was reading _reg, a snapshot
+      // fetched once when this page was opened. Any permit someone else
+      // created on the server after that — possibly hours or days
+      // earlier — was invisible to this calculation, so the "next"
+      // number collided with an ID that already existed. Re-fetching
+      // the register right here, immediately before computing the ID,
+      // closes that window: the number is always based on what's
+      // actually on the server at the moment of creating, not on
+      // whatever was there when the page first loaded.
+      fetchTab(REG_TAB).then(function(freshReg){
+        _reg = freshReg;
+        PM._createPermitWithFreshId();
+      });
+    },
+    _createPermitWithFreshId: function(){
+      var btn = document.getElementById('pm-create-btn');
       var id = nextSequentialId();
       var now = new Date();
       var validTo = new Date(now.getTime() + 12*60*60*1000);
@@ -1976,7 +2028,16 @@
   else {
     IMS_AUTH.init({ onReady: function(session){
       if (!allowed(session)){ blockPage(); return; }
-      _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
+      // Rev.118 (Issam, voice, 2026-12-03) — confirmed-live bug:
+      // IMS_AUTH.getCurrentUserName() doesn't exist anywhere in auth.js,
+      // so _me was silently '' in real production use (every namesMatch
+      // role check below it, plus "Uploaded By"/"Closing Initiated By",
+      // was quietly degrading to its no-match/unknown fallback). The
+      // onReady session object itself (and IMS_AUTH.getUser(), the same
+      // object) already carries the real name on 'name' — 'displayName'/
+      // 'username' are accepted too, so this also works against a test
+      // harness session shaped either way.
+      _me = (session && (session.name || session.displayName || session.username)) || '';
       loadAll(function(){ renderMainList(); });
     }});
   }

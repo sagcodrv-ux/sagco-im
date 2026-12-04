@@ -973,11 +973,50 @@
     // active list is still offered, so an existing record never shows
     // a blank/invalid selection.
     if (TYPE === 'loto' && f === 'Authorized LOTO Person'){
+      // Rev.116 (Issam, voice, 2026-12-03) — this is not the Safety
+      // Officer's call to make; it's whoever will actually execute the
+      // isolation, which defaults to this permit's own Receiver (still
+      // freely editable from the certified LOTO-authorized roster).
+      var receiverLAP = _permitRec ? String(_permitRec['Permit Receiver - Name']||'').trim() : '';
       var lotoNames = _lotoAuthCache || [];
-      if (v && lotoNames.indexOf(v) === -1) lotoNames = lotoNames.concat([v]);
+      var lapVal = v || receiverLAP;
+      if (lapVal && lotoNames.indexOf(lapVal) === -1) lotoNames = lotoNames.concat([lapVal]);
+      // A pre-selected <option> never fires the 'input'/'change' event
+      // wireFieldEvents listens for, so the default must be seeded into
+      // _values directly or validateStep would wrongly flag this as
+      // missing even though a value is visibly selected.
+      _values[f] = lapVal;
       return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><select data-field="' + esc(f) + '">'
         + '<option value="">— select —</option>'
-        + lotoNames.map(function(n){ return '<option value="'+esc(n)+'"'+(v===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
+        + lotoNames.map(function(n){ return '<option value="'+esc(n)+'"'+(lapVal===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
+        + '</select></div>';
+    }
+    if (TYPE === 'loto' && f === 'Isolation Performed By'){
+      // Rev.116 — same reasoning: the person doing the isolation is the
+      // Receiver by default (editable, full worker roster), not a blank
+      // free-text field.
+      var receiverIPB = _permitRec ? String(_permitRec['Permit Receiver - Name']||'').trim() : '';
+      var ipbNames = _usersCache || [];
+      var ipbVal = v || receiverIPB;
+      if (ipbVal && ipbNames.indexOf(ipbVal) === -1) ipbNames = ipbNames.concat([ipbVal]);
+      _values[f] = ipbVal;
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><select data-field="' + esc(f) + '">'
+        + '<option value="">— select —</option>'
+        + ipbNames.map(function(n){ return '<option value="'+esc(n)+'"'+(ipbVal===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
+        + '</select></div>';
+    }
+    if (TYPE === 'loto' && f === 'Authorization to Start Work'){
+      // Rev.116 — this is the Safety Officer's call, so it defaults to
+      // this permit's own Assigned Safety Officer (editable, full
+      // worker roster, same pattern as the fields above).
+      var soATSW = _permitRec ? String(_permitRec['Assigned Safety Officer']||'').trim() : '';
+      var atswNames = _usersCache || [];
+      var atswVal = v || soATSW;
+      if (atswVal && atswNames.indexOf(atswVal) === -1) atswNames = atswNames.concat([atswVal]);
+      _values[f] = atswVal;
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><select data-field="' + esc(f) + '">'
+        + '<option value="">— select —</option>'
+        + atswNames.map(function(n){ return '<option value="'+esc(n)+'"'+(atswVal===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
         + '</select></div>';
     }
     if (TYPE === 'loto' && f === 'Verification Completed By'){
@@ -999,6 +1038,40 @@
       return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><div data-apcheck style="display:flex;flex-direction:column;gap:6px;max-height:180px;overflow:auto;padding:8px;border:1px solid var(--pdw-border);border-radius:8px">'
         + apNames.map(function(n){ return '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px"><input type="checkbox" value="'+esc(n)+'"'+(apSelected.indexOf(n)>-1?' checked':'')+'> '+esc(n)+'</label>'; }).join('')
         + '</div></div>';
+    }
+    // Rev.115 (Issam, voice, 2026-12-03) — Confined Space fixes from
+    // the live simulation:
+    //  - Entrant(s) used to allow only one person, while a real entry
+    //    team is usually several ("it's no issue, we can just make
+    //    slash between the entrant name" was the stopgap Issam
+    //    floated; built properly instead) — now a checkbox multiselect
+    //    off the worker roster, same mechanism as Hot Work's Authorized
+    //    Personnel above, plus a free-text line for contractor workers
+    //    not in the system.
+    //  - Standby / Attendant Person is now a REQUIRED pick from the
+    //    same roster with NO default (Issam explicitly rejected
+    //    defaulting it to the Safety Officer, since they're busy
+    //    approving/signing and can't physically stand at the space) —
+    //    missingFieldsInStep already enforces "required" generically
+    //    since this field was never marked optional; the one thing
+    //    added here is the anti-collision check in validateStep below
+    //    (can't be the same person as an entrant).
+    if (TYPE === 'cs' && f === 'Entrant(s)'){
+      var entrantNames = _usersCache || [];
+      var entrantParts = String(v||'').split(';').map(function(s){ return s.trim(); }).filter(Boolean);
+      var entrantChecked = entrantParts.filter(function(n){ return entrantNames.indexOf(n) > -1; });
+      var entrantOther = entrantParts.filter(function(n){ return entrantNames.indexOf(n) === -1; }).join(', ');
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><div data-entrantcheck style="display:flex;flex-direction:column;gap:6px;max-height:180px;overflow:auto;padding:8px;border:1px solid var(--pdw-border);border-radius:8px">'
+        + entrantNames.map(function(n){ return '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px"><input type="checkbox" value="'+esc(n)+'"'+(entrantChecked.indexOf(n)>-1?' checked':'')+'> '+esc(n)+'</label>'; }).join('')
+        + '</div><input type="text" data-entrant-other placeholder="Other / contractor workers (comma-separated, for anyone not in the list above)" value="' + esc(entrantOther) + '" style="margin-top:6px"></div>';
+    }
+    if (TYPE === 'cs' && f === 'Standby / Attendant Person'){
+      var standbyNames = _usersCache || [];
+      if (v && standbyNames.indexOf(v) === -1) standbyNames = standbyNames.concat([v]);
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><select data-field="' + esc(f) + '">'
+        + '<option value="">— select —</option>'
+        + standbyNames.map(function(n){ return '<option value="'+esc(n)+'"'+(v===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
+        + '</select></div>';
     }
     if (TYPE === 'hotwork_continue' && f === 'Inspector Name'){
       var insNames = _usersCache || [];
@@ -1040,19 +1113,19 @@
         + '</select></div>';
     }
     if (TYPE === 'loto_continue' && f === 'LOTO Removal / Reinstatement Authorized By'){
-      // Mirrors loto-register.html's own lotoSignoffFieldHtml exactly:
-      // only the permit's named Assigned Safety Officer or its Unit
-      // Manager, as an alternate — never the Receiver, and never the
-      // general user roster.
+      // Rev.116 (Issam, voice, 2026-12-03) — defaults to this permit's
+      // own Assigned Safety Officer (it's the Safety Officer's call to
+      // authorize reinstatement), but is now editable from the full
+      // worker roster rather than being locked to Safety Officer/Unit
+      // Manager only — same pattern as the 'loto' type's own fields
+      // above.
       var soName2 = _permitRec ? String(_permitRec['Assigned Safety Officer']||'').trim() : '';
-      var umName2 = _permitRec ? String(_permitRec['Unit Manager']||'').trim() : '';
-      var raNames = [];
-      if (soName2) raNames.push(soName2);
-      if (umName2 && umName2 !== soName2) raNames.push(umName2);
-      if (v && raNames.indexOf(v) === -1) raNames = raNames.concat([v]);
+      var raNames = _usersCache || [];
+      var raVal = v || soName2;
+      if (raVal && raNames.indexOf(raVal) === -1) raNames = raNames.concat([raVal]);
       return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><select data-field="' + esc(f) + '">'
         + '<option value="">— select —</option>'
-        + raNames.map(function(n){ return '<option value="'+esc(n)+'"'+(v===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
+        + raNames.map(function(n){ return '<option value="'+esc(n)+'"'+(raVal===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
         + '</select></div>';
     }
     if (TYPE === 'loto_continue' && f === 'Reinstatement Date / Time'){
@@ -1077,7 +1150,12 @@
       harness: ['Inspected By'],
       painting: ['Checked By'],
       civilwork: ['Checked By'],
-      pipeline: ['Checked By']
+      pipeline: ['Checked By'],
+      // Rev.115 (Issam, voice, 2026-12-03) — Confined Space's own
+      // release decision ("all safe to enter") should be locked to the
+      // permit's Safety Officer, same pattern as Inspected By elsewhere
+      // — it was a free pick before this.
+      cs: ['Responsible Person']
     };
     if (SAFETY_OFFICER_LOCKED_FIELDS[TYPE] && SAFETY_OFFICER_LOCKED_FIELDS[TYPE].indexOf(f) > -1){
       var assignedSO2 = _permitRec ? String(_permitRec['Assigned Safety Officer']||'').trim() : '';
@@ -1191,6 +1269,89 @@
       }
       groupEl.querySelectorAll('input[type=checkbox]').forEach(function(cb){ cb.addEventListener('change', sync); });
     });
+    // Rev.115 — Confined Space's Entrant(s) checkbox group + free-text
+    // "other" line, same join pattern as Authorized Personnel above,
+    // the free-text names appended after the checked roster names.
+    container.querySelectorAll('[data-entrantcheck]').forEach(function(groupEl){
+      var otherEl = container.querySelector('[data-entrant-other]');
+      function sync(){
+        var checked = Array.prototype.slice.call(groupEl.querySelectorAll('input[type=checkbox]:checked')).map(function(c){ return c.value; });
+        var other = otherEl ? otherEl.value.split(',').map(function(s){ return s.trim(); }).filter(Boolean) : [];
+        _values['Entrant(s)'] = checked.concat(other).join('; ');
+      }
+      groupEl.querySelectorAll('input[type=checkbox]').forEach(function(cb){ cb.addEventListener('change', sync); });
+      if (otherEl) otherEl.addEventListener('input', sync);
+    });
+    // Rev.115 — Gas Detector Instrument ID: auto-fills its Calibration
+    // Due Date from this checklist's own history (same Name/ID history
+    // lookup as Crane's Operator ID above) the moment a known
+    // instrument ID is entered, and warns — without blocking — if that
+    // date has already passed. Issam's ask was a managed list with
+    // calibration dates; a dedicated instrument register is a bigger
+    // change (new sheet/tab), so this reuses cs_entry's own history as
+    // the registry, same practical approach as Crane's fix.
+    var gdIdEl = container.querySelector('[data-field="Gas Detector Instrument ID"]');
+    var gdDueEl = container.querySelector('[data-field="Instrument Calibration Due Date"]');
+    if (TYPE === 'cs' && gdIdEl && gdDueEl){
+      var _gdIdToDue = {};
+      if (_tabData && _tabData.headers){
+        var gdIdIdx = colIdx(_tabData.headers, 'Gas Detector Instrument ID'), gdDueIdx = colIdx(_tabData.headers, 'Instrument Calibration Due Date');
+        if (gdIdIdx >= 0 && gdDueIdx >= 0){
+          (_tabData.rows||[]).forEach(function(row){
+            var gid = String(row[gdIdIdx]||'').trim(), due = String(row[gdDueIdx]||'').trim();
+            if (gid && due) _gdIdToDue[gid] = due;
+          });
+        }
+      }
+      gdIdEl.addEventListener('change', function(){
+        var gid = gdIdEl.value.trim();
+        var due = _gdIdToDue[gid];
+        if (gid && due){
+          gdDueEl.value = due;
+          _values['Instrument Calibration Due Date'] = due;
+          var dueMs = new Date(due).getTime();
+          if (!isNaN(dueMs) && dueMs < Date.now()){
+            alert('Gas Detector ' + gid + '\'s calibration is overdue (due ' + due + '). Use a different instrument if possible.');
+          }
+        }
+      });
+    }
+    // Rev.115 (Issam, voice, 2026-12-03) — "the operator ID should be
+    // corresponding to the same operator name if it's still existing
+    // on the list": Operator Name and Operator ID used to be two
+    // independent free-pick fields that could mismatch (pick one
+    // operator's name, another's ID number). Builds a Name->ID map
+    // from this checklist's own history (_tabData — same source the
+    // suggestion datalists already use), and fills Operator ID
+    // automatically from it whenever a known Operator Name is entered.
+    // Only on 'change' (not every keystroke), so it doesn't fight
+    // someone still typing; doesn't touch Operator ID for a name with
+    // no history, since that's genuinely a new operator to enter
+    // manually the first time.
+    if (TYPE === 'crane'){
+      var opNameEl = container.querySelector('[data-field="Operator Name"]');
+      var opIdEl = container.querySelector('[data-field="Operator ID"]');
+      if (opNameEl && opIdEl){
+        var _craneNameToId = {};
+        if (_tabData && _tabData.headers){
+          var cnIdx = colIdx(_tabData.headers, 'Operator Name'), ciIdx = colIdx(_tabData.headers, 'Operator ID');
+          if (cnIdx >= 0 && ciIdx >= 0){
+            (_tabData.rows||[]).forEach(function(row){
+              var nm = String(row[cnIdx]||'').trim(), id = String(row[ciIdx]||'').trim();
+              if (nm && id) _craneNameToId[nm] = id; // later rows win — most recent pairing for that name
+            });
+          }
+        }
+        opNameEl.addEventListener('change', function(){
+          var nm = opNameEl.value.trim();
+          var knownId = _craneNameToId[nm];
+          if (nm && knownId){
+            opIdEl.value = knownId;
+            _values['Operator ID'] = knownId;
+          }
+        });
+      }
+    }
     // Rev.112 — the fire-watch stamp button: records the Work
     // Completed Time display value AND a separate millisecond
     // timestamp (_wctStampedMs) the countdown reads, exactly the
@@ -1334,6 +1495,17 @@
         }
       }
       return '';
+    }
+    // Rev.115 (Issam, voice, 2026-12-03) — the standby/attendant can't
+    // also be one of the entrants: they need to be outside the space
+    // watching it, not inside it. Checked wherever Entrant(s) actually
+    // lives.
+    if (TYPE === 'cs' && (cfg.steps[_stepIdx].fields||[]).indexOf('Entrant(s)') > -1){
+      var standbyName = String(_values['Standby / Attendant Person']||'').trim();
+      var entrantList = String(_values['Entrant(s)']||'').split(';').map(function(s){ return s.trim(); }).filter(Boolean);
+      if (standbyName && entrantList.indexOf(standbyName) > -1){
+        return 'The Standby / Attendant Person cannot also be listed as an Entrant — they need to be outside the space, not inside it.';
+      }
     }
     // Rev.84/85 — mirrors each desktop page's own gating rule exactly,
     // checked at the step that actually holds those fields, rather
@@ -1580,13 +1752,26 @@
   } else {
     IMS_AUTH.init({ onReady: function(session){
       if (!allowed(session)){ blockPage(); return; }
-      _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
+      // Rev.118 (Issam, voice, 2026-12-03) — confirmed-live bug:
+      // IMS_AUTH.getCurrentUserName() doesn't exist anywhere in auth.js,
+      // so _me was silently '' in real production use — every
+      // autoCurrentUserFields auto-fill and the Signatures line below
+      // were quietly falling back to blank/'unknown'. The onReady
+      // session object (and IMS_AUTH.getUser(), the same object)
+      // already carries the real name on 'name' — 'displayName'/
+      // 'username' are accepted too, so this also works against a test
+      // harness session shaped either way.
+      _me = (session && (session.name || session.displayName || session.username)) || '';
       var crossRefPromise = cfg.selectFromTab ? fetchTab(cfg.selectFromTab.tabKey) : Promise.resolve(null);
       // Rev.112 — permit auto-fill and roster-backed pickers need the
       // linked permit record and, for some types, the user/LOTO-auth
       // rosters, fetched alongside the checklist's own tab so the form
       // never renders ahead of them.
-      var needsUsers = (TYPE === 'hotwork' || TYPE === 'hotwork_continue' || TYPE === 'loto_continue');
+      // Rev.115 — 'cs' now needs the roster too, for Entrant(s) and
+      // Standby / Attendant Person's new roster-backed pickers; so
+      // does 'loto' itself now, for Isolation Performed By and
+      // Authorization to Start Work's new roster-backed pickers.
+      var needsUsers = (TYPE === 'hotwork' || TYPE === 'hotwork_continue' || TYPE === 'loto_continue' || TYPE === 'cs' || TYPE === 'loto');
       var needsLotoAuth = (TYPE === 'loto');
       var usersPromise = needsUsers ? fetchUsers_() : Promise.resolve(null);
       var lotoAuthPromise = needsLotoAuth ? fetchLotoAuth_() : Promise.resolve(null);
@@ -1628,7 +1813,7 @@
           if (TYPE === 'loto_continue' && !_values['Reinstatement Date / Time']){
             _values['Reinstatement Date / Time'] = toLocalDatetimeValue_(new Date());
           }
-        } else if (_permitRec && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline')){
+        } else if (_permitRec && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs')){
           // Rev.112 — permit auto-fill for the two create-mode types,
           // mirroring loto-register.html's own wirePermitAutoFill_ and
           // hot-work.html's own PTW-linked fill exactly (field-for-field,
@@ -1651,10 +1836,14 @@
             if (!_values['Location of Scaffold']) _values['Location of Scaffold'] = _permitRec['Location'] || _permitRec['Area'] || '';
           } else if (TYPE === 'crane'){
             if (!_values['Date of Inspection']) _values['Date of Inspection'] = new Date().toISOString().slice(0,10);
-          } else if (TYPE === 'harness' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline'){
+          } else if (TYPE === 'harness' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs'){
             // These sheets carry no Location column of their own (the
             // linked PTW Number/Permit Number is the only location
-            // reference), so only Date is auto-filled.
+            // reference), so only Date is auto-filled. Rev.115 (Issam,
+            // voice, 2026-12-03) — confirmed live on the Confined Space
+            // simulation: Date was never auto-filled here, unlike every
+            // other reworked checklist ("the date is not preferred,
+            // which is wrong... it should be preferred").
             if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
           }
         }

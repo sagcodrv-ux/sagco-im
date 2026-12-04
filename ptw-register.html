@@ -580,6 +580,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var s = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
     return (s && s.username) || 'unknown';
   }
+  // Rev.118 (Issam, voice, 2026-12-03) — attribution lines (e.g.
+  // "Uploaded By") now use currentUserDisplayName_(), the existing
+  // helper defined further below (next to currentUserEmail_() and
+  // currentUserRecord_()) rather than a second, same-named function
+  // here — a duplicate definition is silently shadowed by whichever
+  // one the JS engine binds last, which is fragile even when (as
+  // here) the two happened to agree in practice.
 
   function colIdx(headers, name){
     var out = -1;
@@ -1438,6 +1445,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + '<div class="pf-field"><b>End Time</b>'+pfEsc(rec['End Time'])+'</div>'
       + '</div>'
       + '<div class="pf-field" style="margin-bottom:6px"><b>Description of Work</b>'+pfEsc(rec['Description of Work'])+'</div>'
+      // Rev.114 (Issam, voice, 2026-12-03) — the Pack never showed the
+      // Authorized Personnel's drawn signature (captured at the Pre Hot
+      // Work stage, see checklist-mobile.html's openSignaturePad_ call)
+      // even though it's on file; shown here as a small image next to
+      // the name, like the other pack pages already do.
+      + (rec['Authorized Personnel Signature']
+          ? '<div class="pf-field" style="margin-bottom:6px"><b>Authorized Personnel Signature</b><img src="'+pfEsc(rec['Authorized Personnel Signature'])+'" style="max-height:40px;max-width:150px;background:#fff;border:1px solid #ccc;border-radius:4px;display:block;margin-top:2px"></div>'
+          : '')
       + '<div class="pf-section-title" style="background:#ddd">Pre Hot Work Checklist</div>'
       + hwPfSection_('1. Hazard Assessment', hazard, rec)
       + hwPfSection_('2. Fire Protection', fireProt, rec)
@@ -1451,10 +1466,20 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + hwPfSection_('8. Fire Safety', postFire, rec)
       + hwPfSection_('9. Clean-up (Housekeeping)', cleanup, rec)
       + '<div class="pf-grid3" style="margin-top:6px">'
+        // Rev.114 — Work Completed Time (stamped to start the 30-minute
+        // fire watch, see checklist-mobile.html's hotwork_continue stage)
+        // was captured but never shown anywhere in the Pack.
+        + '<div class="pf-field"><b>Work Completed Time</b>'+pfEsc(rec['Work Completed Time'])+'</div>'
         + '<div class="pf-field"><b>Work Completed And Inspected</b>'+pfEsc(rec['Work Completed And Area Inspected (Y/N)'])+'</div>'
         + '<div class="pf-field"><b>Inspector Name</b>'+pfEsc(rec['Inspector Name'])+'</div>'
         + '<div class="pf-field"><b>Final Inspection Date/Time</b>'+pfEsc(rec['Final Inspection Date/Time'])+'</div>'
       + '</div>'
+      // Rev.114 — Inspector Signature (drawn at closure, same
+      // openSignaturePad_ capture as Authorized Personnel above) was
+      // also missing from the Pack despite being on file.
+      + (rec['Inspector Signature']
+          ? '<div class="pf-field" style="margin-top:4px"><b>Inspector Signature</b><img src="'+pfEsc(rec['Inspector Signature'])+'" style="max-height:40px;max-width:150px;background:#fff;border:1px solid #ccc;border-radius:4px;display:block;margin-top:2px"></div>'
+          : '')
       + '<div class="pf-field" style="margin-top:4px"><b>Remarks</b>'+pfEsc(rec['Remarks'])+'</div>'
       + '<div class="pf-result">'+pfEsc(resultVal || 'NOT YET CLOSED')+'</div>'
       + '<div class="pf-footer">Hot Work Checklist, Rev.00, 24-Nov-2025. Generated from the SAGCO IMS Portal on '+pfEsc(printedAt)+'. Not valid without original signature.</div>'
@@ -2009,12 +2034,83 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     + '</div></body></html>';
   }
 
+  // -- Painting / Civil Work / Pipeline Work Checklists (Rev.119,
+  // Issam, voice, 2026-12-03) — same ask as Harness above: a compact
+  // one-page "report slip" layout instead of the generic KV-table
+  // summary. All three share the identical shape as
+  // checklist-mobile.html defines them (Date/Checked By, a plain
+  // Yes/No item list, then Result/Remarks) — modeled directly on
+  // buildElectricalPackPrintHtml_'s own compact single-table layout,
+  // just with each type's own item list and heading. --
+  function genericYesNoPfRow_(label, val){
+    var v = String(val||'').trim().toLowerCase();
+    return '<tr><td>'+pfEsc(label)+'</td><td style="text-align:center">'+(v==='yes'?'&#10003;':'')+'</td><td style="text-align:center">'+(v==='no'?'&#10003;':'')+'</td></tr>';
+  }
+  function buildYesNoChecklistPackPrintHtml_(opts, rec){
+    var printedAt = new Date().toLocaleString();
+    var resultVal = String(rec['Result']||'').trim();
+    var resultColor = resultVal === 'Issues Noted' ? '#B33' : '#1a7a3c';
+    var itemRows = opts.items.map(function(it){ return genericYesNoPfRow_(it, rec[it]); }).join('');
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
+    + '<title>' + pfEsc(opts.title) + ' ' + pfEsc(rec['Checklist ID']) + '</title>'
+    + '<style>'
+    + 'body{font-family:Arial,Helvetica,sans-serif;font-size:9.5px;color:#111;margin:0;padding:16px;background:#fff}'
+    + '.pf-toolbar{text-align:right;margin-bottom:10px}'
+    + '.pf-toolbar button{font-size:12px;padding:7px 16px;border-radius:6px;border:1px solid #333;background:#f4f4f4;cursor:pointer}'
+    + '.pf-sheet{max-width:800px;margin:0 auto;border:1px solid #333;padding:14px}'
+    + '.pf-head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #333;padding-bottom:6px;margin-bottom:8px}'
+    + '.pf-head h1{font-size:15px;margin:0}'
+    + '.pf-head .pf-code{font-size:10px;text-align:right}'
+    + '.pf-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:3px 14px;margin-bottom:8px}'
+    + '.pf-field{font-size:10px}'
+    + '.pf-field b{display:block;font-size:8.5px;text-transform:uppercase;color:#555}'
+    + '.pf-tbl{width:100%;border-collapse:collapse;font-size:9px;margin-bottom:3px}'
+    + '.pf-tbl th,.pf-tbl td{border:1px solid #999;padding:2px 5px;text-align:left}'
+    + '.pf-tbl th{background:#f6f6f6}'
+    + '.pf-result{margin-top:8px;padding:6px;border:2px solid '+resultColor+';border-radius:4px;text-align:center;font-weight:700;font-size:12px;color:'+resultColor+'}'
+    + '.pf-footer{margin-top:6px;font-size:8px;color:#666;border-top:1px solid #999;padding-top:4px}'
+    + '@media print{.pf-toolbar{display:none}body{padding:0}.pf-sheet{border:none}@page{size:A4;margin:10mm}}'
+    + '</style></head><body>'
+    + '<div class="pf-toolbar"><button onclick="window.print()">Print / Save as PDF</button></div>'
+    + '<div class="pf-sheet">'
+      + '<div class="pf-head"><h1>' + pfEsc(opts.title) + '</h1>'
+      + '<div class="pf-code">Checklist ID: <b>'+pfEsc(rec['Checklist ID'])+'</b></div></div>'
+      + '<div class="pf-grid3">'
+        + '<div class="pf-field"><b>Date</b>'+pfEsc(rec['Date'])+'</div>'
+        + '<div class="pf-field"><b>Permit Number</b>'+pfEsc(rec['PTW Number'])+'</div>'
+        + '<div class="pf-field"><b>Checked By</b>'+pfEsc(rec['Checked By'])+'</div>'
+      + '</div>'
+      + '<div class="pf-section-title" style="font-weight:700;font-size:10px;margin:8px 0 3px;text-transform:uppercase;background:#eee;padding:3px 6px">' + pfEsc(opts.sectionTitle) + '</div>'
+      + '<table class="pf-tbl"><thead><tr><th>Item</th><th>Yes</th><th>No</th></tr></thead><tbody>'
+      + itemRows
+      + '</tbody></table>'
+      + '<div class="pf-field" style="margin-top:4px"><b>Remarks</b>'+pfEsc(rec['Remarks'])+'</div>'
+      + '<div class="pf-result">'+pfEsc(resultVal || 'NOT YET CLOSED')+'</div>'
+      + '<div class="pf-footer">' + pfEsc(opts.title) + '. Generated from the SAGCO IMS Portal on '+pfEsc(printedAt)+'. Not valid without original signature.</div>'
+    + '</div></body></html>';
+  }
+  // Item lists mirror checklist-mobile.html's own CONFIGS verbatim
+  // (painting/civilwork/pipeline), so the Pack's layout and the live
+  // form always ask about exactly the same things.
+  var PAINTING_ITEMS_ = ['Ventilation in place in the work area','Ignition sources removed or controlled','Paints/thinners stored in the designated area','Safety Data Sheet (SDS) available on site','Chemical mask / respirator worn','Goggles and gloves worn','Flammable materials nearby covered or removed','Fire extinguisher available nearby','Waste / empty containers disposed of properly'];
+  var CIVILWORK_ITEMS_ = ['Underground services (cables/pipes) checked before digging','Excavation sloped, shored or benched as needed','Area barricaded and warning signs posted','Safe access and egress provided','Machinery/vehicle movement controlled (banksman present)','Dust and noise controlled','Competent person supervising the work','Spoil / materials stored safely away from the edge'];
+  var PIPELINE_ITEMS_ = ['Line isolated and depressurised','Line purged (inert gas/air) before work','Gas test completed — safe reading recorded','Residual pressure/product drained safely','Blanks/blinds or locked valves in place','Ignition sources controlled in the area','Leak check completed before restart','Emergency shutdown procedure confirmed with crew'];
+  function buildPaintingPackPrintHtml_(rec){
+    return buildYesNoChecklistPackPrintHtml_({ title: 'Painting Checklist', sectionTitle: 'Painting Safety Checks', items: PAINTING_ITEMS_ }, rec);
+  }
+  function buildCivilWorkPackPrintHtml_(rec){
+    return buildYesNoChecklistPackPrintHtml_({ title: 'Civil Work Checklist', sectionTitle: 'Civil Work Safety Checks', items: CIVILWORK_ITEMS_ }, rec);
+  }
+  function buildPipelinePackPrintHtml_(rec){
+    return buildYesNoChecklistPackPrintHtml_({ title: 'Pipeline Work Checklist', sectionTitle: 'Pipeline Safety Checks', items: PIPELINE_ITEMS_ }, rec);
+  }
+
   // Maps a CHECKLIST_VIEW_SOURCES_ key to its ported exact-layout
-  // builder, for the six checklist types that have one. A key with
-  // no entry here (harness, painting, civil, pipeline) falls through
-  // to the generic KV-table summary in buildChecklistPackSectionHtml_
-  // below — flagged honestly as a data summary, not a fabricated copy
-  // of a print layout that was never built for those four.
+  // builder, for the nine checklist types that have one. A key with
+  // no entry here (civil work via a dedicated "civil" key is now
+  // covered too) falls through to the generic KV-table summary in
+  // buildChecklistPackSectionHtml_ below — flagged honestly as a data
+  // summary, not a fabricated copy of a print layout.
   var CHECKLIST_PRINT_BUILDERS_ = {
     hotwork: buildHotWorkPackPrintHtml_,
     loto: buildLotoPackPrintHtml_,
@@ -2022,7 +2118,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     crane: buildCranePackPrintHtml_,
     scaffold: buildScaffoldPackPrintHtml_,
     electrical: buildElectricalPackPrintHtml_,
-    harness: buildHarnessPackPrintHtml_
+    harness: buildHarnessPackPrintHtml_,
+    painting: buildPaintingPackPrintHtml_,
+    civil: buildCivilWorkPackPrintHtml_,
+    pipeline: buildPipelinePackPrintHtml_
   };
 
   // Full attendee-table Toolbox Talk section for the Pack (Rev.80) —
@@ -2237,7 +2336,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       .then(function(res){
         if (fetchTimer) clearTimeout(fetchTimer);
         if (!res || res.status === 'error' || !res.dataBase64){
-          return { fileName: att['File Name'], uploadedBy: att['Uploaded By'], uploadedDate: att['Uploaded Date'], viewUrl: att['View URL'], error: true, pages: [] };
+          // Rev.118 (Issam, voice, 2026-12-03) — carry the backend's own
+          // error message through instead of discarding it, so a real
+          // cause (a Drive permission error, a quota message, etc.) is
+          // visible in the Pack rather than a dead-end generic line.
+          var errMsg = (res && res.message) || (res ? 'The file could not be read back.' : 'No response from the server.');
+          return { fileName: att['File Name'], uploadedBy: att['Uploaded By'], uploadedDate: att['Uploaded Date'], viewUrl: att['View URL'], error: true, errorMessage: errMsg, pages: [] };
         }
         return ensurePdfJsLoaded_().then(function(){
           return rasterizePdfToImages_(res.dataBase64).then(function(pages){
@@ -2246,21 +2350,28 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         });
       });
     return withTimeout_(chain, (window.__PTW_ANNEX_OVERALL_TIMEOUT_MS || 45000), 'Loading "' + (att['File Name'] || 'attachment') + '" for the annex')
-      .catch(function(){
+      .catch(function(err){
         if (fetchTimer) clearTimeout(fetchTimer);
-        return { fileName: att['File Name'], uploadedBy: att['Uploaded By'], uploadedDate: att['Uploaded Date'], viewUrl: att['View URL'], error: true, pages: [] };
+        return { fileName: att['File Name'], uploadedBy: att['Uploaded By'], uploadedDate: att['Uploaded Date'], viewUrl: att['View URL'], error: true, errorMessage: (err && err.message) || '', pages: [] };
       });
   }
-  function buildAnnexPackSectionHtml_(a, idx){
+  function buildAnnexPackSectionHtml_(a, idx, permitId){
     var hd = '<div class="pack-hd">Annex ' + (idx + 1) + ' — ' + pfEsc(a.fileName) + '</div>';
     var metaBits = [];
     if (a.uploadedDate) metaBits.push('attached ' + pfEsc(a.uploadedDate) + (a.uploadedBy ? ' by ' + pfEsc(a.uploadedBy) : ''));
     if (!a.error && a.pages.length) metaBits.push('rendered as image for reliable printing — text not selectable');
     var meta = metaBits.length ? '<div class="pack-annex-meta">' + metaBits.join(' · ') + '</div>' : '';
     if (a.error || !a.pages.length){
+      // Rev.118 — show the real reason when one came back (instead of
+      // only the generic line), plus a Retry that re-runs the whole
+      // Pack flow rather than leaving the person with no way forward
+      // short of reloading the page by hand.
+      var reasonHtml = a.errorMessage ? ('<div class="pack-annex-reason" style="font-size:11px;color:#999;margin-top:4px">Reason: ' + pfEsc(a.errorMessage) + '</div>') : '';
       return '<div class="pack-section">' + hd + meta
         + '<div class="pack-missing">This attachment could not be loaded for printing'
-        + (a.viewUrl ? ' — <a href="' + pfEsc(a.viewUrl) + '" target="_blank">open it directly</a> instead.' : '.')
+        + (a.viewUrl ? ' — <a href="' + pfEsc(a.viewUrl) + '" target="_blank">open it directly</a> instead,' : '.')
+        + (permitId ? (' or <a href="#" onclick="window.opener && window.opener.PTW && window.opener.PTW.openPermitPack && window.opener.PTW.openPermitPack(' + "'" + String(permitId).replace(/'/g,"\\'") + "'" + '); return false;">try rebuilding the pack</a>.') : '')
+        + reasonHtml
         + '</div></div>';
     }
     var pagesHtml = '<div class="pack-annex-pages">' + a.pages.map(function(src){
@@ -2285,7 +2396,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var extraStyles = checklistSections.map(function(s){ return s.style; }).filter(Boolean).join('\n');
     // Annexes (Rev.107) — always last, after every checklist section,
     // exactly as Issam asked for.
-    var annexSections = (annexResults || []).map(function(a, i){ return buildAnnexPackSectionHtml_(a, i); }).join('');
+    var annexSections = (annexResults || []).map(function(a, i){ return buildAnnexPackSectionHtml_(a, i, rec['Permit ID']); }).join('');
     var sectionsHtml = tbtSectionHtml + checklistSections.map(function(s){ return s.html; }).join('') + annexSections;
     return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
       + '<title>Permit Pack — ' + pfEsc(rec['Permit ID']) + '</title>'
@@ -2330,9 +2441,32 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 
     var w = window.open('', '_blank');
     if (!w){ alert('Pop-up blocked — please allow pop-ups to view the permit pack.'); return; }
+    // Rev.118 (Issam, voice, 2026-12-03) — confirmed-live complaint:
+    // the Pack "looks frozen" while it builds, with nothing to show
+    // it's still working. This loading shell is written ONCE and then
+    // only ever updated via its #ptw-pack-progress text and a small
+    // CSS spinner (never re-opened/rewritten) until the real Pack
+    // content is ready, so the page visibly keeps moving the whole
+    // time instead of sitting on a single static sentence.
+    function setPackProgress_(msg){
+      // Defensive: this is cosmetic only, so a mocked/odd window object
+      // (as some test harnesses use) or any other DOM hiccup here must
+      // never be allowed to break the actual Pack-building promise
+      // chain it's called from.
+      try {
+        if (w.closed || !w.document || !w.document.getElementById) return;
+        var el = w.document.getElementById('ptw-pack-progress');
+        if (el) el.textContent = msg;
+      } catch(e) { /* cosmetic only — ignore */ }
+    }
     w.document.open();
-    w.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Permit Pack — '+pfEsc(rec['Permit ID'])+'</title></head>'
-      + '<body style="font-family:Arial,Helvetica,sans-serif;padding:40px;color:#555">Building the permit pack — loading linked checklist and toolbox talk records…</body></html>');
+    w.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Permit Pack — '+pfEsc(rec['Permit ID'])+'</title>'
+      + '<style>@keyframes ptw-pack-spin{to{transform:rotate(360deg)}}'
+      + '.ptw-pack-spinner{display:inline-block;width:16px;height:16px;border:2px solid #ccc;border-top-color:#1B2A4A;border-radius:50%;animation:ptw-pack-spin .8s linear infinite;vertical-align:middle;margin-right:10px}</style>'
+      + '</head>'
+      + '<body style="font-family:Arial,Helvetica,sans-serif;padding:40px;color:#555">'
+      + '<div style="display:flex;align-items:center"><span class="ptw-pack-spinner"></span><span id="ptw-pack-progress">Building the permit pack — loading linked checklist and toolbox talk records…</span></div>'
+      + '</body></html>');
     w.document.close();
 
     var loaders = {
@@ -2353,13 +2487,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }).then(function(){
       var attachments = findAttachmentsForPermit_(rec['Permit ID']);
       if (!attachments.length) return [];
-      if (!w.closed){
-        w.document.open();
-        w.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Permit Pack — '+pfEsc(rec['Permit ID'])+'</title></head>'
-          + '<body style="font-family:Arial,Helvetica,sans-serif;padding:40px;color:#555">Rendering ' + attachments.length + ' attached document' + (attachments.length>1?'s':'') + ' for the annex pages…</body></html>');
-        w.document.close();
-      }
-      return Promise.all(attachments.map(fetchAndRasterizeAttachment_));
+      var doneCount = 0;
+      setPackProgress_('Rendering 0 of ' + attachments.length + ' attached document' + (attachments.length>1?'s':'') + ' for the annex pages…');
+      return Promise.all(attachments.map(function(att){
+        return fetchAndRasterizeAttachment_(att).then(function(result){
+          doneCount++;
+          setPackProgress_('Rendering ' + doneCount + ' of ' + attachments.length + ' attached document' + (attachments.length>1?'s':'') + ' for the annex pages…');
+          return result;
+        });
+      }));
     }).then(function(annexResults){
       if (w.closed) return;
       w.document.open();
@@ -2550,6 +2686,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // after every load, same as the rest of this page's "checked when
       // opened, not pushed live" approach.
       promoteReadyPermits();
+      autoExpirePermits_();
       if (!_ptwDeepLinkHandled){ _ptwDeepLinkHandled = true; handlePtwPermitIdDeepLink(); }
     });
   }
@@ -3135,7 +3272,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           var row = {
             'Record ID': permitId + '-ATT-' + Date.now(), 'Permit ID': permitId, 'File Name': file.name,
             'Mime Type': file.type || 'application/pdf', 'Drive File ID': res.fileId, 'View URL': res.viewUrl,
-            'Uploaded By': (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser && IMS_AUTH.getUser().displayName) || 'unknown',
+            // Rev.118 (Issam, voice, 2026-12-03) — confirmed-live bug:
+            // this always showed "unknown". Root cause: the real login
+            // session object (see auth.js's setSession calls) carries
+            // the user's name on a 'name' field, never 'displayName' —
+            // so this lookup silently missed every time in production.
+            'Uploaded By': currentUserDisplayName_() || 'unknown',
             'Uploaded Date': new Date().toLocaleString(), 'Record Status': 'Active'
           };
           return postJSON('write', {tab:'ptw_attachments'}, [row]).then(function(){
@@ -3418,7 +3560,16 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         var cr = craneData ? findCraneOrHotWorkRecord(craneData, permitId, 'Inspection Result', 'Accept Crane') : null;
         var crReady = cr && cr.passed;
         if (crReady) readyCount++; else blockedNames.push('Crane Inspection');
-        var crBadge = !cr ? '<span class="badge kc-red">Not raised</span>' : (crReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (cr.hasResult ? 'Rejected' : 'Open') + '</span>');
+        // Rev.115 (Issam, voice, 2026-12-03) — the LOTO-first lock used
+        // to apply only to Confined Space; Issam's instruction was that
+        // it should hold for EVERY linked checklist on a permit that
+        // needs LOTO, not just Confined Space (found live: Pipeline did
+        // not wait for LOTO the way Confined Space correctly did). Same
+        // pattern as csLocked above: locked only while nothing has been
+        // raised yet and LOTO isn't ready.
+        var crLocked = needsLoto && !ljReady && !cr;
+        var crBadge = crLocked ? '<span class="badge kc-red">Locked — complete LOTO first</span>'
+          : (!cr ? '<span class="badge kc-red">Not raised</span>' : (crReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (cr.hasResult ? 'Rejected' : 'Open') + '</span>'));
         // Rev.61 (Issam, voice, 2026-11-17) — label now matches what
         // crane-inspection.html's own deep link does: an Accept Crane
         // result already on file is View, otherwise it's Raise —
@@ -3426,7 +3577,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         // needs a fresh re-inspection.
         rowsHtml += '<div class="ptw-linked-row"><strong>Crane Inspection</strong> ' + crBadge +
           (cr ? '<button type="button" class="ptw-btn ptw-view-chk-btn" data-key="crane" data-idcol="PTW Number" data-title="Crane Inspection">👁️ View</button>' : '') +
-          '<button type="button" class="ptw-btn" onclick="window.open(\'crane-inspection.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (crReady ? 'View' : 'Raise') + ' Crane Inspection</button></div>';
+          (crLocked
+            ? '<button type="button" class="ptw-btn" disabled title="Complete the LOTO Job above first">Raise Crane Inspection</button>'
+            : '<button type="button" class="ptw-btn" onclick="window.open(\'crane-inspection.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (crReady ? 'View' : 'Raise') + ' Crane Inspection</button>') + '</div>';
       }
       if (needsHotWork){
         requiredCount++;
@@ -3437,7 +3590,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         var hw = hwData ? findCraneOrHotWorkRecord(hwData, permitId, 'Closure Result', 'Cleared') : null;
         var hwReady = hwData ? hotWorkPreTaskIsReady_(hwData, permitId) : false;
         if (hwReady) readyCount++; else blockedNames.push('Hot Work Checklist');
-        var hwBadge = !hw ? '<span class="badge kc-red">Not raised</span>' : (hwReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (hw.hasResult ? 'Issues Noted' : 'Pre Hot Work incomplete') + '</span>');
+        // Rev.115 — LOTO-first lock, generalized (see crLocked above).
+        var hwLocked = needsLoto && !ljReady && !hw;
+        var hwBadge = hwLocked ? '<span class="badge kc-red">Locked — complete LOTO first</span>'
+          : (!hw ? '<span class="badge kc-red">Not raised</span>' : (hwReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (hw.hasResult ? 'Issues Noted' : 'Pre Hot Work incomplete') + '</span>'));
         // Rev.60 (Issam, voice, 2026-11-17) — label now matches what
         // hot-work.html's own deep link actually does with an existing
         // record: Continue (Execution/Post) while no Closure Result is
@@ -3446,7 +3602,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         var hwBtnLabel = !hw ? 'Raise' : (hw.hasResult ? 'View' : 'Continue');
         rowsHtml += '<div class="ptw-linked-row"><strong>Hot Work Checklist</strong> ' + hwBadge +
           (hw ? '<button type="button" class="ptw-btn ptw-view-chk-btn" data-key="hotwork" data-idcol="PTW Number" data-title="Hot Work Checklist">👁️ View</button>' : '') +
-          '<button type="button" class="ptw-btn" onclick="window.open(\'hot-work.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + hwBtnLabel + ' Hot Work Checklist</button></div>';
+          (hwLocked
+            ? '<button type="button" class="ptw-btn" disabled title="Complete the LOTO Job above first">Raise Hot Work Checklist</button>'
+            : '<button type="button" class="ptw-btn" onclick="window.open(\'hot-work.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + hwBtnLabel + ' Hot Work Checklist</button>') + '</div>';
       }
       if (needsScaffold){
         requiredCount++;
@@ -3461,7 +3619,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         var sc = scaffoldData ? findLinkedRecord(scaffoldData, permitId, 'Permit Number') : null;
         var scReady = scaffoldData ? scaffoldIsReady_(scaffoldData, permitId) : false;
         if (scReady) readyCount++; else blockedNames.push('Scaffold Inspection');
-        var scBadge = !sc ? '<span class="badge kc-red">Not raised</span>' : (scReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (sc.status || 'Open') + '</span>');
+        // Rev.115 — LOTO-first lock, generalized (see crLocked above).
+        var scLocked = needsLoto && !ljReady && !sc;
+        var scBadge = scLocked ? '<span class="badge kc-red">Locked — complete LOTO first</span>'
+          : (!sc ? '<span class="badge kc-red">Not raised</span>' : (scReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (sc.status || 'Open') + '</span>'));
         // Rev.60 (Issam, voice, 2026-11-17) — label now matches what
         // scaffold-inspection.html's own deep link does: a Green tag
         // already on file is View (it opens the read-only print),
@@ -3470,7 +3631,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         // reopened one.
         rowsHtml += '<div class="ptw-linked-row"><strong>Scaffold Inspection</strong> ' + scBadge +
           (sc ? '<button type="button" class="ptw-btn ptw-view-chk-btn" data-key="scaffold" data-idcol="Permit Number" data-title="Scaffold Inspection">👁️ View</button>' : '') +
-          '<button type="button" class="ptw-btn" onclick="window.open(\'scaffold-inspection.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (scReady ? 'View' : 'Raise') + ' Scaffold Inspection</button></div>';
+          (scLocked
+            ? '<button type="button" class="ptw-btn" disabled title="Complete the LOTO Job above first">Raise Scaffold Inspection</button>'
+            : '<button type="button" class="ptw-btn" onclick="window.open(\'scaffold-inspection.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (scReady ? 'View' : 'Raise') + ' Scaffold Inspection</button>') + '</div>';
       }
       if (needsHarness){
         requiredCount++;
@@ -3484,7 +3647,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         var hf = harnessData ? findCraneOrHotWorkRecord(harnessData, permitId, 'Overall Result', 'Satisfactory') : null;
         var hfReady = hf && hf.passed;
         if (hfReady) readyCount++; else blockedNames.push('Harness/Fall Protection');
-        var hfBadge = !hf ? '<span class="badge kc-red">Not raised</span>' : (hfReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (hf.hasResult ? 'Unsatisfactory' : 'Open') + '</span>');
+        // Rev.115 — LOTO-first lock, generalized (see crLocked above).
+        var hfLocked = needsLoto && !ljReady && !hf;
+        var hfBadge = hfLocked ? '<span class="badge kc-red">Locked — complete LOTO first</span>'
+          : (!hf ? '<span class="badge kc-red">Not raised</span>' : (hfReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (hf.hasResult ? 'Unsatisfactory' : 'Open') + '</span>'));
         // Rev.60 (Issam, voice, 2026-11-17) — label now matches what
         // harness-fall-protection.html's own deep link does: a
         // Satisfactory result already on file is View (opens the
@@ -3493,47 +3659,72 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         // check, not a reopened one.
         rowsHtml += '<div class="ptw-linked-row"><strong>Harness / Fall Protection</strong> ' + hfBadge +
           (hf ? '<button type="button" class="ptw-btn ptw-view-chk-btn" data-key="harness" data-idcol="PTW Number" data-title="Harness / Fall Protection">👁️ View</button>' : '') +
-          '<button type="button" class="ptw-btn" onclick="window.open(\'harness-fall-protection.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (hfReady ? 'View' : 'Raise') + ' Harness Check</button></div>';
+          (hfLocked
+            ? '<button type="button" class="ptw-btn" disabled title="Complete the LOTO Job above first">Raise Harness Check</button>'
+            : '<button type="button" class="ptw-btn" onclick="window.open(\'harness-fall-protection.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (hfReady ? 'View' : 'Raise') + ' Harness Check</button>') + '</div>';
       }
       if (needsPainting){
         requiredCount++;
         var pt = paintData ? findCraneOrHotWorkRecord(paintData, permitId, 'Result', 'Cleared') : null;
         var ptReady = pt && pt.passed;
         if (ptReady) readyCount++; else blockedNames.push('Painting Checklist');
-        var ptBadge = !pt ? '<span class="badge kc-red">Not raised</span>' : (ptReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (pt.hasResult ? 'Issues Noted' : 'Open') + '</span>');
+        // Rev.115 — LOTO-first lock, generalized (see crLocked above).
+        var ptLocked = needsLoto && !ljReady && !pt;
+        var ptBadge = ptLocked ? '<span class="badge kc-red">Locked — complete LOTO first</span>'
+          : (!pt ? '<span class="badge kc-red">Not raised</span>' : (ptReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (pt.hasResult ? 'Issues Noted' : 'Open') + '</span>'));
         rowsHtml += '<div class="ptw-linked-row"><strong>Painting Checklist</strong> ' + ptBadge +
           (pt ? '<button type="button" class="ptw-btn ptw-view-chk-btn" data-key="painting" data-idcol="PTW Number" data-title="Painting Checklist">👁️ View</button>' : '') +
-          '<button type="button" class="ptw-btn" onclick="window.open(\'painting-checklist.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (ptReady ? 'View' : 'Raise') + ' Painting Checklist</button></div>';
+          (ptLocked
+            ? '<button type="button" class="ptw-btn" disabled title="Complete the LOTO Job above first">Raise Painting Checklist</button>'
+            : '<button type="button" class="ptw-btn" onclick="window.open(\'painting-checklist.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (ptReady ? 'View' : 'Raise') + ' Painting Checklist</button>') + '</div>';
       }
       if (needsCivil){
         requiredCount++;
         var cv = civilData ? findCraneOrHotWorkRecord(civilData, permitId, 'Result', 'Cleared') : null;
         var cvReady = cv && cv.passed;
         if (cvReady) readyCount++; else blockedNames.push('Civil Work Checklist');
-        var cvBadge = !cv ? '<span class="badge kc-red">Not raised</span>' : (cvReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (cv.hasResult ? 'Issues Noted' : 'Open') + '</span>');
+        // Rev.115 — LOTO-first lock, generalized (see crLocked above).
+        var cvLocked = needsLoto && !ljReady && !cv;
+        var cvBadge = cvLocked ? '<span class="badge kc-red">Locked — complete LOTO first</span>'
+          : (!cv ? '<span class="badge kc-red">Not raised</span>' : (cvReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (cv.hasResult ? 'Issues Noted' : 'Open') + '</span>'));
         rowsHtml += '<div class="ptw-linked-row"><strong>Civil Work Checklist</strong> ' + cvBadge +
           (cv ? '<button type="button" class="ptw-btn ptw-view-chk-btn" data-key="civil" data-idcol="PTW Number" data-title="Civil Work Checklist">👁️ View</button>' : '') +
-          '<button type="button" class="ptw-btn" onclick="window.open(\'civil-work-checklist.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (cvReady ? 'View' : 'Raise') + ' Civil Work Checklist</button></div>';
+          (cvLocked
+            ? '<button type="button" class="ptw-btn" disabled title="Complete the LOTO Job above first">Raise Civil Work Checklist</button>'
+            : '<button type="button" class="ptw-btn" onclick="window.open(\'civil-work-checklist.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (cvReady ? 'View' : 'Raise') + ' Civil Work Checklist</button>') + '</div>';
       }
       if (needsPipeline){
         requiredCount++;
         var pl = pipelineData ? findCraneOrHotWorkRecord(pipelineData, permitId, 'Result', 'Cleared') : null;
         var plReady = pl && pl.passed;
         if (plReady) readyCount++; else blockedNames.push('Pipeline Checklist');
-        var plBadge = !pl ? '<span class="badge kc-red">Not raised</span>' : (plReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (pl.hasResult ? 'Issues Noted' : 'Open') + '</span>');
+        // Rev.115 (Issam, voice, 2026-12-03) — this is the exact case
+        // Issam found live: Pipeline was not waiting for LOTO the way
+        // Confined Space correctly did. LOTO-first lock, generalized
+        // (see crLocked above).
+        var plLocked = needsLoto && !ljReady && !pl;
+        var plBadge = plLocked ? '<span class="badge kc-red">Locked — complete LOTO first</span>'
+          : (!pl ? '<span class="badge kc-red">Not raised</span>' : (plReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (pl.hasResult ? 'Issues Noted' : 'Open') + '</span>'));
         rowsHtml += '<div class="ptw-linked-row"><strong>Pipeline Checklist</strong> ' + plBadge +
           (pl ? '<button type="button" class="ptw-btn ptw-view-chk-btn" data-key="pipeline" data-idcol="PTW Number" data-title="Pipeline Checklist">👁️ View</button>' : '') +
-          '<button type="button" class="ptw-btn" onclick="window.open(\'pipeline-checklist.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (plReady ? 'View' : 'Raise') + ' Pipeline Checklist</button></div>';
+          (plLocked
+            ? '<button type="button" class="ptw-btn" disabled title="Complete the LOTO Job above first">Raise Pipeline Checklist</button>'
+            : '<button type="button" class="ptw-btn" onclick="window.open(\'pipeline-checklist.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (plReady ? 'View' : 'Raise') + ' Pipeline Checklist</button>') + '</div>';
       }
       if (needsElectrical){
         requiredCount++;
         var el = electricalData ? findCraneOrHotWorkRecord(electricalData, permitId, 'Result', 'Cleared') : null;
         var elReady = el && el.passed;
         if (elReady) readyCount++; else blockedNames.push('Electrical Checklist');
-        var elBadge = !el ? '<span class="badge kc-red">Not raised</span>' : (elReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (el.hasResult ? 'Issues Noted' : 'Open') + '</span>');
+        // Rev.115 — LOTO-first lock, generalized (see crLocked above).
+        var elLocked = needsLoto && !ljReady && !el;
+        var elBadge = elLocked ? '<span class="badge kc-red">Locked — complete LOTO first</span>'
+          : (!el ? '<span class="badge kc-red">Not raised</span>' : (elReady ? '<span class="badge kc-grn">Completed</span>' : '<span class="badge kc-amb">' + (el.hasResult ? 'Issues Noted' : 'Open') + '</span>'));
         rowsHtml += '<div class="ptw-linked-row"><strong>Electrical Checklist</strong> ' + elBadge +
           (el ? '<button type="button" class="ptw-btn ptw-view-chk-btn" data-key="electrical" data-idcol="PTW Number" data-title="Electrical Checklist">👁️ View</button>' : '') +
-          '<button type="button" class="ptw-btn" onclick="window.open(\'electrical-checklist.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (elReady ? 'View' : 'Raise') + ' Electrical Checklist</button></div>';
+          (elLocked
+            ? '<button type="button" class="ptw-btn" disabled title="Complete the LOTO Job above first">Raise Electrical Checklist</button>'
+            : '<button type="button" class="ptw-btn" onclick="window.open(\'electrical-checklist.html?permitId='+encodeURIComponent(permitId)+'\',\'_blank\')">' + (elReady ? 'View' : 'Raise') + ' Electrical Checklist</button>') + '</div>';
       }
 
       // Readiness banner — informational today, not an enforced block,
@@ -3636,6 +3827,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function computeWorkflowStatus(rec){
     var realStatus = String(rec['Status']||'').trim();
     var realStatusLower = realStatus.toLowerCase();
+    // Rev.115 (Issam, voice, 2026-12-03) — Expired is its own terminal
+    // state, distinct from Closed/Cancelled/Renewed: the system closed
+    // it out automatically because its validity window ran out (see
+    // autoExpirePermits_ below), not because anyone made that call.
+    // Shown red like Cancelled, so it reads as needing attention.
+    if (realStatusLower === 'expired'){
+      return { label: realStatus, color: 'red' };
+    }
     if (realStatusLower === 'cancelled' || realStatusLower === 'closed' || realStatusLower === 'renewed'){
       return { label: realStatus, color: realStatusLower === 'cancelled' ? 'red' : (realStatusLower === 'renewed' ? 'blue' : 'grn') };
     }
@@ -3723,6 +3922,51 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           // permit has moved, same as they'll see at Controller stage.
           if (rec['Unit Manager Email']) notifyPtwStage_(permitId, 'areaManager', rec['Unit Manager Email'], rec['Unit Manager'], rec, [lookupIssuerEmail(rec['Permit Issuer - Name']), lookupIssuerDeptManagerEmail_(rec['Permit Issuer - Name'])]);
           reloadTabAndDashboard('register');
+        })
+        .catch(function(){ /* best-effort — the next load tries again */ });
+    });
+  }
+  // Rev.115 (Issam, voice, 2026-12-03) — permit validity enforcement:
+  // "the system should close it out, and showing that the validity is
+  // expired" was Issam's explicit instruction, overriding the softer
+  // flag-only approach. Runs after every load (see loadAll), same
+  // checked-when-opened pattern as promoteReadyPermits above: any
+  // permit still in an open working state (not already Closed/
+  // Cancelled/Renewed/Expired) whose 'Permit Valid To' has passed gets
+  // its Status set to 'Expired' here.
+  //
+  // Safety net: a still-open LOTO Job or an unfinished Hot Work
+  // firewatch must stay visible to the Safety Officer even after this
+  // — nothing here touches the linked checklist records themselves, and
+  // renderLinkedSafetyPanel/renderPtwApprovalBlock render from the
+  // permit record regardless of Status, so an Expired permit's Edit
+  // modal still shows its LOTO Job / Hot Work rows exactly as before,
+  // Completed or not. This function only ever writes Status — never
+  // Record Status — so the permit (and every linked record) stays
+  // fully on file.
+  var _expiredThisLoad = {};
+  var TERMINAL_PERMIT_STATUSES_ = ['closed','cancelled','renewed','expired'];
+  function autoExpirePermits_(){
+    var reg = _cache['register'];
+    if (!reg || !reg.headers || !reg.rows) return;
+    var statusIdx = colIdx(reg.headers, 'Status');
+    var recStatusIdx = colIdx(reg.headers, 'Record Status');
+    var idIdx = colIdx(reg.headers, 'Permit ID');
+    if (statusIdx < 0 || idIdx < 0) return;
+    var cfg = TABLES['register'];
+    reg.rows.forEach(function(row){
+      if (recStatusIdx >= 0 && String(row[recStatusIdx]||'').trim().toLowerCase() === 'removed') return;
+      var st = String(row[statusIdx]||'').trim().toLowerCase();
+      if (TERMINAL_PERMIT_STATUSES_.indexOf(st) > -1) return;
+      if (!isOverdue(row, reg.headers)) return;
+      var permitId = row[idIdx];
+      if (!permitId || _expiredThisLoad[permitId]) return;
+      _expiredThisLoad[permitId] = true;
+      postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: permitId}, { 'Status': 'Expired' })
+        .then(function(res){
+          if (res && res.status === 'error') return;
+          row[statusIdx] = 'Expired'; // keep the in-memory cache in sync without a full reload
+          renderTableArea('register');
         })
         .catch(function(){ /* best-effort — the next load tries again */ });
     });
@@ -4130,7 +4374,22 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function renderPtwApprovalBlock(rec){
     var status = String(rec['Status']||'').trim();
     var statusLower = status.toLowerCase();
-    if (statusLower === 'cancelled' || statusLower === 'closed') return signatureAccessHtml_(rec); // own section already shows the rest
+    if (statusLower === 'cancelled' || statusLower === 'closed'){
+      // Rev.115 (Issam, voice, 2026-12-03) — closed-permit lockdown's
+      // other half: a Superadmin (the only one who could even get
+      // past openEdit's own gate to see this) gets an explicit Reopen
+      // action here, instead of being able to silently re-edit a
+      // Closed permit's fields. Not offered for Cancelled — that's
+      // Issam's own earlier, deliberately-final decision (see
+      // cancelPermitFlow's own comment), unrelated to this change.
+      var reopenHtml = (statusLower === 'closed' && can('create_admin'))
+        ? '<div style="margin:10px 0;padding:10px 14px;background:rgba(100,150,220,.1);border:2px dashed #6496DC;border-radius:8px">'
+          + '<div style="font-size:11px;opacity:.8;margin-bottom:6px">Superadmin only — reopening requires a reason and is recorded on the permit.</div>'
+          + '<button type="button" class="ptw-btn" onclick="PTW.reopenPermitFlow(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">🔓 Reopen Permit</button>'
+        + '</div>'
+        : '';
+      return signatureAccessHtml_(rec) + reopenHtml; // own section already shows the rest
+    }
     var html = '<div class="ptw-sub-hd">Approval</div>' + missingEmailWarningHtml_(rec) + signatureAccessHtml_(rec);
     // Rev.72 (Issam, voice, 2026-11-18) — the two new gates ahead of
     // the checklist ladder. Each shows a resume button, for the case
@@ -4198,6 +4457,22 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + '<div style="font-weight:700;color:#6496DC;font-size:13px">🔄 Renewed → ' + String(rec['Renewed To']||'—').replace(/</g,'&lt;') + '</div>'
         + '<div style="font-size:11px;margin-top:4px;opacity:.75">This permit\'s window ended; the job continued under a new permit number.</div>'
       + '</div>';
+    } else if (statusLower === 'expired'){
+      // Rev.115 (Issam, voice, 2026-12-03) — "the system should close it
+      // out, and showing that the validity is expired": autoExpirePermits_
+      // already closed this permit out by setting Status to Expired the
+      // moment its window passed; this is just where that shows up to
+      // whoever opens it. Any linked LOTO Job / checklist above is
+      // rendered from the permit record regardless of Status, so a still-
+      // open LOTO or firewatch keeps showing here exactly as it did while
+      // Active — nothing about that visibility changes. Renew is the way
+      // forward if the job is still ongoing.
+      html += '<div style="margin:10px 0;padding:10px 14px;background:rgba(240,104,92,.15);border:2px solid #F0685C;border-radius:8px">'
+        + '<div style="font-weight:800;color:#F0685C">⚠ EXPIRED — validity window ended, this permit was closed out automatically</div>'
+        + '<div style="font-size:11px;margin-top:4px;opacity:.75">If the job is still ongoing, renew it as a new permit. If any linked checklist above (e.g. LOTO Job) is still open, it must still be completed/reinstated regardless of this permit\'s status.</div>'
+        + '<div style="display:flex;gap:8px;margin-top:8px">'
+          + '<button type="button" class="ptw-btn" onclick="PTW.renewPermitFlow(\'' + String(rec['Permit ID']).replace(/'/g,"\\'") + '\')">🔄 Renew Permit</button>'
+        + '</div></div>';
     } else {
       // 'Waiting', blank, or an older value — still gated on checklists;
       // the Linked Safety Records panel above already shows what's
@@ -4552,8 +4827,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (!row) return alert('Record not found — try refreshing.');
     var rec = recFromRow(reg.headers, row);
     var statusLower = String(rec['Status']||'').trim().toLowerCase();
-    if (statusLower !== 'active'){
-      return alert('Only an Active permit can be renewed.');
+    // Rev.115 (Issam, voice, 2026-12-03) — Expired is exactly the case
+    // this action exists for (a permit whose validity ran out but the
+    // job is still ongoing), so it has to be renewable, same as Active.
+    if (statusLower !== 'active' && statusLower !== 'expired'){
+      return alert('Only an Active or Expired permit can be renewed.');
     }
     if (!confirm('Renew permit ' + permitId + '?\n\nThis creates a brand-new permit with the same job details, a fresh 12-hour window, and its own receiver signature, toolbox talk and approvals. This permit will be marked Renewed.')) return;
 
@@ -4584,8 +4862,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // of those fresh, same as any other permit.
     var carryFields = ['Area','Location','Work Involved','Height Access Method',
       'Permit Issuer - Name','Permit Issuer - Dept.','Permit Receiver - Name',
-      'Unit Manager','Unit Manager Email',
-      'Description of Work','Name of Project / Job','Contracting Company'];
+      'Unit Manager','Unit Manager Email','Assigned Safety Officer','Assigned Safety Officer Email',
+      'Description of Work','Name of Project / Job','Contracting Company','Number of Workers',
+      // Rev.115 (Issam, voice, 2026-12-03) — the renewed permit used to
+      // start with these five checkbox-driven sections all blank, so
+      // whoever opened it had to re-tick equipment, hazards,
+      // precautions, PPE and isolations from scratch even though
+      // nothing about the job itself changed. Carried over now, same
+      // as every other job-describing field above; only the permit's
+      // own lifecycle state (signatures, toolbox talk, approvals)
+      // still starts fresh.
+      'Equipment & Tools','Equipment & Tools - Other','Potential Hazards','Potential Hazards - Other',
+      'Safety Precautions','Safety Precautions - Other','PPE Required','PPE Required - Other',
+      'Service Isolation'];
     carryFields.forEach(function(f){ if (oldRec[f] !== undefined && oldRec[f] !== null) newValues[f] = oldRec[f]; });
     newValues[cfg.idCol] = newId;
     newValues['Date'] = new Date().toISOString().slice(0,10);
@@ -4615,6 +4904,30 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }).catch(function(){ alert('Could not reach the server — the permit was not renewed. Try again.'); });
   }
 
+  // Rev.115 (Issam, voice, 2026-12-03) — Superadmin-only Reopen for a
+  // Closed permit: requires a typed reason, writes it to the permit as
+  // an audit trail (who/when/why), and puts the permit back into
+  // Active so the normal Close Permit ladder can be used again. Unlike
+  // Cancel, this is reversible by design — the whole point is letting a
+  // Closed permit be corrected/continued, not finalizing a decision.
+  function reopenPermitFlow(permitId){
+    if (!can('create_admin')) return alert('Only a Superadmin can reopen a Closed permit.');
+    var reason = prompt('Reason for reopening permit ' + permitId + ' (required):');
+    if (reason === null) return; // cancelled
+    reason = reason.trim();
+    if (!reason) return alert('A reason is required to reopen a permit.');
+    var who = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? (IMS_AUTH.getUser()||{}).username : '';
+    postJSON('update', {tab: 'ptw_register', idCol: 'Permit ID', id: permitId}, {
+      'Status': 'Active',
+      'Reopened By': who || 'superadmin',
+      'Reopened Reason': reason,
+      'Reopened Date': new Date().toLocaleString()
+    }).then(function(res){
+      if (res && res.status === 'error'){ alert('Could not reopen: ' + (res.message||'unknown error')); return; }
+      reloadTabAndDashboard('register');
+      alert('Permit ' + permitId + ' has been reopened and is Active again.');
+    }).catch(function(){ alert('Could not reach the server — the permit was not reopened. Try again.'); });
+  }
   // Cancel Permit (Issam, voice, 2026-11-08) — requires a typed reason,
   // sets Status to Cancelled with who/when, then closes the modal and
   // refreshes. Deliberately final: no un-cancel, no resubmit — a new
@@ -5174,6 +5487,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     approveClosureSafetyOfficer_: approveClosureSafetyOfficer_,
     raiseChecklists: raiseChecklistsFlow,
     renewPermitFlow: renewPermitFlow,
+    reopenPermitFlow: reopenPermitFlow,
     // Rev.72 (Issam, voice, 2026-11-18) — resume buttons for a permit
     // left sitting in one of the two new pre-ladder gates (e.g. the
     // signature pad was closed without signing, or the page was
@@ -5372,6 +5686,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       if (!row) return alert('Record not found — try refreshing.');
       var initial = {};
       data.headers.forEach(function(h,i){ initial[h] = row[i]; });
+      // Rev.115 (Issam, voice, 2026-12-03) — closed-permit lockdown:
+      // "Open Permit" is disabled for everyone once a permit is
+      // Closed, except a Superadmin (create_admin is the one
+      // permission only superadmin holds — reused here rather than a
+      // new ad hoc check). Permit Pack (openPermitPackFlow, a
+      // separate entry point from this one) is untouched and stays
+      // active for everyone. A Superadmin who opens a Closed permit
+      // this way sees the Reopen action inside the Approval section
+      // (see renderPtwApprovalBlock's 'closed' branch).
+      if (tKeyName === 'register' && String(initial['Status']||'').trim().toLowerCase() === 'closed' && !can('create_admin')){
+        return alert('This permit is Closed. View it from Permit Pack, or ask a Superadmin to Reopen it first.');
+      }
       showModal(tKeyName, 'Edit ' + cfg.label + ' — ' + idVal, effectiveFields(tKeyName), initial, function(values, close){
         // NOTE: postJSON() already URL-encodes every param itself, so
         // params here must be passed RAW — encoding them again here
