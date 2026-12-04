@@ -748,6 +748,14 @@
   // etc. — unchanged).
   var _existingChecklistRecordId_ = null;
   var _canEditChecklist_ = true;
+  // Rev.119 (Issam, voice, 2026-12-04) — "Escalate to Action" button,
+  // generalized from the Hot Work closure flow's own silent
+  // auto-escalate (doEscalate_ below) to every checklist type that
+  // computes a pass/fail Result from a cfg.items list. Set by the
+  // escalateAndSave CHKM method right before it runs the normal save,
+  // and consumed once, right after that save succeeds, in both
+  // saveCreate() and saveContinue().
+  var _pendingEscalate_ = false;
 
   // Rev.112 (Issam, voice walkthrough, 2026-12-02) — porting the Hot
   // Work / LOTO desktop rework into this shared mobile engine. The
@@ -915,19 +923,57 @@
       onSign(dataUrl);
     };
   }
-  // Mirrors hot-work.html's own doEscalate_ exactly — same sessionStorage
-  // hand-off key and Action Register URL, so a closure saved from the
-  // phone escalates "Issues Noted" exactly the way one saved from the
-  // desktop does.
-  function doEscalate_(idVal, rec){
-    if (String(rec['Action Reference']||'').trim()) return;
-    var descParts = ['Hot Work Checklist: ' + idVal];
-    if (rec['Job Location']) descParts.push('Location: ' + rec['Job Location']);
+  // Rev.119 (Issam, voice, 2026-12-04) — the Action Register's own
+  // capa-wizard.js already has a dedicated openFromXxx(ctx) hand-off
+  // for every one of these checklist types (built 2026-11-17 per its
+  // own Rev.18–23 note), each reached by its own
+  // action-register.html?from<X>=<id>&lane=ACT URL plus a matching
+  // sessionStorage 'incoming<X>Context' key — confirmed directly
+  // against the real capa-wizard.js and action-register.html, not
+  // guessed. This map is that same contract, one entry per checklist
+  // type, reused by both the generalized button below and the
+  // existing Hot Work closure auto-escalate.
+  var TYPE_ESCALATE_MAP_ = {
+    hotwork: { q:'fromHotWork', key:'incomingHotWorkContext', idField:'recordId' },
+    loto: { q:'fromLotoJob', key:'incomingLotoJobContext', idField:'jobId' },
+    harness: { q:'fromHarness', key:'incomingHarnessContext', idField:'inspectionId' },
+    scaffold: { q:'fromScaffold', key:'incomingScaffoldContext', idField:'inspectionId' },
+    crane: { q:'fromCraneInspection', key:'incomingCraneInspectionContext', idField:'inspectionId' },
+    cs: { q:'fromConfinedSpace', key:'incomingConfinedSpaceContext', idField:'entryId' },
+    painting: { q:'fromPainting', key:'incomingPaintingContext', idField:'checklistId' },
+    civilwork: { q:'fromCivilWork', key:'incomingCivilWorkContext', idField:'checklistId' },
+    pipeline: { q:'fromPipeline', key:'incomingPipelineContext', idField:'checklistId' }
+  };
+  // The wizard's ACT lane has one free-text 'Description' field, edited
+  // by whoever raises it inside the wizard itself — there's no separate
+  // "Subject" field on its side, so what's built here is a starting
+  // description (checklist + permit + which item(s) failed + any
+  // remark) the person can refine once the wizard opens, same as every
+  // existing hand-off already works.
+  function doEscalateChecklist_(typeKey, idVal, rec){
+    var m = TYPE_ESCALATE_MAP_[typeKey];
+    if (!m || !idVal) return;
+    if (String(rec['Action Reference']||'').trim()) return; // already escalated (Hot Work closure's own guard)
+    var label = (CONFIGS[typeKey] && CONFIGS[typeKey].label) || typeKey;
+    var descParts = [label + ': ' + idVal];
+    if (PERMIT_ID) descParts.push('Permit: ' + PERMIT_ID);
+    Object.keys(rec).forEach(function(k){ if (rec[k] === 'No') descParts.push('Failed item: ' + k); });
     if (rec['Closure Result']) descParts.push('Closure Result: ' + rec['Closure Result']);
     if (rec['Remarks']) descParts.push('Remarks: ' + rec['Remarks']);
-    var ctx = { recordId: idVal, description: descParts.join('\n') || ('Hot Work Checklist ' + idVal), date: new Date().toISOString().slice(0,10) };
-    try { sessionStorage.setItem('incomingHotWorkContext', JSON.stringify(ctx)); } catch(e){}
-    window.open('action-register.html?fromHotWork=' + encodeURIComponent(idVal) + '&lane=ACT', '_blank');
+    var ctx = { description: descParts.join('\n'), date: new Date().toISOString().slice(0,10) };
+    ctx[m.idField] = idVal;
+    try { sessionStorage.setItem(m.key, JSON.stringify(ctx)); } catch(e){}
+    window.open('action-register.html?' + m.q + '=' + encodeURIComponent(idVal) + '&lane=ACT', '_blank');
+  }
+  // Kept so the existing Hot Work closure call site is unchanged.
+  function doEscalate_(idVal, rec){ doEscalateChecklist_('hotwork', idVal, rec); }
+  // Rev.119 — "an item on the checklist is marked failed" across any
+  // type that has a cfg.items list (the Yes/No safety items an
+  // autoResult or correctiveAction result is computed from) — the same
+  // set applyComputedFields() already checks, so this agrees exactly
+  // with what the saved Result/Tag Status/etc will show.
+  function hasFailedItem_(){
+    return (cfg.items||[]).some(function(f){ return _values[f] === 'No'; });
   }
 
   function isDateLike(f){ return /date/i.test(f) && !/update|validate/i.test(f); }
@@ -1432,7 +1478,16 @@
       + '<div class="pm-step-nav">'
         + (_stepIdx>0 ? '<button type="button" class="pm-btn-back" onclick="CHKM.backStep()">← Back</button>' : '')
         + '<button type="button" class="pm-btn-next" onclick="CHKM.nextStep()">' + (isLast ? 'Save' : 'Next →') + '</button>'
-      + '</div>';
+      + '</div>'
+      // Rev.119 (Issam, voice, 2026-12-04) — shown only on the last
+      // step, only for a type with a computed items-based Result, and
+      // only once an item is actually marked failed (never for a clean
+      // checklist, and never typed-remark alone) — Issam's own rule:
+      // "once the result of the questionnaire showed failed... you can
+      // show the button of raising to action mode."
+      + ((isLast && TYPE_ESCALATE_MAP_[TYPE] && (cfg.items||[]).length && hasFailedItem_())
+        ? '<button type="button" class="pm-btn-back" style="margin-top:10px;width:100%;border-color:var(--pdw-red)!important;color:var(--pdw-red)" onclick="CHKM.escalateAndSave()">⚡ Save &amp; Escalate to Action</button>'
+        : '');
     wireFieldEvents(root);
     // Rev.112 — only run the fire-watch ticker while its own step and
     // field are actually on screen; leaving the step (Back, or saving)
@@ -1744,6 +1799,11 @@
           if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
           return;
         }
+        // Rev.119 — the generalized Escalate-to-Action button: once this
+        // save succeeds, open the hand-off with the real (new-or-
+        // existing) record id before returning, same timing as Hot
+        // Work closure's own existing auto-escalate just below.
+        if (_pendingEscalate_){ doEscalateChecklist_(TYPE, values[cfg.idCol], values); }
         // Rev.100 (Issam, voice, 2026-11-23) — mobile never hands the
         // person back to the classic desktop register; every checklist,
         // saved or backed out of, returns to its own card list (the PTW
@@ -1785,6 +1845,15 @@
       var isLast = _stepIdx === cfg.steps.length - 1;
       if (isLast){ finishSave(); return; }
       _stepIdx++; renderStep();
+    },
+    // Rev.119 — same validation + save as the normal Save button; the
+    // only difference is _pendingEscalate_, consumed once in
+    // saveCreate()/saveContinue() right after a successful save.
+    escalateAndSave: function(){
+      var err = validateStep();
+      if (err){ var el = document.getElementById('pm-err'); el.textContent = err; el.style.display = 'block'; return; }
+      _pendingEscalate_ = true;
+      finishSave();
     }
   };
 
