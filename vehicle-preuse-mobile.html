@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Vehicle Pre-Use Inspection — SAGCO IMS</title>
+<script src="auth.js"></script>
+<script src="data.js"></script>
+<style>
+  :root{
+    --pdw-bg:#0D1B35; --pdw-bg2:#142140; --pdw-bg3:#1a2a50;
+    --pdw-gold:#C9A84C; --pdw-gold-lt:#E8C97A;
+    --pdw-text:rgba(255,255,255,.92); --pdw-text-muted:rgba(255,255,255,.55);
+    --pdw-text-dim:rgba(255,255,255,.35); --pdw-border:rgba(255,255,255,.08);
+    --pdw-border-gold:rgba(201,168,76,.35);
+    --pdw-blue:#5B9BD5; --pdw-red:#F0685C; --pdw-amb:#E8B339; --pdw-grn:#4FCB9E;
+  }
+  *{box-sizing:border-box}
+  body{background:var(--pdw-bg); color:var(--pdw-text); margin:0; min-height:100vh;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;}
+  .pm-wrap{max-width:480px; margin:0 auto; padding:16px 16px 40px}
+  .pm-header{display:flex; align-items:center; justify-content:space-between; padding:6px 2px 16px}
+  .pm-header h1{font-size:15px; margin:0; color:var(--pdw-gold-lt); font-weight:700}
+  .pm-header .pm-sub{font-size:10.5px; color:var(--pdw-text-muted); margin-top:2px}
+  .pm-full-link{font-size:10.5px; color:var(--pdw-gold-lt); text-decoration:none; border:1px solid var(--pdw-border-gold);
+    padding:5px 9px; border-radius:6px; white-space:nowrap}
+  .pm-loading{text-align:center; padding:60px 10px; color:var(--pdw-text-muted); font-size:13px}
+  .pm-field{margin-bottom:16px}
+  .pm-field label{display:block; font-size:12.5px; font-weight:600; margin-bottom:6px}
+  .pm-field input,.pm-field select,.pm-field textarea{width:100%; padding:11px 12px; font-size:16px; border-radius:8px;
+    border:1px solid var(--pdw-border); background:var(--pdw-bg3); color:inherit; font-family:inherit}
+  .pm-field input::placeholder,.pm-field textarea::placeholder{color:var(--pdw-text-dim)}
+  .pm-step-nav{display:flex; gap:10px; margin-top:8px}
+  .pm-step-nav button{flex:1; padding:13px; border-radius:9px; border:none; font-size:14px; font-weight:700; cursor:pointer; font-family:inherit}
+  .pm-btn-next{background:var(--pdw-gold); color:#15223f}
+  .pm-btn-back{background:var(--pdw-bg2); color:var(--pdw-text); border:1px solid var(--pdw-border) !important}
+  .pm-err{font-size:12px; color:var(--pdw-red); margin-top:6px; display:none; white-space:pre-line}
+  .pm-result-banner{text-align:center; padding:12px; border-radius:10px; font-weight:700; font-size:14px; margin-bottom:14px}
+  .vpi-live-result{position:sticky; top:0; z-index:5; text-align:center; padding:10px; border-radius:10px; font-weight:700; font-size:13px; margin-bottom:14px}
+  .vpi-item{background:var(--pdw-bg2); border:1px solid var(--pdw-border); border-radius:10px; padding:11px 12px; margin-bottom:8px;
+    display:flex; align-items:center; justify-content:space-between; gap:10px}
+  .vpi-item .q{font-size:12.5px; font-weight:600}
+  .vpi-seg{display:flex; gap:7px; flex-shrink:0}
+  .vpi-seg button{padding:8px 14px; border-radius:8px; border:1px solid var(--pdw-border); background:var(--pdw-bg3);
+    color:var(--pdw-text-muted); font-size:12px; font-weight:700; cursor:pointer; font-family:inherit}
+  .vpi-seg button.sel-ok{background:rgba(79,203,158,.22); border-color:var(--pdw-grn); color:var(--pdw-grn)}
+  .vpi-seg button.sel-no{background:rgba(240,104,92,.22); border-color:var(--pdw-red); color:var(--pdw-red)}
+  .vpi-sec-label{font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.07em; color:var(--pdw-text-dim); margin:18px 2px 8px}
+  .vpi-list-row{background:var(--pdw-bg2); border:1px solid var(--pdw-border); border-radius:12px; padding:12px 14px; margin-bottom:9px}
+  .vpi-list-row .row-top{display:flex; justify-content:space-between; align-items:center; font-size:12.5px; font-weight:700}
+  .vpi-list-row .row-sub{font-size:11px; color:var(--pdw-text-muted); margin-top:3px}
+  .vpi-badge{font-size:10px; font-weight:700; border-radius:9px; padding:2px 9px}
+  .vpi-badge-ok{background:rgba(79,203,158,.18); color:var(--pdw-grn)}
+  .vpi-badge-no{background:rgba(240,104,92,.18); color:var(--pdw-red)}
+  .vpi-esc-row{margin-top:8px; text-align:right}
+  .vpi-esc-row button{font-size:11px; font-weight:700; background:var(--pdw-amb); color:#2a1d00; border:none;
+    border-radius:7px; padding:7px 12px; cursor:pointer}
+  .vpi-view-note{font-size:11px; color:var(--pdw-text-muted); background:var(--pdw-bg2); border:1px solid var(--pdw-border-gold);
+    border-radius:8px; padding:10px 12px; margin-bottom:14px; line-height:1.5}
+</style>
+</head>
+<body>
+<div class="pm-wrap" id="pm-root"><div class="pm-loading">Loading…</div></div>
+
+<script>
+(function(){
+  var SHEETS_URL = window.SHEETS_URL;
+  var root = document.getElementById('pm-root');
+  var RETURN_URL = 'routine-checklist-mobile.html';
+  var RETURN_LABEL = 'Routine Checklists';
+  var _me = '';
+  var _mySession = null;
+  var _canFill = false;
+  var _canView = false;
+
+  var TABLE = { tabKey:'vehicle_preuse_inspection', idCol:'Inspection ID' };
+
+  /* Rev.137 (Issam, text, 2026-12-05) — real column list from the live
+     'Vehicle Pre-Use Inspection' sheet tab, copied verbatim (the
+     classic desktop page itself isn't in this working directory, so
+     this list is the source of truth, not a guess):
+       Inspection ID · Date · Time Vehicle Taken Over ·
+       Vehicle / Equipment Type · Vehicle / Equipment ID / Plate No. ·
+       Driver / Operator Name · [6 checklist items below] ·
+       Overall Result · Corrective Action Required ·
+       Corrective Action Details · Target Close Date · Inspected By ·
+       Reviewed By (Logistics Supervisor) · Remarks · Status ·
+       Record Status
+     Corrective Action Required / Details / Target Close Date are
+     dropped from this form, same as every other routine checklist's
+     "no action fields" rule ("whatever fields related to action, it
+     should not be existing inside the forms... please apply it for
+     all") — escalation handles actions instead. Their sheet columns
+     are left untouched; a new record simply leaves them blank.
+     "Reviewed By (Logistics Supervisor)" is also left off this
+     driver-facing quick-entry form — it reads as a later supervisor
+     sign-off, not something filled at the moment of inspection; flag
+     to Issam if that's wrong and it should be captured here too. */
+  var ITEMS = [
+    'Brakes Functioning Correctly (Service and Parking Brake)',
+    'Steering Operates Smoothly, No Excessive Play',
+    'Lights, Indicators and Horn Working',
+    'Reverse Alarm / Camera Working (Where Fitted)',
+    'Tyres in Good Condition, Correct Pressure, No Visible Damage',
+    'No Fluid Leaks (Oil, Fuel, Coolant, Hydraulic)'
+  ];
+
+  function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function colIdx(headers, name){
+    var out = -1;
+    (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out = i; });
+    return out;
+  }
+  function recFromRow(headers, row){ var rec={}; headers.forEach(function(h,i){ rec[h]=row[i]; }); return rec; }
+  function fetchTab(tab){
+    return fetch(SHEETS_URL + '?tab=' + tab + '&action=read').then(function(r){ return r.json(); })
+      .then(function(data){ return (data && data.headers && data.rows) ? data : {headers:[],rows:[]}; })
+      .catch(function(){ return {headers:[],rows:[]}; });
+  }
+  function postJSON(action, qparams, body){
+    var qs = Object.keys(qparams).map(function(k){ return k+'='+encodeURIComponent(qparams[k]); }).join('&');
+    return fetch(SHEETS_URL + '?action=' + action + '&' + qs, { method:'POST', body: JSON.stringify(body) }).then(function(r){ return r.json(); });
+  }
+  function todayStr(){ return new Date().toISOString().slice(0,10); }
+  function nowTimeStr(){ var d = new Date(); return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0'); }
+  function nextRecordId(){
+    var year = new Date().getFullYear();
+    var idIdx = colIdx(_cache.headers, TABLE.idCol);
+    if (idIdx < 0) return 'VPI-' + year + '-0001';
+    var maxN = 0;
+    _cache.rows.forEach(function(r){
+      var v = String(r[idIdx]||'').trim();
+      var m = v.match(new RegExp('^VPI-'+year+'-(\\d+)$'));
+      if (m){ var n = parseInt(m[1],10); if (n > maxN) maxN = n; }
+    });
+    var numStr = String(maxN + 1); while (numStr.length < 4) numStr = '0' + numStr;
+    return 'VPI-' + year + '-' + numStr;
+  }
+  function uniqueValues_(col){
+    var idx = colIdx(_cache.headers, col);
+    if (idx < 0) return [];
+    var seen = {}, out = [];
+    _cache.rows.forEach(function(r){ var v = String(r[idx]||'').trim(); if (v && !seen[v]){ seen[v]=true; out.push(v); } });
+    return out;
+  }
+
+  var _cache = {headers:[],rows:[]};
+  var _view = 'form'; // form | saved | list
+  var _form = {};
+  var _toggles = {};
+  var _savedMsg = '';
+  var _savedCtx = null;
+
+  function initForm(){
+    _form = { date: todayStr(), time: nowTimeStr(), vehicleType:'', vehicleId:'', driver:_me, inspectedBy:_me, remarks:'' };
+    _toggles = {};
+  }
+
+  /* ── Automatic live result (any "No" -> issue) ───────────────────── */
+  function computeLiveResult_(){
+    var answered = 0, failed = 0;
+    ITEMS.forEach(function(q){
+      var v = _toggles[q];
+      if (v === true || v === false){ answered++; if (v === false) failed++; }
+    });
+    return { answered: answered, failed: failed };
+  }
+  function overallResult_(){
+    var r = computeLiveResult_();
+    if (!r.answered) return '';
+    return r.failed ? 'Unsatisfactory' : 'Satisfactory';
+  }
+  function liveResultBannerHtml_(){
+    var r = computeLiveResult_();
+    var ok = r.failed === 0;
+    var bg = ok ? 'rgba(79,203,158,.15)' : 'rgba(240,104,92,.15)';
+    var col = ok ? 'var(--pdw-grn)' : 'var(--pdw-red)';
+    var txt = r.failed ? (r.failed + ' issue' + (r.failed>1?'s':'')) : 'Clear so far';
+    return '<div class="vpi-live-result" id="vpi-live-result" style="background:'+bg+';color:'+col+';border:1px solid '+col+'">' + txt + '</div>';
+  }
+
+  function itemHtml(q){
+    var val = _toggles[q];
+    return '<div class="vpi-item"><div class="q">' + esc(q) + '</div>'
+      + '<div class="vpi-seg">'
+      + '<button type="button" class="' + (val===true?'sel-ok':'') + '" onclick="VPI.setToggle(' + "'" + q.replace(/'/g,"\\'") + "'" + ',true)">OK</button>'
+      + '<button type="button" class="' + (val===false?'sel-no':'') + '" onclick="VPI.setToggle(' + "'" + q.replace(/'/g,"\\'") + "'" + ',false)">No</button>'
+      + '</div></div>';
+  }
+
+  /* ── Entry form (Logistics / drivers) ────────────────────────────── */
+  function renderForm(){
+    var vehSuggestions = uniqueValues_('Vehicle / Equipment ID / Plate No.');
+    var vehDlHtml = vehSuggestions.length ? ('<datalist id="vpi-veh-dl">' + vehSuggestions.map(function(s){ return '<option value="'+esc(s)+'">'; }).join('') + '</datalist>') : '';
+    var typeSuggestions = uniqueValues_('Vehicle / Equipment Type');
+    var typeDlHtml = typeSuggestions.length ? ('<datalist id="vpi-type-dl">' + typeSuggestions.map(function(s){ return '<option value="'+esc(s)+'">'; }).join('') + '</datalist>') : '';
+
+    var html = '<div class="pm-header"><div><h1>Vehicle Pre-Use Inspection</h1><div class="pm-sub">Every driver handover — Logistics</div></div>'
+      + '<a class="pm-full-link" href="' + RETURN_URL + '">' + RETURN_LABEL + ' ↗</a></div>';
+
+    html += liveResultBannerHtml_();
+
+    html += '<div class="pm-field"><label>Date</label><input type="date" id="vpi-date" value="' + esc(_form.date) + '"></div>';
+    html += '<div class="pm-field"><label>Time Vehicle Taken Over</label><input type="time" id="vpi-time" value="' + esc(_form.time) + '"></div>';
+    html += '<div class="pm-field"><label>Vehicle / Equipment Type</label><input type="text" id="vpi-vehtype" value="' + esc(_form.vehicleType) + '"' + (typeDlHtml?' list="vpi-type-dl"':'') + '>' + typeDlHtml + '</div>';
+    html += '<div class="pm-field"><label>Vehicle / Equipment ID / Plate No.</label><input type="text" id="vpi-vehicle" value="' + esc(_form.vehicleId) + '"' + (vehDlHtml?' list="vpi-veh-dl"':'') + '>' + vehDlHtml + '</div>';
+    html += '<div class="pm-field"><label>Driver / Operator Name</label><input type="text" id="vpi-driver" value="' + esc(_form.driver) + '"></div>';
+    html += '<div class="pm-field"><label>Inspected By</label><input type="text" id="vpi-inspectedby" value="' + esc(_form.inspectedBy) + '"></div>';
+
+    html += '<div class="vpi-sec-label">Checklist</div>';
+    html += ITEMS.map(itemHtml).join('');
+
+    html += '<div class="pm-field"><label>Remarks <span style="font-weight:400;color:var(--pdw-text-muted)">— describe any issue marked No</span></label>'
+      + '<textarea id="vpi-remarks" rows="3" placeholder="Describe the issue…"></textarea></div>';
+
+    html += '<div class="pm-err" id="vpi-err"></div>';
+    html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="window.location.href=RETURN_URL">Cancel</button>'
+      + '<button type="button" class="pm-btn-next" onclick="VPI.save()">Save</button></div>';
+
+    root.innerHTML = html;
+    document.getElementById('vpi-date').onchange = function(){ _form.date = this.value; };
+    document.getElementById('vpi-time').onchange = function(){ _form.time = this.value; };
+    document.getElementById('vpi-vehtype').oninput = function(){ _form.vehicleType = this.value; };
+    document.getElementById('vpi-vehicle').oninput = function(){ _form.vehicleId = this.value; };
+    document.getElementById('vpi-driver').oninput = function(){ _form.driver = this.value; };
+    document.getElementById('vpi-inspectedby').oninput = function(){ _form.inspectedBy = this.value; };
+    document.getElementById('vpi-remarks').oninput = function(){ _form.remarks = this.value; };
+    var remEl = document.getElementById('vpi-remarks'); if (remEl) remEl.value = _form.remarks || '';
+  }
+
+  function setToggle(q, val){ _toggles[q] = val; renderForm(); }
+
+  function save(){
+    var errEl = document.getElementById('vpi-err');
+    if (!_form.vehicleId.trim()){ errEl.textContent = 'Vehicle / Equipment ID / Plate No. is required.'; errEl.style.display = 'block'; return; }
+    if (!_form.driver.trim()){ errEl.textContent = 'Driver / Operator Name is required.'; errEl.style.display = 'block'; return; }
+
+    var rid = nextRecordId();
+    var overallResult = overallResult_();
+    var values = {
+      'Inspection ID': rid,
+      'Date': _form.date,
+      'Time Vehicle Taken Over': _form.time,
+      'Vehicle / Equipment Type': _form.vehicleType.trim(),
+      'Vehicle / Equipment ID / Plate No.': _form.vehicleId.trim(),
+      'Driver / Operator Name': _form.driver.trim(),
+      'Inspected By': (document.getElementById('vpi-inspectedby').value||'').trim(),
+      'Remarks': (document.getElementById('vpi-remarks').value||'').trim(),
+      'Overall Result': overallResult,
+      'Status': overallResult === 'Unsatisfactory' ? 'Open' : 'Closed',
+      'Record Status': 'Active'
+    };
+    ITEMS.forEach(function(q){
+      var v = _toggles[q];
+      values[q] = (v === true) ? true : (v === false) ? false : '';
+    });
+
+    var btn = event.target; btn.disabled = true; btn.textContent = 'Saving…';
+    postJSON('write', {tab: TABLE.tabKey}, [values]).then(function(res){
+      if (res && res.status === 'error'){ errEl.textContent = 'Save failed: ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; return; }
+      _savedMsg = rid + ' saved for ' + _form.vehicleId.trim() + '.';
+      _savedCtx = overallResult === 'Unsatisfactory' ? {
+        inspectionId: rid,
+        description: (function(){
+          var parts = ['Vehicle Pre-Use Inspection: ' + rid, 'Vehicle: ' + _form.vehicleId.trim(), 'Driver: ' + _form.driver.trim(), 'Overall Result: ' + overallResult];
+          if (values['Remarks']) parts.push('Remarks: ' + values['Remarks']);
+          return parts.join('\n');
+        })(),
+        date: _form.date || todayStr()
+      } : null;
+      _view = 'saved';
+      render();
+    }).catch(function(){ errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; });
+  }
+
+  function renderSaved(){
+    var html = '<div class="pm-result-banner" style="background:rgba(79,203,158,.15); color:var(--pdw-grn); border:1px solid var(--pdw-grn)">✓ ' + esc(_savedMsg) + '</div>';
+    if (_savedCtx){
+      html += '<button type="button" class="pm-btn-next" style="width:100%;margin-bottom:10px;background:var(--pdw-amb);color:#2a1d00" onclick="VPI.escalateSaved()">⚡ Save &amp; Escalate to Action</button>';
+    }
+    html += '<div class="pm-step-nav">'
+      + '<button type="button" class="pm-btn-back" onclick="VPI.newEntry()">New inspection</button>'
+      + '<button type="button" class="pm-btn-next" onclick="window.location.href=RETURN_URL">' + esc(RETURN_LABEL) + '</button>'
+      + '</div>';
+    root.innerHTML = html;
+  }
+
+  // Matches capa-wizard.js's existing openFromVehiclePreuse() handler
+  // (Rev.132) — tab vehicle_preuse_inspection, idCol 'Inspection ID',
+  // ctx shape {inspectionId, description, date}. This mobile page is
+  // new; that hand-off already existed because the classic page
+  // (vehicle-preuse-inspection.html) already called it.
+  function escalateSaved(){
+    if (!_savedCtx) return;
+    try { sessionStorage.setItem('incomingVehiclePreuseContext', JSON.stringify(_savedCtx)); } catch(e){}
+    window.open('action-register.html?fromVehiclePreuse=' + encodeURIComponent(_savedCtx.inspectionId) + '&lane=ACT', '_blank');
+  }
+  function newEntry(){ initForm(); _view = 'form'; render(); }
+
+  /* ── Read-only list (Safety / Managers / CEO / Superadmin) ───────── */
+  function renderList(){
+    var recs = _cache.rows.map(function(r){ return recFromRow(_cache.headers, r); })
+      .filter(function(r){ return String(r['Record Status']||'').trim().toLowerCase() !== 'removed'; })
+      .sort(function(a,b){ return String(b['Date']||'').localeCompare(String(a['Date']||'')); });
+
+    var html = '<div class="pm-header"><div><h1>Vehicle Pre-Use Inspection</h1><div class="pm-sub">View only — Logistics & drivers fill this in</div></div>'
+      + '<a class="pm-full-link" href="' + RETURN_URL + '">' + RETURN_LABEL + ' ↗</a></div>';
+    html += '<div class="vpi-view-note">Your role can review these inspections and escalate issues, but entries are made by Logistics and drivers at vehicle handover, same as the full register.</div>';
+
+    if (!recs.length){
+      html += '<div class="pm-loading">No inspections logged yet.</div>';
+    } else {
+      recs.slice(0, 50).forEach(function(r){
+        var result = r['Overall Result'];
+        var badge = result === 'Unsatisfactory' ? '<span class="vpi-badge vpi-badge-no">Unsatisfactory</span>'
+          : result === 'Satisfactory' ? '<span class="vpi-badge vpi-badge-ok">Satisfactory</span>' : '';
+        var alreadyEsc = r['Action Reference'] && String(r['Action Reference']).trim();
+        html += '<div class="vpi-list-row">'
+          + '<div class="row-top"><span>' + esc(r['Vehicle / Equipment ID / Plate No.']) + '</span>' + badge + '</div>'
+          + '<div class="row-sub">' + esc(r['Date']) + ' · Driver: ' + esc(r['Driver / Operator Name']) + ' · ' + esc(r[TABLE.idCol]) + '</div>'
+          + (r['Remarks'] ? '<div class="row-sub">Remarks: ' + esc(r['Remarks']) + '</div>' : '')
+          + (result === 'Unsatisfactory' ? ('<div class="vpi-esc-row">' + (alreadyEsc
+              ? '<span class="row-sub">Escalated — ' + esc(r['Action Reference']) + '</span>'
+              : '<button type="button" onclick="VPI.escalateRecord(' + "'" + String(r[TABLE.idCol]).replace(/'/g,"\\'") + "'" + ')">⚡ Escalate to Action</button>') + '</div>') : '')
+          + '</div>';
+      });
+    }
+    root.innerHTML = html;
+  }
+  function escalateRecord(id){
+    var idIdx = colIdx(_cache.headers, TABLE.idCol);
+    var row = _cache.rows.find(function(r){ return String(r[idIdx]) === String(id); });
+    if (!row) return;
+    var r = recFromRow(_cache.headers, row);
+    var parts = ['Vehicle Pre-Use Inspection: ' + r[TABLE.idCol], 'Vehicle: ' + (r['Vehicle / Equipment ID / Plate No.']||''), 'Driver: ' + (r['Driver / Operator Name']||''), 'Overall Result: ' + (r['Overall Result']||'')];
+    if (r['Remarks']) parts.push('Remarks: ' + r['Remarks']);
+    var ctx = { inspectionId: r[TABLE.idCol], description: parts.join('\n'), date: r['Date'] || todayStr() };
+    try { sessionStorage.setItem('incomingVehiclePreuseContext', JSON.stringify(ctx)); } catch(e){}
+    window.open('action-register.html?fromVehiclePreuse=' + encodeURIComponent(ctx.inspectionId) + '&lane=ACT', '_blank');
+  }
+
+  function render(){
+    if (_view === 'form') return renderForm();
+    if (_view === 'saved') return renderSaved();
+    if (_view === 'list') return renderList();
+  }
+
+  window.VPI = { setToggle: setToggle, save: save, newEntry: newEntry, escalateSaved: escalateSaved, escalateRecord: escalateRecord };
+
+  function blockPage(){
+    root.innerHTML = '<div style="text-align:center;padding:60px 20px">'
+      + '<div style="font-size:15px;font-weight:600;margin-bottom:8px;color:#E06060">Access Restricted</div>'
+      + '<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:300px;margin:0 auto 18px">Vehicle Pre-Use Inspection is limited to Logistics, drivers, the Safety (SHEE) Department, Managers, the CEO, and Superadmin accounts.</div>'
+      + '<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div>';
+  }
+  // Logistics and drivers fill this in; Safety stays view-only — same
+  // split as the desktop page (Issam, voice, 2026-12-05: "Yes, yes,
+  // correct"). Looks the current user up in the live 'users' tab by
+  // email/username (same source the safety-staff dropdowns elsewhere
+  // read from) rather than IMS_AUTH.getUserById(), which only knows
+  // about the app's seeded/local accounts.
+  function findMyUserRow_(session, usersData){
+    if (!session || !usersData || !usersData.headers || !usersData.rows) return null;
+    var hIdx = {}; usersData.headers.forEach(function(h,i){ hIdx[h]=i; });
+    var emailIdx = hIdx['Email'], unameIdx = hIdx['Username'];
+    var row = usersData.rows.find(function(r){
+      if (emailIdx !== undefined && session.email && String(r[emailIdx]||'').toLowerCase() === String(session.email).toLowerCase()) return true;
+      if (unameIdx !== undefined && session.username && String(r[unameIdx]||'').toLowerCase() === String(session.username).toLowerCase()) return true;
+      return false;
+    });
+    if (!row) return null;
+    var u = {}; usersData.headers.forEach(function(h,i){ u[h]=row[i]; });
+    return u;
+  }
+  function canFill_(s, u){
+    if (!s) return false;
+    if (s.role === 'superadmin') return true;
+    var title = (u && u['Job Title']) || '';
+    var dept = (u && u['Department']) || '';
+    if (/logistic/i.test(dept)) return true;
+    if (/driver/i.test(title)) return true;
+    return false;
+  }
+  function canView_(s, u){
+    if (!s) return false;
+    if (s.role === 'superadmin') return true;
+    var title = (u && u['Job Title']) || '';
+    var dept = (u && u['Department']) || '';
+    if (/manager|head/i.test(title)) return true;
+    if (/^(shee|safety)$/i.test(dept)) return true;
+    if (s.username === 'ceo') return true;
+    return false;
+  }
+  if (typeof IMS_AUTH === 'undefined'){ blockPage(); }
+  else {
+    IMS_AUTH.init({ onReady: function(session){
+      _mySession = session;
+      Promise.all([fetchTab(TABLE.tabKey), fetchTab('users')]).then(function(results){
+        _cache = results[0];
+        var u = findMyUserRow_(session, results[1]);
+        _canFill = canFill_(session, u);
+        _canView = canView_(session, u);
+        if (!_canFill && !_canView){ blockPage(); return; }
+        _me = (session && (session.name || session.displayName || session.username)) || '';
+        initForm();
+        _view = _canFill ? 'form' : 'list';
+        render();
+      });
+    }});
+  }
+})();
+</script>
+</body>
+</html>

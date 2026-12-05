@@ -229,6 +229,33 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 
   var _cache = null, _selected = null;
   var _filters = { search:'', loc:'', shift:'', dateFrom:'', dateTo:'', nonCompliantOnly:false };
+  var _me = '';
+  var _safetyStaff = [];
+
+  /* Rev.136 (Issam, voice, 2026-12-05) — same safety-staff-dropdown
+     mechanism used across the mobile checklists: Safety Attendant now
+     defaults to the logged-in user with a dropdown of safety officers,
+     instead of a blank free-text box, here on the classic page too. */
+  function isSafetyUser_(u){
+    var role = String(u['Role']||'').toLowerCase();
+    var dept = String(u['Department']||'').toLowerCase();
+    var title = String(u['Job Title']||'').toLowerCase();
+    if (/superadmin|admin/.test(role)) return true;
+    if (/safety|hse/.test(dept)) return true;
+    if (/safety|hse|controller/.test(title)) return true;
+    if (/safety|hse/.test(role)) return true;
+    return false;
+  }
+  function fetchSafetyStaff_(){
+    return loadTab('users').then(function(data){
+      var out = [];
+      (data && data.headers && data.rows ? data.rows : []).forEach(function(r){
+        var u = {}; data.headers.forEach(function(h,i){ u[h]=r[i]; });
+        if (String(u['Account Status']||'').toLowerCase()==='active' && isSafetyUser_(u)) out.push(u['Full Name']);
+      });
+      _safetyStaff = out;
+    }).catch(function(){ _safetyStaff = []; });
+  }
 
   function can(perm){ return (typeof IMS_AUTH !== 'undefined') && IMS_AUTH.can(perm); }
   function colIdx(headers, name){
@@ -402,6 +429,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var descParts = ['Area Shift Inspection: ' + r['Record ID']];
     if (r['Location']) descParts.push('Location: ' + r['Location']);
     if (r['Shift']) descParts.push('Shift: ' + r['Shift']);
+    if (r['Overall Result']) descParts.push('Overall Result: ' + r['Overall Result']);
     if (r['Accident - Fire - Glass Leak - Damage - Near Miss']) descParts.push('Accident/Near Miss: ' + r['Accident - Fire - Glass Leak - Damage - Near Miss']);
     if (r['PPE Violations']) descParts.push('PPE Violations: ' + r['PPE Violations']);
     var ctx = { recordId: r['Record ID'], description: descParts.join('\n'), date: new Date().toISOString().slice(0,10) };
@@ -422,7 +450,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   }
 
   /* ── Add/Edit modal ───────────────────────────────────────────── */
-  var _violRows = []; // working array of {id,name,violation,remarks} while modal open
 
   function toggle2HTML(fieldKey, val){
     var okActive = val === true ? ' active-ok' : '';
@@ -473,60 +500,38 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       };
     });
   }
-  function violationsToText(rows){
-    return rows.filter(function(r){ return r.id || r.name || r.violation || r.remarks; })
-      .map(function(r){ return 'ID: ' + (r.id||'') + ' | Name: ' + (r.name||'') + ' | Violation: ' + (r.violation||'') + ' | Remarks: ' + (r.remarks||''); })
-      .join('\n');
-  }
-  function renderViolRows(){
-    var tbody = document.getElementById('aiw-viol-tbody');
-    if (!tbody) return;
-    tbody.innerHTML = _violRows.map(function(r, i){
-      return '<tr>'
-        + '<td><input type="text" value="' + aiEsc(r.id) + '" oninput="AIW.updateViolRow(' + i + ',\'id\',this.value)"></td>'
-        + '<td><input type="text" value="' + aiEsc(r.name) + '" oninput="AIW.updateViolRow(' + i + ',\'name\',this.value)"></td>'
-        + '<td><input type="text" value="' + aiEsc(r.violation) + '" oninput="AIW.updateViolRow(' + i + ',\'violation\',this.value)"></td>'
-        + '<td><input type="text" value="' + aiEsc(r.remarks) + '" oninput="AIW.updateViolRow(' + i + ',\'remarks\',this.value)"></td>'
-        + '<td><button type="button" class="aiw-viol-rm" onclick="AIW.removeViolRow(' + i + ')">✕</button></td>'
-      + '</tr>';
-    }).join('');
-  }
-
   function buildModal(existingRec){
     var root = document.getElementById('aiw-modal-root');
     var isEdit = !!existingRec;
     var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_cache, 'ASI', AREA.idCol);
-    _violRows = parseViolationsText(existingRec ? existingRec['PPE Violations'] : '');
+    var attendantDefault = isEdit ? (existingRec['Safety Attendant']||'') : (_me || '');
+    var attendantOptions = _safetyStaff.concat(attendantDefault && _safetyStaff.indexOf(attendantDefault)<0 ? [attendantDefault] : []);
 
     root.innerHTML = '<div class="aiw-modal-bg" id="aiw-bg"><div class="aiw-modal">'
       + '<h3>' + (isEdit?'Edit':'New') + ' Shift Area Safety Inspection' + (isEdit?' — '+aiEsc(rid):'') + '</h3>'
+      + '<div id="aiw-m-result" style="margin-bottom:14px;text-align:center;padding:10px;border-radius:9px;font-weight:700;font-size:12.5px"></div>'
       + '<div class="aiw-modal-hdr-grid">'
         + '<div><label>Date</label><input type="date" id="aiw-m-date" value="' + aiEsc(existingRec?existingRec['Date']:new Date().toISOString().slice(0,10)) + '"></div>'
         + '<div><label>Shift</label><select id="aiw-m-shift"><option value="A"' + (existingRec&&existingRec['Shift']==='A'?' selected':'') + '>A</option><option value="B"' + (!existingRec||existingRec['Shift']==='B'?' selected':'') + '>B</option><option value="C"' + (existingRec&&existingRec['Shift']==='C'?' selected':'') + '>C</option></select></div>'
         + '<div><label>Location / Unit</label><input type="text" id="aiw-m-location" list="aiw-loc-list" value="' + aiEsc(existingRec?existingRec['Location']:'') + '"><datalist id="aiw-loc-list">' + uniqueLocations().map(function(l){ return '<option value="'+aiEsc(l)+'">'; }).join('') + '</datalist></div>'
-        + '<div><label>Safety Attendant</label><input type="text" id="aiw-m-attendant" value="' + aiEsc(existingRec?existingRec['Safety Attendant']:'') + '"></div>'
+        + '<div><label>Safety Attendant</label><select id="aiw-m-attendant">' + attendantOptions.map(function(n){
+            return '<option value="' + aiEsc(n) + '"' + (n===attendantDefault?' selected':'') + '>' + aiEsc(n) + '</option>';
+          }).join('') + '</select></div>'
       + '</div>'
 
       + checklistSectionHTML('Housekeeping &amp; Storage Practice', 'الترتيب والتخزين', QUESTIONS.HK, existingRec)
-      + '<div class="aiw-field-row"><div class="aiw-field"><label>Housekeeping Remarks</label><textarea id="aiw-m-hk-remarks">' + aiEsc(existingRec?existingRec['Housekeeping Remarks']:'') + '</textarea></div>'
-      + '<div class="aiw-field"><label>Housekeeping Action Taken</label><textarea id="aiw-m-hk-action">' + aiEsc(existingRec?existingRec['Housekeeping Action Taken']:'') + '</textarea></div></div>'
+      + '<div class="aiw-field"><label>Housekeeping Remarks</label><textarea id="aiw-m-hk-remarks">' + aiEsc(existingRec?existingRec['Housekeeping Remarks']:'') + '</textarea></div>'
 
       + checklistSectionHTML('Machinery Safety', 'مخاطر الآلات', QUESTIONS.MS, existingRec)
-      + '<div class="aiw-field-row"><div class="aiw-field"><label>Machinery Remarks</label><textarea id="aiw-m-ms-remarks">' + aiEsc(existingRec?existingRec['Machinery Remarks']:'') + '</textarea></div>'
-      + '<div class="aiw-field"><label>Machinery Action Taken</label><textarea id="aiw-m-ms-action">' + aiEsc(existingRec?existingRec['Machinery Action Taken']:'') + '</textarea></div></div>'
+      + '<div class="aiw-field"><label>Machinery Remarks</label><textarea id="aiw-m-ms-remarks">' + aiEsc(existingRec?existingRec['Machinery Remarks']:'') + '</textarea></div>'
 
       + checklistSectionHTML('Firefighting Equipment', 'معدات مكافحة الحريق', QUESTIONS.FF, existingRec)
-      + '<div class="aiw-field-row"><div class="aiw-field"><label>Firefighting Remarks</label><textarea id="aiw-m-ff-remarks">' + aiEsc(existingRec?existingRec['Firefighting Remarks']:'') + '</textarea></div>'
-      + '<div class="aiw-field"><label>Firefighting Action Taken</label><textarea id="aiw-m-ff-action">' + aiEsc(existingRec?existingRec['Firefighting Action Taken']:'') + '</textarea></div></div>'
+      + '<div class="aiw-field"><label>Firefighting Remarks</label><textarea id="aiw-m-ff-remarks">' + aiEsc(existingRec?existingRec['Firefighting Remarks']:'') + '</textarea></div>'
 
       + v2ModalSectionsHTML(existingRec)
 
       + '<div class="aiw-field"><label>Accidents – Fire – Glass Leak – Damages – Near Miss <span class="ar" style="display:inline;margin-left:6px">الحوادث والإصابات والتلفيات والحوادث الوشيكة</span></label>'
       + '<textarea id="aiw-m-accident" style="min-height:56px">' + aiEsc(existingRec?existingRec['Accident - Fire - Glass Leak - Damage - Near Miss']:'') + '</textarea></div>'
-
-      + '<div class="aiw-field"><label>PPE Violations <span class="ar" style="display:inline;margin-left:6px">مخالفات الالتزام بأدوات الحماية الشخصية</span></label>'
-      + '<table class="aiw-viol-tbl"><thead><tr><th>ID</th><th>Name</th><th>Violation</th><th>Remarks</th><th></th></tr></thead><tbody id="aiw-viol-tbody"></tbody></table>'
-      + '<button type="button" class="aiw-btn" id="aiw-viol-add" style="font-size:10px;padding:5px 10px">+ Add violation line</button></div>'
 
       + '<div class="aiw-field"><label>Other Observations <span class="ar" style="display:inline;margin-left:6px">ملاحظات أخرى</span></label>'
       + '<textarea id="aiw-m-other" style="min-height:56px">' + aiEsc(existingRec?existingRec['Other Observations']:'') + '</textarea></div>'
@@ -534,11 +539,42 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + '<div class="aiw-modal-actions"><button class="aiw-btn" id="aiw-m-cancel">Cancel</button><button class="aiw-btn aiw-btn-add" id="aiw-m-save">Save</button></div>'
     + '</div></div>';
 
-    renderViolRows();
-    document.getElementById('aiw-viol-add').onclick = function(){ _violRows.push({id:'',name:'',violation:'',remarks:''}); renderViolRows(); };
     document.getElementById('aiw-m-cancel').onclick = function(){ root.innerHTML=''; };
     document.getElementById('aiw-bg').onclick = function(e){ if (e.target.id==='aiw-bg') root.innerHTML=''; };
     document.getElementById('aiw-m-save').onclick = function(){ saveModal(isEdit, rid); };
+    updateModalResult_();
+  }
+
+  /* Rev.136 — automatic live result (any "No" -> issue), mirroring the
+     mobile page's live banner: tallies across every answered question
+     in the modal right now, no separate manual Yes/No picker needed. */
+  function modalToggleValues_(){
+    var out = {};
+    document.querySelectorAll('.aiw-toggle2').forEach(function(t2){
+      var key = t2.getAttribute('data-qkey');
+      var okBtn = t2.querySelector('.t2-ok'), noBtn = t2.querySelector('.t2-no');
+      if (okBtn.classList.contains('active-ok')) out[key] = true;
+      else if (noBtn.classList.contains('active-no')) out[key] = false;
+      else out[key] = '';
+    });
+    return out;
+  }
+  function modalOverallResult_(){
+    var vals = modalToggleValues_();
+    var answered = 0, failed = 0;
+    Object.keys(vals).forEach(function(k){ if (vals[k]===true || vals[k]===false){ answered++; if (vals[k]===false) failed++; } });
+    if (!answered) return { result:'', failed:0 };
+    return { result: failed ? 'Unsatisfactory' : 'Satisfactory', failed: failed };
+  }
+  function updateModalResult_(){
+    var el = document.getElementById('aiw-m-result');
+    if (!el) return;
+    var r = modalOverallResult_();
+    var ok = r.failed === 0;
+    el.style.background = ok ? 'rgba(79,203,158,.15)' : 'rgba(240,104,92,.15)';
+    el.style.color = ok ? 'var(--aiw-grn)' : 'var(--aiw-red)';
+    el.style.border = '1px solid ' + (ok ? 'var(--aiw-grn)' : 'var(--aiw-red)');
+    el.textContent = r.failed ? (r.failed + ' issue' + (r.failed>1?'s':'')) : (r.result ? 'Clear so far' : 'Not yet answered');
   }
 
   function saveModal(isEdit, rid){
@@ -546,6 +582,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var btn = document.getElementById('aiw-m-save'); btn.disabled = true;
     var reenable = function(){ if (btn) btn.disabled = false; };
 
+    /* Rev.136 — "Action Taken" fields and PPE Violations are no longer
+       collected on this form (escalation now handles actions; raw PPE
+       violations are raised independently via the standalone HSE
+       Violation form). Their sheet columns are left untouched: on an
+       edit, simply not including these keys leaves the existing stored
+       value as-is, so past data is never wiped. */
     var values = {
       'Record ID': rid,
       'Date': document.getElementById('aiw-m-date').value,
@@ -553,23 +595,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Location': document.getElementById('aiw-m-location').value.trim(),
       'Safety Attendant': document.getElementById('aiw-m-attendant').value.trim(),
       'Housekeeping Remarks': document.getElementById('aiw-m-hk-remarks').value.trim(),
-      'Housekeeping Action Taken': document.getElementById('aiw-m-hk-action').value.trim(),
       'Machinery Remarks': document.getElementById('aiw-m-ms-remarks').value.trim(),
-      'Machinery Action Taken': document.getElementById('aiw-m-ms-action').value.trim(),
       'Firefighting Remarks': document.getElementById('aiw-m-ff-remarks').value.trim(),
-      'Firefighting Action Taken': document.getElementById('aiw-m-ff-action').value.trim(),
       'Accident - Fire - Glass Leak - Damage - Near Miss': document.getElementById('aiw-m-accident').value.trim(),
-      'PPE Violations': violationsToText(_violRows),
       'Other Observations': document.getElementById('aiw-m-other').value.trim()
     };
     V2_SECTIONS.forEach(function(s){ var el = document.getElementById('aiw-m-v2-' + s[0]); values[s[1] + ' Remarks / Action Taken'] = el ? el.value.trim() : ''; });
-    document.querySelectorAll('.aiw-toggle2').forEach(function(t2){
-      var key = t2.getAttribute('data-qkey');
-      var okBtn = t2.querySelector('.t2-ok'), noBtn = t2.querySelector('.t2-no');
-      if (okBtn.classList.contains('active-ok')) values[key] = true;
-      else if (noBtn.classList.contains('active-no')) values[key] = false;
-      else values[key] = '';
-    });
+    Object.assign(values, modalToggleValues_());
+    values['Overall Result'] = modalOverallResult_().result;
     if (!values['Location']){ alert('Location / Unit is required.'); reenable(); return; }
     if (!values['Safety Attendant']){ alert('Safety Attendant is required.'); reenable(); return; }
 
@@ -735,13 +768,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var okBtn = t2.querySelector('.t2-ok'), noBtn = t2.querySelector('.t2-no');
       okBtn.classList.remove('active-ok'); noBtn.classList.remove('active-no');
       if (val === true) okBtn.classList.add('active-ok'); else noBtn.classList.add('active-no');
-    },
-    updateViolRow: function(i, field, val){ if (_violRows[i]) _violRows[i][field] = val; },
-    removeViolRow: function(i){ _violRows.splice(i,1); renderViolRows(); }
+      updateModalResult_();
+    }
   };
 
   document.addEventListener('DOMContentLoaded', function(){
-    setTimeout(function(){ loadAll(); }, 100);
+    setTimeout(function(){
+      var u = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
+      _me = (u && u.name) || '';
+      fetchSafetyStaff_();
+      loadAll();
+    }, 100);
   });
 })();
 </script>

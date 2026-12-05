@@ -52,8 +52,16 @@
   .fpm-scn-btn .lb{font-size:12px; font-weight:700}
   .fpm-scn-btn .sub{font-size:10px; color:var(--pdw-text-muted)}
   .fpm-item{background:var(--pdw-bg2); border:1px solid var(--pdw-border); border-radius:10px; padding:11px 12px; margin-bottom:9px}
-  .fpm-item .it-name{font-size:12.5px; font-weight:700}
-  .fpm-item .it-crit{font-size:11px; color:var(--pdw-text-muted); margin:2px 0 8px}
+  /* Rev.135 (Issam, voice, 2026-12-05) — "the generic topic... is bold
+     and clear, but the specific question to reply is not on bold...
+     so much tiny." Flipped: the actual question (it-crit) is now the
+     primary, bold, larger read; the generic topic/group name (it-name,
+     e.g. "Batteries") is the small label above it, same relationship
+     every other checklist in this portal uses (a bold question with a
+     small category caption), not the reverse this page had. */
+  .fpm-item .it-name{font-size:10.5px; font-weight:600; color:var(--pdw-text-muted); text-transform:uppercase; letter-spacing:.03em}
+  .fpm-item .it-crit{font-size:14px; font-weight:700; color:var(--pdw-text); margin:3px 0 10px}
+  .fpm-live-result{text-align:center; padding:10px; border-radius:10px; font-weight:700; font-size:13px; margin-bottom:14px; position:sticky; top:8px; z-index:2}
   .fpm-section-break{font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--pdw-gold-lt);
     margin:18px 2px 8px}
   .fpm-numeric-input{width:100%; padding:10px 11px; font-size:15px; border-radius:7px; border:1px solid var(--pdw-border);
@@ -217,6 +225,42 @@
     while (numStr.length < TABLE.idPad) numStr = '0' + numStr;
     return TABLE.idPrefix + numStr;
   }
+  // Rev.135 (Issam, voice, 2026-12-05) — "if the user will check, by
+  // default it should show the username... but you can have the
+  // drill-down list of the safety staff." Same filter as every other
+  // routine checklist's personField (Role/Job Title/Department
+  // containing safety/hse/admin/controller).
+  var _safetyStaff = [];
+  function isSafetyUser_(u){
+    var role = String(u['Role'] || '').toLowerCase();
+    var title = String(u['Job Title'] || '').toLowerCase();
+    var dept = String(u['Department'] || '').toLowerCase();
+    if (/superadmin|admin/.test(role)) return true;
+    if (/safety|hse/.test(dept)) return true;
+    if (/safety|hse|controller/.test(title)) return true;
+    if (/safety|hse/.test(role)) return true;
+    return false;
+  }
+  function fetchSafetyStaff_(){
+    return fetchTab('users').then(function(data){
+      var nameIdx = colIdx(data.headers, 'Full Name');
+      var nameIdx2 = colIdx(data.headers, 'Name');
+      var statusIdx = colIdx(data.headers, 'Account Status');
+      var roleIdx = colIdx(data.headers, 'Role');
+      var titleIdx = colIdx(data.headers, 'Job Title');
+      var deptIdx = colIdx(data.headers, 'Department');
+      var names = [];
+      (data.rows||[]).forEach(function(r){
+        var s = statusIdx >= 0 ? String(r[statusIdx]||'').trim().toLowerCase() : '';
+        if (s && s !== 'active') return;
+        var u = { 'Role': roleIdx>=0?r[roleIdx]:'', 'Job Title': titleIdx>=0?r[titleIdx]:'', 'Department': deptIdx>=0?r[deptIdx]:'' };
+        if (!isSafetyUser_(u)) return;
+        var n = (nameIdx>=0?String(r[nameIdx]||'').trim():'') || (nameIdx2>=0?String(r[nameIdx2]||'').trim():'');
+        if (n) names.push(n);
+      });
+      _safetyStaff = names.filter(function(n,i){ return names.indexOf(n)===i; }).sort();
+    }).catch(function(){ _safetyStaff = []; });
+  }
   function getLocationSuggestions(){
     var idx = colIdx(_cache.headers, 'Location');
     if (idx < 0) return [];
@@ -255,7 +299,15 @@
     var val = _form['item_'+idx] || '';
     var inner;
     if (item.type === 'numeric'){
-      inner = '<input type="text" class="fpm-numeric-input" id="fpm-item-' + idx + '" value="' + esc(val) + '" placeholder="psi" oninput="FPM.setItemVal(' + idx + ', this.value)">';
+      // Rev.135 (Issam, voice, 2026-12-05) — "once I put the value of
+      // the pressure directly, the typing go to the top field." This
+      // was setItemVal() re-rendering the ENTIRE form on every single
+      // keystroke (full root.innerHTML replace), which recreates the
+      // input from scratch and loses its focus/scroll position. A
+      // numeric reading has no button highlighting to redraw, so a
+      // lighter setNumericVal() just updates _form and the live result
+      // line directly (updateLiveResultBanner_), never the whole form.
+      inner = '<input type="text" class="fpm-numeric-input" id="fpm-item-' + idx + '" value="' + esc(val) + '" placeholder="psi" oninput="FPM.setNumericVal(' + idx + ', this.value)">';
     } else if (item.type === 'leak'){
       inner = '<div class="pm-seg">'
         + '<button type="button" class="' + (val==='No'?'pm-sel-ok':'') + '" onclick="FPM.setItemVal(' + idx + ",'No')\">No</button>"
@@ -271,12 +323,46 @@
     return '<div class="fpm-item"><div class="it-name">#' + esc(item.id) + ' — ' + esc(item.item) + '</div>'
       + '<div class="it-crit">' + esc(item.criteria) + '</div>' + inner + '</div>' + sectionHtml;
   }
+  // Rev.135 — "same rule for the fire pump mobile: the result shows
+  // automatically... if something fails, the Escalate button is
+  // there." This page already escalated AFTER save; now the
+  // Clear/Issues verdict is visible WHILE filling the form too, same
+  // as every other routine checklist's live auto-result.
+  function computeLiveResult_(){
+    var scn = SCENARIOS[_scnKey];
+    var count = 0, parts = [];
+    scn.items.forEach(function(item, idx){
+      var v = _form['item_'+idx] || '';
+      if (isDeficient(item, v)) { count++; parts.push('#'+item.id+' ('+item.item+')'); }
+    });
+    return { count: count, parts: parts };
+  }
+  function liveResultBannerHtml_(){
+    var r = computeLiveResult_();
+    if (r.count > 0){
+      return '<div class="fpm-live-result" id="fpm-live-result" style="background:rgba(240,104,92,.15);color:var(--pdw-red);border:1px solid var(--pdw-red)">⚠ ' + r.count + ' issue' + (r.count>1?'s':'') + ' so far</div>';
+    }
+    return '<div class="fpm-live-result" id="fpm-live-result" style="background:rgba(79,203,158,.15);color:var(--pdw-grn);border:1px solid var(--pdw-grn)">✓ Clear so far</div>';
+  }
+  function updateLiveResultBanner_(){
+    var el = document.getElementById('fpm-live-result');
+    if (!el) return;
+    var r = computeLiveResult_();
+    if (r.count > 0){
+      el.className = 'fpm-live-result'; el.style.background = 'rgba(240,104,92,.15)'; el.style.color = 'var(--pdw-red)'; el.style.border = '1px solid var(--pdw-red)';
+      el.textContent = '⚠ ' + r.count + ' issue' + (r.count>1?'s':'') + ' so far';
+    } else {
+      el.style.background = 'rgba(79,203,158,.15)'; el.style.color = 'var(--pdw-grn)'; el.style.border = '1px solid var(--pdw-grn)';
+      el.textContent = '✓ Clear so far';
+    }
+  }
   function renderForm(){
     var scn = SCENARIOS[_scnKey];
     var locSuggestions = getLocationSuggestions();
     var dlHtml = locSuggestions.length ? ('<datalist id="fpm-loc-dl">' + locSuggestions.map(function(s){ return '<option value="'+esc(s)+'">'; }).join('') + '</datalist>') : '';
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FPM.backToPicker()">← Choose again</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">' + esc(scn.label) + ' (' + esc(scn.formCode) + ')</h2>';
+    html += liveResultBannerHtml_();
     html += '<div class="pm-field"><label>Location / Unit</label><input type="text" id="fpm-location" value="' + esc(_form.location) + '"' + (dlHtml?' list="fpm-loc-dl"':'') + '>' + dlHtml + '</div>';
     if (scn.periodType === 'date'){
       html += '<div class="pm-field"><label>Date</label><input type="date" id="fpm-date" value="' + esc(_form.date) + '"></div>';
@@ -287,7 +373,12 @@
       html += '<div class="pm-field"><label>Week</label><select id="fpm-week">' + ['1','2','3','4','5'].map(function(w){ return '<option value="'+w+'"' + (w===_form.week?' selected':'') + '>Week '+w+'</option>'; }).join('') + '</select></div>';
     }
     html += scn.items.map(function(item, idx){ return itemRowHtml(item, idx); }).join('');
-    html += '<div class="pm-field"><label>Checked By</label><input type="text" id="fpm-checkedby" value="' + esc(_form.checkedBy) + '"></div>';
+    var cbNames = _safetyStaff.slice();
+    if (_form.checkedBy && cbNames.indexOf(_form.checkedBy) === -1) cbNames = cbNames.concat([_form.checkedBy]);
+    html += '<div class="pm-field"><label>Checked By</label><select id="fpm-checkedby">'
+      + '<option value="">— select —</option>'
+      + cbNames.map(function(n){ return '<option value="'+esc(n)+'"'+(n===_form.checkedBy?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
+      + '</select></div>';
     html += '<div class="pm-field"><label>Sign-off Date</label><input type="date" id="fpm-signdate" value="' + esc(_form.signDate) + '"></div>';
     html += '<div class="pm-field"><label>Comments (optional)</label><textarea id="fpm-comments" rows="2" placeholder="Any observations…">' + esc(_form.comments) + '</textarea></div>';
     html += '<div class="pm-err" id="fpm-err"></div>';
@@ -302,12 +393,16 @@
       document.getElementById('fpm-year').onchange = function(){ _form.year = this.value; };
       document.getElementById('fpm-week').onchange = function(){ _form.week = this.value; };
     }
-    document.getElementById('fpm-checkedby').oninput = function(){ _form.checkedBy = this.value; };
+    document.getElementById('fpm-checkedby').onchange = function(){ _form.checkedBy = this.value; };
     document.getElementById('fpm-signdate').onchange = function(){ _form.signDate = this.value; };
     document.getElementById('fpm-comments').oninput = function(){ _form.comments = this.value; };
   }
 
   function setItemVal(idx, val){ _form['item_'+idx] = val; renderForm(); }
+  // Rev.135 — numeric readings update state + the live result banner
+  // only, never a full re-render (see the fpm-numeric-input comment
+  // above for why: that's what caused the keyboard-jump bug).
+  function setNumericVal(idx, val){ _form['item_'+idx] = val; updateLiveResultBanner_(); }
 
   function save(){
     var scn = SCENARIOS[_scnKey];
@@ -391,7 +486,7 @@
     if (_view === 'saved') return renderSaved();
   }
 
-  window.FPM = { pick: pick, backToPicker: backToPicker, setItemVal: setItemVal, save: save, escalateSaved: escalateSaved };
+  window.FPM = { pick: pick, backToPicker: backToPicker, setItemVal: setItemVal, setNumericVal: setNumericVal, save: save, escalateSaved: escalateSaved };
 
   function blockPage(){
     root.innerHTML = '<div style="text-align:center;padding:60px 20px">'
@@ -417,8 +512,11 @@
   else {
     IMS_AUTH.init({ onReady: function(session){
       if (!allowed(session)){ blockPage(); return; }
-      _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
-      fetchTab(TABLE.tabKey).then(function(data){ _cache = data; render(); });
+      _me = (session && (session.name || session.displayName || session.username)) || (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
+      Promise.all([fetchTab(TABLE.tabKey), fetchSafetyStaff_()]).then(function(results){
+        _cache = results[0];
+        render();
+      });
     }});
   }
 })();
