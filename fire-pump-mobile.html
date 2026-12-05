@@ -79,6 +79,41 @@
     margin:18px 2px 8px}
   .fpm-numeric-input{width:100%; padding:10px 11px; font-size:15px; border-radius:7px; border:1px solid var(--pdw-border);
     background:var(--pdw-bg3); color:inherit; font-family:inherit}
+  /* Rev.142 (Issam, voice, 2026-12-05) — "slip" format, same paper-card
+     + print rules as checklist-mobile.html. */
+  .pm-slip{background:#fff; color:#1a1a1a; border-radius:10px; padding:18px 16px 20px; margin-bottom:14px;
+    font-family:Arial,Helvetica,sans-serif; border:1px solid #d7d7d7}
+  .pm-slip-head{display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #15223f; padding-bottom:10px; margin-bottom:12px}
+  .pm-slip-head .co{font-size:12.5px; font-weight:700; color:#15223f; letter-spacing:.3px}
+  .pm-slip-head .sub{font-size:14.5px; font-weight:700; margin-top:2px}
+  .pm-slip-head .idbox{text-align:right; font-size:11px; color:#444}
+  .pm-slip-head .idbox b{display:block; font-size:13.5px; color:#15223f}
+  .pm-slip-sec{margin:14px 0}
+  .pm-slip-sec-title{font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:.4px; color:#15223f;
+    border-bottom:1px solid #e2e2e2; padding-bottom:4px; margin-bottom:8px}
+  .pm-slip-row{display:flex; justify-content:space-between; gap:10px; font-size:12.5px; padding:4px 0; border-bottom:1px dashed #ededed}
+  .pm-slip-row .q{color:#333; flex:1}
+  .pm-slip-row .a{font-weight:700; white-space:nowrap}
+  .pm-slip-row .a.ok{color:#1a8f5e}
+  .pm-slip-row .a.no{color:#c0372a}
+  .pm-slip-meta-row{display:flex; justify-content:space-between; gap:10px; font-size:12.5px; padding:3px 0}
+  .pm-slip-meta-row .l{color:#666}
+  .pm-slip-meta-row .v{font-weight:600; text-align:right}
+  .pm-slip-result{margin-top:14px; border-radius:8px; padding:12px 14px; text-align:center; font-weight:700; font-size:14.5px}
+  .pm-slip-result.ok{background:#e4f7ee; color:#1a8f5e; border:1px solid #bfe9d4}
+  .pm-slip-result.no{background:#fdeceb; color:#c0372a; border:1px solid #f4c3bd}
+  .pm-slip-sig{margin-top:14px; display:flex; gap:14px; align-items:flex-end; flex-wrap:wrap}
+  .pm-slip-sig img{max-width:170px; max-height:70px; border-bottom:1px solid #999; background:#fff}
+  .pm-slip-sig .meta{font-size:11px; color:#555}
+  .pm-slip-actions{display:flex; gap:8px; margin-bottom:12px}
+  .pm-slip-actions button{flex:1; padding:11px; border-radius:8px; border:none; font-size:13px; font-weight:700; font-family:inherit; cursor:pointer}
+  .pm-slip-print-btn{background:var(--pdw-bg3); color:var(--pdw-text); border:1px solid var(--pdw-border) !important}
+  @media print{
+    body *{visibility:hidden}
+    .pm-slip, .pm-slip *{visibility:visible}
+    .pm-slip{position:absolute; left:0; top:0; width:100%; border:none; margin:0; padding:0}
+    .no-print{display:none !important}
+  }
 </style>
 </head>
 <body>
@@ -202,6 +237,8 @@
   var _scnKey = '';
   var _detailRec = null;
   var _mySession = null;
+  var _feLocations = {headers:[],rows:[]}; // Rev.141 — fe_locations master list for the Location field's suggestions
+  var _listQuery = ''; // Rev.141 (Issam, voice, 2026-12-05) — search box text for a scenario's past-logs list
   var _form = {};
   var _savedMsg = '';
   var _savedCtx = null; /* Rev.132 (Issam, voice+text, 2026-12-05) — holds the
@@ -211,6 +248,50 @@
     Rev.12; this mobile page never did until now. */
 
   function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  // Rev.142 (Issam, voice, 2026-12-05) — same mobile signature pad as
+  // checklist-mobile.html's openSignaturePad_ (same drawn-signature-as-
+  // PNG-data-URL contract: canvas.toDataURL('image/png')), copied here
+  // since this is a standalone page with no shared JS module. Fire Pump
+  // is one of the 4 checklists an auditor is most likely to ask to see
+  // signed (proves emergency equipment is checked and who confirmed
+  // it), so it now requires a signature at Save.
+  function openSignaturePad_(title, subtitle, onSign, onCancel){
+    var overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:999;display:flex;align-items:center;justify-content:center;padding:16px';
+    overlay.innerHTML = '<div style="background:#142140;border-radius:14px;padding:16px;max-width:420px;width:100%;border:1px solid rgba(255,255,255,.1)">'
+      + '<div style="font-size:14px;font-weight:700;color:#E8C97A;margin-bottom:4px">' + esc(title) + '</div>'
+      + '<div style="font-size:11.5px;color:rgba(255,255,255,.6);margin-bottom:10px">' + esc(subtitle) + '</div>'
+      + '<canvas id="cm-sig-canvas" width="360" height="160" style="width:100%;height:160px;background:#fff;border-radius:8px;touch-action:none;display:block"></canvas>'
+      + '<div style="display:flex;gap:8px;margin-top:10px">'
+        + '<button type="button" id="cm-sig-clear" style="flex:1;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#fff;font-family:inherit">Clear</button>'
+        + '<button type="button" id="cm-sig-cancel" style="flex:1;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#fff;font-family:inherit">Cancel</button>'
+        + '<button type="button" id="cm-sig-confirm" style="flex:1;padding:10px;border-radius:8px;border:none;background:#C9A84C;color:#15223f;font-weight:700;font-family:inherit">Confirm</button>'
+      + '</div></div>';
+    document.body.appendChild(overlay);
+    var canvas = overlay.querySelector('#cm-sig-canvas');
+    var ctx = canvas.getContext('2d');
+    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
+    var drawing = false, hasInk = false, last = null;
+    function posFromEvent(e){
+      var rect = canvas.getBoundingClientRect();
+      var t = e.touches && e.touches.length ? e.touches[0] : e;
+      return { x: (t.clientX - rect.left) * (canvas.width/rect.width), y: (t.clientY - rect.top) * (canvas.height/rect.height) };
+    }
+    function start(e){ drawing = true; hasInk = true; last = posFromEvent(e); e.preventDefault(); }
+    function move(e){ if (!drawing) return; var p = posFromEvent(e); ctx.beginPath(); ctx.moveTo(last.x,last.y); ctx.lineTo(p.x,p.y); ctx.stroke(); last = p; e.preventDefault(); }
+    function end(){ drawing = false; }
+    canvas.addEventListener('mousedown', start); canvas.addEventListener('mousemove', move); window.addEventListener('mouseup', end);
+    canvas.addEventListener('touchstart', start, {passive:false}); canvas.addEventListener('touchmove', move, {passive:false}); canvas.addEventListener('touchend', end);
+    function cleanup(){ overlay.remove(); window.removeEventListener('mouseup', end); }
+    overlay.querySelector('#cm-sig-clear').onclick = function(){ ctx.clearRect(0,0,canvas.width,canvas.height); hasInk = false; };
+    overlay.querySelector('#cm-sig-cancel').onclick = function(){ cleanup(); if (onCancel) onCancel(); };
+    overlay.querySelector('#cm-sig-confirm').onclick = function(){
+      if (!hasInk){ alert('Please sign before confirming.'); return; }
+      var dataUrl = canvas.toDataURL('image/png');
+      cleanup();
+      onSign(dataUrl);
+    };
+  }
   function colIdx(headers, name){
     var out = -1;
     (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out = i; });
@@ -276,11 +357,21 @@
       _safetyStaff = names.filter(function(n,i){ return names.indexOf(n)===i; }).sort();
     }).catch(function(){ _safetyStaff = []; });
   }
+  // Rev.141 (Issam, voice, 2026-12-05) — "location/area fields use the
+  // fire extinguisher master location list... instead of a free-growing
+  // suggest-from-history field" — same source fire-extinguisher-
+  // mobile.html uses, not this tab's own save history.
   function getLocationSuggestions(){
-    var idx = colIdx(_cache.headers, 'Location');
+    var idx = colIdx(_feLocations.headers, 'Location');
     if (idx < 0) return [];
+    var statIdx = colIdx(_feLocations.headers, 'Record Status');
     var seen = {}, out = [];
-    _cache.rows.forEach(function(r){ var v = String(r[idx]||'').trim(); if (v && !seen[v]){ seen[v]=true; out.push(v); } });
+    _feLocations.rows.forEach(function(r){
+      if (statIdx > -1 && String(r[statIdx]||'').trim().toLowerCase() === 'removed') return;
+      var v = String(r[idx]||'').trim();
+      if (v && !seen[v.toLowerCase()]){ seen[v.toLowerCase()]=true; out.push(v); }
+    });
+    out.sort();
     return out;
   }
 
@@ -462,19 +553,33 @@
     }
 
     var btn = event.target; btn.disabled = true; btn.textContent = 'Saving…';
-    postJSON('write', {tab: TABLE.tabKey}, [values]).then(function(res){
-      if (res && res.status === 'error'){ errEl.textContent = 'Save failed: ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; return; }
-      _cache.rows.push((_cache.headers.length ? _cache.headers : Object.keys(values)).map(function(h){ return values[h]!==undefined?values[h]:''; }));
-      _savedMsg = logId + ' saved' + (defCount>0 ? ' — ' + defCount + ' deficiency flagged.' : ' — clean, no deficiencies.');
-      _savedCtx = (defCount > 0) ? {
-        logId: logId,
-        description: 'Fire Pump Log ' + logId + ' — ' + scn.pumpType + ' Fire Pump (' + scn.cadence + ') at ' + _form.location.trim() + '. Deficiency found: ' + defParts.join('; '),
-        date: new Date().toISOString().slice(0,10)
-      } : null;
-      _view = 'saved';
-      render();
-      if (alsoEscalate && _savedCtx) escalateSaved();
-    }).catch(function(){ errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; });
+    function doWrite(){
+      postJSON('write', {tab: TABLE.tabKey}, [values]).then(function(res){
+        if (res && res.status === 'error'){ errEl.textContent = 'Save failed: ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; return; }
+        _cache.rows.push((_cache.headers.length ? _cache.headers : Object.keys(values)).map(function(h){ return values[h]!==undefined?values[h]:''; }));
+        _savedMsg = logId + ' saved' + (defCount>0 ? ' — ' + defCount + ' deficiency flagged.' : ' — clean, no deficiencies.');
+        _savedCtx = (defCount > 0) ? {
+          logId: logId,
+          description: 'Fire Pump Log ' + logId + ' — ' + scn.pumpType + ' Fire Pump (' + scn.cadence + ') at ' + _form.location.trim() + '. Deficiency found: ' + defParts.join('; '),
+          date: new Date().toISOString().slice(0,10)
+        } : null;
+        _view = 'saved';
+        render();
+        if (alsoEscalate && _savedCtx) escalateSaved();
+      }).catch(function(){ errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; });
+    }
+    // Rev.142 (Issam, voice, 2026-12-05) — sign before saving, same pad
+    // Hot Work already uses. NEW columns on this tab — please add
+    // 'Checked By Signature' and 'Checked By Signed At' if they don't
+    // already exist; the Apps Script silently drops a write to a
+    // column that isn't there.
+    openSignaturePad_('Checked By Signature', 'Sign to confirm this Fire Pump test log', function(dataUrl){
+      values['Checked By Signature'] = dataUrl;
+      values['Checked By Signed At'] = new Date().toLocaleString();
+      doWrite();
+    }, function(){
+      btn.disabled = false; btn.textContent = 'Save';
+    });
   }
 
   function renderSaved(){
@@ -507,7 +612,7 @@
   // is a read-only detail view. Delete is restricted to superadmin and
   // the Safety Manager specifically, same gate as every other routine
   // checklist's list screen.
-  function pick(key){ _scnKey = key; _view = 'list'; render(); }
+  function pick(key){ _scnKey = key; _listQuery = ''; _view = 'list'; render(); }
   function newEntryForScenario(){ initForm(); _view = 'form'; render(); }
   function backToPicker(){ _view = 'picker'; _scnKey = ''; render(); }
   function backToScenarioList(){ _view = 'list'; render(); }
@@ -529,33 +634,56 @@
       .filter(function(r){ return r['Pump Type'] === scn.pumpType && r['Inspection Type'] === scn.cadence; })
       .sort(function(a,b){ return String(b['Log ID']||'').localeCompare(String(a['Log ID']||'')); });
   }
+  // Rev.141 (Issam, voice, 2026-12-05) — search box matching every
+  // field on the record, same as every other routine checklist's list.
+  function recMatchesQuery_(r, q){
+    if (!q) return true;
+    q = q.toLowerCase();
+    return Object.keys(r).some(function(k){
+      var v = r[k];
+      if (v === null || v === undefined || v === '') return false;
+      return String(v).toLowerCase().indexOf(q) > -1;
+    });
+  }
+  function visibleScenarioRows_(){
+    var q = _listQuery.trim();
+    return scenarioRows_().filter(function(r){ return recMatchesQuery_(r, q); });
+  }
+  function listRowsHtml_(recs){
+    var canDel = canDelete_(_mySession);
+    if (!recs.length) return '<div class="pm-loading">' + (_listQuery.trim() ? 'No logs match your search.' : 'No logs for this pump/cadence yet.') + '</div>';
+    return recs.slice(0, 50).map(function(r){
+      var hasDef = Number(r['Deficiency Count']) > 0;
+      var badge = hasDef ? '<span class="fpm-badge fpm-badge-no">' + esc(r['Deficiency Count']) + ' deficiency</span>' : '<span class="fpm-badge fpm-badge-ok">Clean</span>';
+      var alreadyEsc = r['Action Reference'] && String(r['Action Reference']).trim();
+      var idv = String(r[TABLE.idCol]).replace(/'/g,"\\'");
+      return '<div class="fpm-list-row">'
+        + '<div class="row-top"><span>' + esc(r[TABLE.idCol]) + '</span>' + badge + '</div>'
+        + '<div class="row-sub">' + esc(r['Period From'] || (r['Month']+' '+r['Year']+' Wk'+r['Week Number'])) + ' · ' + esc(r['Location']) + '</div>'
+        + '<div class="fpm-row-actions">'
+        + '<button type="button" class="fpm-btn-view" onclick="FPM.viewRecord(' + "'" + idv + "'" + ')">Open</button>'
+        + (hasDef ? (alreadyEsc
+            ? '<span class="row-sub" style="align-self:center">Escalated — ' + esc(r['Action Reference']) + '</span>'
+            : '<button type="button" class="fpm-btn-esc" onclick="FPM.escalateRecord(' + "'" + idv + "'" + ')">⚡ Escalate</button>') : '')
+        + (canDel ? '<button type="button" class="fpm-btn-del" onclick="FPM.deleteRecord(' + "'" + idv + "'" + ')">Delete</button>' : '')
+        + '</div></div>';
+    }).join('');
+  }
+  // Re-renders ONLY the rows container on every keystroke (same fix as
+  // the numeric-field keyboard-jump bug) so the search box keeps focus.
+  function onSearch_(q){
+    _listQuery = q;
+    var el = document.getElementById('fpm-list-rows');
+    if (el) el.innerHTML = listRowsHtml_(visibleScenarioRows_());
+  }
   function renderScenarioList(){
     var scn = SCENARIOS[_scnKey];
-    var recs = scenarioRows_();
-    var canDel = canDelete_(_mySession);
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FPM.backToPicker()">← Choose again</a>';
     html += '<div class="pm-header"><div><h1>' + esc(scn.label) + '</h1><div class="pm-sub">Past logs (' + esc(scn.formCode) + ')</div></div></div>';
     html += '<button type="button" class="pm-btn-next" style="width:100%;margin-bottom:14px" onclick="FPM.newEntryForScenario()">+ New Entry</button>';
-    if (!recs.length){
-      html += '<div class="pm-loading">No logs for this pump/cadence yet.</div>';
-    } else {
-      recs.slice(0, 50).forEach(function(r){
-        var hasDef = Number(r['Deficiency Count']) > 0;
-        var badge = hasDef ? '<span class="fpm-badge fpm-badge-no">' + esc(r['Deficiency Count']) + ' deficiency</span>' : '<span class="fpm-badge fpm-badge-ok">Clean</span>';
-        var alreadyEsc = r['Action Reference'] && String(r['Action Reference']).trim();
-        var idv = String(r[TABLE.idCol]).replace(/'/g,"\\'");
-        html += '<div class="fpm-list-row">'
-          + '<div class="row-top"><span>' + esc(r[TABLE.idCol]) + '</span>' + badge + '</div>'
-          + '<div class="row-sub">' + esc(r['Period From'] || (r['Month']+' '+r['Year']+' Wk'+r['Week Number'])) + ' · ' + esc(r['Location']) + '</div>'
-          + '<div class="fpm-row-actions">'
-          + '<button type="button" class="fpm-btn-view" onclick="FPM.viewRecord(' + "'" + idv + "'" + ')">Open</button>'
-          + (hasDef ? (alreadyEsc
-              ? '<span class="row-sub" style="align-self:center">Escalated — ' + esc(r['Action Reference']) + '</span>'
-              : '<button type="button" class="fpm-btn-esc" onclick="FPM.escalateRecord(' + "'" + idv + "'" + ')">⚡ Escalate</button>') : '')
-          + (canDel ? '<button type="button" class="fpm-btn-del" onclick="FPM.deleteRecord(' + "'" + idv + "'" + ')">Delete</button>' : '')
-          + '</div></div>';
-      });
-    }
+    html += '<input type="text" id="fpm-search" placeholder="Search by ID, date, location…" value="' + esc(_listQuery) + '" '
+      + 'oninput="FPM.onSearch(this.value)" style="width:100%;padding:11px 12px;font-size:14px;border-radius:8px;border:1px solid var(--pdw-border);background:var(--pdw-bg3);color:inherit;font-family:inherit;margin-bottom:12px">';
+    html += '<div id="fpm-list-rows">' + listRowsHtml_(visibleScenarioRows_()) + '</div>';
     root.innerHTML = html;
   }
   function viewRecord(id){
@@ -566,15 +694,63 @@
     _view = 'detail';
     render();
   }
+  // Rev.142 (Issam, voice, 2026-12-05) — "slip" format: Open shows a
+  // printable, form-styled record with the Checked By signature, same
+  // as checklist-mobile.html. The per-item answers live packed inside
+  // this tab's own 'Checklist Data (JSON)' column (grid.values), not
+  // one column per item, so the scenario (matched by Pump Type +
+  // Inspection Type) supplies the item/criteria labels to pair them
+  // with.
+  function findScenarioFor_(r){
+    for (var i=0;i<SCENARIO_ORDER.length;i++){
+      var s = SCENARIOS[SCENARIO_ORDER[i]];
+      if (s.pumpType === r['Pump Type'] && s.cadence === r['Inspection Type']) return s;
+    }
+    return null;
+  }
+  function buildSlipHtml_(r){
+    var scn = findScenarioFor_(r);
+    var itemsHtml = '';
+    var grid = {};
+    try { grid = JSON.parse(r['Checklist Data (JSON)']||'{}'); } catch(e){}
+    if (scn){
+      var vals = grid.values || [];
+      itemsHtml = scn.items.map(function(item, idx){
+        var v = (vals[idx] && vals[idx][0]) || '';
+        if (v === '') return '';
+        var def = isDeficient(item, v);
+        return '<div class="pm-slip-row"><span class="q">#' + esc(item.id) + ' ' + esc(item.item) + ' — ' + esc(item.criteria) + '</span><span class="a ' + (def?'no':'ok') + '">' + esc(v) + '</span></div>';
+      }).join('');
+    }
+    var period = r['Period From'] ? esc(r['Period From']) : (r['Month'] ? esc(r['Month']) + (r['Week Number'] ? ' · Week ' + esc(r['Week Number']) : '') : '');
+    var defCount = Number(r['Deficiency Count']||0);
+    var resultHtml = r['Status'] ? '<div class="pm-slip-result ' + (defCount > 0 ? 'no' : 'ok') + '">' + (defCount > 0 ? esc(defCount) + ' Deficiency Flagged' : 'Clean — No Deficiencies') + '</div>' : '';
+    var defSummary = r['Deficiency Summary'];
+    var actionRef = r['Action Reference'];
+    var sigVal = r['Checked By Signature'], sigAt = r['Checked By Signed At'];
+    var sigHtml = (sigVal && String(sigVal).indexOf('data:image') === 0)
+      ? '<div class="pm-slip-sec"><div class="pm-slip-sec-title">Signature</div><div class="pm-slip-sig"><img src="' + esc(sigVal) + '" alt="Signature">'
+        + '<div class="meta">' + esc((grid.signoff && grid.signoff[0] && grid.signoff[0].checkedBy) || '') + (sigAt ? '<br>' + esc(sigAt) : '') + '</div></div></div>'
+      : '';
+    return '<div class="pm-slip">'
+      + '<div class="pm-slip-head"><div><div class="co">SAUDI ARABIAN GLASS CO. (SAGCO)</div><div class="sub">Fire Pump Test Log — ' + esc(r['Pump Type']||'') + ' (' + esc(r['Inspection Type']||'') + ')</div></div>'
+        + '<div class="idbox"><b>' + esc(r[TABLE.idCol]||'') + '</b>' + period + '</div></div>'
+      + '<div class="pm-slip-sec"><div class="pm-slip-sec-title">Details</div>'
+        + '<div class="pm-slip-meta-row"><span class="l">Location</span><span class="v">' + esc(r['Location']||'') + '</span></div>'
+        + '</div>'
+      + (itemsHtml ? '<div class="pm-slip-sec"><div class="pm-slip-sec-title">Checklist</div>' + itemsHtml + '</div>' : '')
+      + (defSummary ? '<div class="pm-slip-sec"><div class="pm-slip-sec-title">Deficiency Summary</div><div style="font-size:12.5px">' + esc(defSummary) + '</div></div>' : '')
+      + resultHtml
+      + (actionRef ? '<div class="pm-slip-meta-row"><span class="l">Action Reference</span><span class="v">' + esc(actionRef) + '</span></div>' : '')
+      + sigHtml
+      + '</div>';
+  }
   function renderDetail(){
     var r = _detailRec || {};
-    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FPM.backToScenarioList()">← Back to list</a>';
-    html += '<div class="pm-header"><div><h1>' + esc(r[TABLE.idCol]) + '</h1><div class="pm-sub">' + esc(r['Pump Type']) + ' — ' + esc(r['Inspection Type']) + '</div></div></div>';
-    ['Location','Period From','Month','Year','Week Number','Deficiency Count','Deficiency Summary','Status','Action Reference'].forEach(function(f){
-      if (!r[f]) return;
-      html += '<div class="fpm-detail-field"><b>' + esc(f) + ':</b> ' + esc(r[f]) + '</div>';
-    });
-    html += '<div class="pm-step-nav" style="margin-top:16px"><button type="button" class="pm-btn-back" onclick="FPM.backToScenarioList()">Close</button></div>';
+    var html = '<a class="pm-back no-print" href="javascript:void(0)" onclick="FPM.backToScenarioList()">← Back to list</a>';
+    html += '<div class="pm-slip-actions no-print"><button type="button" class="pm-slip-print-btn" onclick="window.print()">🖨️ Print / Save as PDF</button></div>';
+    html += buildSlipHtml_(r);
+    html += '<div class="pm-step-nav no-print" style="margin-top:16px"><button type="button" class="pm-btn-back" onclick="FPM.backToScenarioList()">Close</button></div>';
     root.innerHTML = html;
   }
   function escalateRecord(id){
@@ -609,7 +785,7 @@
 
   window.FPM = { pick: pick, newEntryForScenario: newEntryForScenario, backToPicker: backToPicker, backToScenarioList: backToScenarioList,
     setItemVal: setItemVal, setNumericVal: setNumericVal, save: save, escalateSaved: escalateSaved,
-    viewRecord: viewRecord, escalateRecord: escalateRecord, deleteRecord: deleteRecord };
+    viewRecord: viewRecord, escalateRecord: escalateRecord, deleteRecord: deleteRecord, onSearch: onSearch_ };
 
   function blockPage(){
     root.innerHTML = '<div style="text-align:center;padding:60px 20px">'
@@ -637,8 +813,9 @@
       if (!allowed(session)){ blockPage(); return; }
       _mySession = session;
       _me = (session && (session.name || session.displayName || session.username)) || (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
-      Promise.all([fetchTab(TABLE.tabKey), fetchSafetyStaff_()]).then(function(results){
+      Promise.all([fetchTab(TABLE.tabKey), fetchSafetyStaff_(), fetchTab('fe_locations')]).then(function(results){
         _cache = results[0];
+        _feLocations = results[2] || _feLocations;
         render();
       });
     }});
