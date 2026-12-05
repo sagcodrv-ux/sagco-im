@@ -50,6 +50,19 @@
   .aim-item .q-en{font-size:12.5px; font-weight:600}
   .aim-item .q-ar{font-size:11.5px; color:var(--pdw-text-muted); direction:rtl; margin:2px 0 8px}
   .aim-live-result{position:sticky; top:0; z-index:5; text-align:center; padding:10px; border-radius:10px; font-weight:700; font-size:13px; margin-bottom:14px}
+  .aim-list-row{background:var(--pdw-bg2); border:1px solid var(--pdw-border); border-radius:12px; padding:12px 14px; margin-bottom:9px}
+  .aim-list-row .row-top{display:flex; justify-content:space-between; align-items:center; font-size:12.5px; font-weight:700}
+  .aim-list-row .row-sub{font-size:11px; color:var(--pdw-text-muted); margin-top:3px}
+  .aim-badge{font-size:10px; font-weight:700; border-radius:9px; padding:2px 9px}
+  .aim-badge-ok{background:rgba(79,203,158,.18); color:var(--pdw-grn)}
+  .aim-badge-no{background:rgba(240,104,92,.18); color:var(--pdw-red)}
+  .aim-row-actions{margin-top:9px; display:flex; gap:8px; flex-wrap:wrap}
+  .aim-row-actions button{font-size:11px; font-weight:700; border:none; border-radius:7px; padding:7px 12px; cursor:pointer; font-family:inherit}
+  .aim-btn-view{background:var(--pdw-bg3); color:var(--pdw-text)}
+  .aim-btn-esc{background:var(--pdw-amb); color:#2a1d00}
+  .aim-btn-del{background:rgba(240,104,92,.18); color:var(--pdw-red)}
+  .aim-detail-field{font-size:12px; margin-bottom:6px}
+  .aim-detail-field b{color:var(--pdw-gold-lt)}
 </style>
 </head>
 <body>
@@ -107,7 +120,9 @@
 
   var TABLE = { tabKey:'area_inspection', idCol:'Record ID' };
   var _cache = {headers:[],rows:[]};
-  var _view = 'form'; // form | saved
+  var _view = 'list'; // list | form | saved | detail
+  var _detailRec = null;
+  var _mySession = null;
   var _form = {};
   var _toggles = {};  // question.full -> true | false | '' (unanswered)
   var _savedMsg = '';
@@ -242,8 +257,14 @@
 
     html += '<div class="pm-field"><label>Other Observations</label><textarea id="aim-other" rows="3"></textarea></div>';
     html += '<div class="pm-err" id="aim-err"></div>';
-    html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="window.location.href=RETURN_URL">Cancel</button>'
+    html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="AIM.backToList()">Cancel</button>'
       + '<button type="button" class="pm-btn-next" onclick="AIM.save()">Save</button></div>';
+    // Rev.139 (Claude, 2026-12-05) — same consistency fix as Vehicle
+    // Pre-Use/Fire Pump: offer Save & Escalate right here once the
+    // result is Unsatisfactory, not only after a separate Save first.
+    if (overallResult_() === 'Unsatisfactory'){
+      html += '<button type="button" class="pm-btn-next" style="width:100%;margin-top:10px;background:var(--pdw-amb);color:#2a1d00" onclick="AIM.save(true)">⚡ Save &amp; Escalate to Action</button>';
+    }
 
     root.innerHTML = html;
     document.getElementById('aim-date').onchange = function(){ _form.date = this.value; };
@@ -268,7 +289,7 @@
   function setShift(s){ _form.shift = s; renderForm(); }
   function setToggle(qFull, val){ _toggles[qFull] = val; renderForm(); }
 
-  function save(){
+  function save(alsoEscalate){
     var errEl = document.getElementById('aim-err');
     if (!_form.location.trim()){ errEl.textContent = 'Location / Unit is required.'; errEl.style.display = 'block'; return; }
     if (!_form.attendant.trim()){ errEl.textContent = 'Safety Attendant is required.'; errEl.style.display = 'block'; return; }
@@ -304,6 +325,9 @@
     var btn = event.target; btn.disabled = true; btn.textContent = 'Saving…';
     postJSON('write', {tab: TABLE.tabKey}, [values]).then(function(res){
       if (res && res.status === 'error'){ errEl.textContent = 'Save failed: ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; return; }
+      // Rev.139 — keep the in-memory list in sync so the new record
+      // shows up immediately on "Back to list", without a re-fetch.
+      _cache.rows.push((_cache.headers.length ? _cache.headers : Object.keys(values)).map(function(h){ return values[h]!==undefined?values[h]:''; }));
       _savedId = rid;
       _savedMsg = rid + ' saved for Shift ' + _form.shift + ' at ' + _form.location.trim() + '.';
       var hasFinding = overallResult === 'Unsatisfactory' || values['Accident - Fire - Glass Leak - Damage - Near Miss'];
@@ -319,6 +343,7 @@
       } : null;
       _view = 'saved';
       render();
+      if (alsoEscalate && _savedCtx) escalateSaved();
     }).catch(function(){ errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; });
   }
 
@@ -329,7 +354,7 @@
     }
     html += '<div class="pm-step-nav">'
       + '<button type="button" class="pm-btn-back" onclick="AIM.newEntry()">New inspection</button>'
-      + '<button type="button" class="pm-btn-next" onclick="window.location.href=RETURN_URL">' + esc(RETURN_LABEL) + '</button>'
+      + '<button type="button" class="pm-btn-next" onclick="AIM.backToList()">Back to list</button>'
       + '</div>';
     root.innerHTML = html;
   }
@@ -345,12 +370,106 @@
   }
   function newEntry(){ initForm(); _view = 'form'; render(); }
 
-  function render(){
-    if (_view === 'form') return renderForm();
-    if (_view === 'saved') return renderSaved();
+  function recFromRow(headers, row){
+    var r = {}; headers.forEach(function(h,i){ r[h] = row[i]; }); return r;
+  }
+  // Rev.139 (Issam, voice, 2026-12-05) — "list first" on every routine
+  // checklist, same as PTW: tapping the card now shows past records
+  // before the blank form. Delete is restricted to superadmin and the
+  // Safety Manager specifically, per Issam's own call; everyone who
+  // already has access to this page (Safety/managers/CEO/superadmin,
+  // same allowed() check as before) can still open, create new and
+  // escalate.
+  function canDelete_(session){
+    if (!session) return false;
+    if (session.role === 'superadmin') return true;
+    var u = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUserById) ? IMS_AUTH.getUserById(session.userId) : null;
+    var title = (u && u.title) || '';
+    return /safety manager/i.test(title);
+  }
+  function activeRows_(){
+    return _cache.rows.map(function(r){ return recFromRow(_cache.headers, r); })
+      .filter(function(r){ return String(r['Record Status']||'').trim().toLowerCase() !== 'removed'; })
+      .sort(function(a,b){ return String(b['Date']||'').localeCompare(String(a['Date']||'')) || String(b[TABLE.idCol]||'').localeCompare(String(a[TABLE.idCol]||'')); });
+  }
+  function renderList(){
+    var recs = activeRows_();
+    var canDel = canDelete_(_mySession);
+    var html = '<div class="pm-header"><div><h1>Shift Area Safety Inspection</h1><div class="pm-sub">Past inspections</div></div>'
+      + '<a class="pm-full-link" href="' + RETURN_URL + '">' + RETURN_LABEL + ' ↗</a></div>';
+    html += '<button type="button" class="pm-btn-next" style="width:100%;margin-bottom:14px" onclick="AIM.newEntry()">+ New Inspection</button>';
+    if (!recs.length){
+      html += '<div class="pm-loading">No inspections logged yet.</div>';
+    } else {
+      recs.slice(0, 50).forEach(function(r){
+        var result = r['Overall Result'];
+        var badge = result === 'Unsatisfactory' ? '<span class="aim-badge aim-badge-no">Unsatisfactory</span>'
+          : result === 'Satisfactory' ? '<span class="aim-badge aim-badge-ok">Satisfactory</span>' : '';
+        var alreadyEsc = r['Action Reference'] && String(r['Action Reference']).trim();
+        var idv = String(r[TABLE.idCol]).replace(/'/g,"\\'");
+        html += '<div class="aim-list-row">'
+          + '<div class="row-top"><span>' + esc(r[TABLE.idCol]) + '</span>' + badge + '</div>'
+          + '<div class="row-sub">' + esc(r['Date']) + ' · Shift ' + esc(r['Shift']) + ' · ' + esc(r['Location']) + '</div>'
+          + '<div class="row-sub">Safety Attendant: ' + esc(r['Safety Attendant']) + '</div>'
+          + '<div class="aim-row-actions">'
+          + '<button type="button" class="aim-btn-view" onclick="AIM.viewRecord(' + "'" + idv + "'" + ')">Open</button>'
+          + (result === 'Unsatisfactory' ? (alreadyEsc
+              ? '<span class="row-sub" style="align-self:center">Escalated — ' + esc(r['Action Reference']) + '</span>'
+              : '<button type="button" class="aim-btn-esc" onclick="AIM.escalateRecord(' + "'" + idv + "'" + ')">⚡ Escalate</button>') : '')
+          + (canDel ? '<button type="button" class="aim-btn-del" onclick="AIM.deleteRecord(' + "'" + idv + "'" + ')">Delete</button>' : '')
+          + '</div></div>';
+      });
+    }
+    root.innerHTML = html;
+  }
+  function viewRecord(id){
+    var row = _cache.rows.find(function(r){ var idx=colIdx(_cache.headers, TABLE.idCol); return String(r[idx])===String(id); });
+    if (!row) return;
+    _detailRec = recFromRow(_cache.headers, row);
+    _view = 'detail';
+    render();
+  }
+  function renderDetail(){
+    var r = _detailRec || {};
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="AIM.backToList()">← Back to list</a>';
+    html += '<div class="pm-header"><div><h1>' + esc(r[TABLE.idCol]) + '</h1><div class="pm-sub">' + esc(r['Date']) + ' · Shift ' + esc(r['Shift']) + '</div></div></div>';
+    var fields = ['Location','Safety Attendant','Overall Result','Housekeeping Remarks','Machinery Remarks','Firefighting Remarks',
+      'Accident - Fire - Glass Leak - Damage - Near Miss','Other Observations','Action Reference'];
+    fields.forEach(function(f){
+      if (!r[f]) return;
+      html += '<div class="aim-detail-field"><b>' + esc(f) + ':</b> ' + esc(r[f]) + '</div>';
+    });
+    html += '<div class="pm-step-nav" style="margin-top:16px"><button type="button" class="pm-btn-back" onclick="AIM.backToList()">Close</button></div>';
+    root.innerHTML = html;
+  }
+  function backToList(){ _view = 'list'; render(); }
+  function escalateRecord(id){
+    var idIdx = colIdx(_cache.headers, TABLE.idCol);
+    var row = _cache.rows.find(function(r){ return String(r[idIdx]) === String(id); });
+    if (!row) return;
+    var r = recFromRow(_cache.headers, row);
+    var parts = ['Area Shift Inspection: ' + r[TABLE.idCol], 'Location: ' + (r['Location']||''), 'Shift: ' + (r['Shift']||''), 'Overall Result: ' + (r['Overall Result']||'')];
+    var ctx = { recordId: r[TABLE.idCol], description: parts.join('\n'), date: r['Date'] || new Date().toISOString().slice(0,10) };
+    try { sessionStorage.setItem('incomingAreaInspectionContext', JSON.stringify(ctx)); } catch(e){}
+    window.open('action-register.html?fromAreaInspection=' + encodeURIComponent(ctx.recordId) + '&lane=ACT', '_blank');
+  }
+  function deleteRecord(id){
+    if (!canDelete_(_mySession)) return;
+    if (!window.confirm('Delete ' + id + '? This removes it from every list and report.')) return;
+    postJSON('update', {tab: TABLE.tabKey, idCol: TABLE.idCol, id: id}, {'Record Status':'Removed'}).then(function(){
+      return fetchTab(TABLE.tabKey);
+    }).then(function(data){ _cache = data; _view = 'list'; render(); });
   }
 
-  window.AIM = { setShift: setShift, setToggle: setToggle, save: save, newEntry: newEntry, escalateSaved: escalateSaved };
+  function render(){
+    if (_view === 'list') return renderList();
+    if (_view === 'form') return renderForm();
+    if (_view === 'saved') return renderSaved();
+    if (_view === 'detail') return renderDetail();
+  }
+
+  window.AIM = { setShift: setShift, setToggle: setToggle, save: save, newEntry: newEntry, escalateSaved: escalateSaved,
+    viewRecord: viewRecord, backToList: backToList, escalateRecord: escalateRecord, deleteRecord: deleteRecord };
 
   function blockPage(){
     root.innerHTML = '<div style="text-align:center;padding:60px 20px">'
@@ -376,6 +495,7 @@
   else {
     IMS_AUTH.init({ onReady: function(session){
       if (!allowed(session)){ blockPage(); return; }
+      _mySession = session;
       _me = (session && (session.name || session.displayName || session.username)) || (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
       initForm();
       Promise.all([fetchTab(TABLE.tabKey), fetchSafetyStaff_()]).then(function(results){ _cache = results[0]; render(); });

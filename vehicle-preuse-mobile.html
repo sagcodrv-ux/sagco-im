@@ -216,6 +216,14 @@
     html += '<div class="pm-err" id="vpi-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="window.location.href=RETURN_URL">Cancel</button>'
       + '<button type="button" class="pm-btn-next" onclick="VPI.save()">Save</button></div>';
+    // Rev.139 (Claude, 2026-12-05) — matches the shared checklist-mobile.html
+    // engine's pattern (and Issam's own expectation from the Emergency
+    // Readiness walkthrough): once any item is answered No, offer
+    // Save & Escalate right here on the form itself, not only after a
+    // separate Save first.
+    if (overallResult_() === 'Unsatisfactory'){
+      html += '<button type="button" class="pm-btn-next" style="width:100%;margin-top:10px;background:var(--pdw-amb);color:#2a1d00" onclick="VPI.save(true)">⚡ Save &amp; Escalate to Action</button>';
+    }
 
     root.innerHTML = html;
     document.getElementById('vpi-date').onchange = function(){ _form.date = this.value; };
@@ -230,7 +238,7 @@
 
   function setToggle(q, val){ _toggles[q] = val; renderForm(); }
 
-  function save(){
+  function save(alsoEscalate){
     var errEl = document.getElementById('vpi-err');
     if (!_form.vehicleId.trim()){ errEl.textContent = 'Vehicle / Equipment ID / Plate No. is required.'; errEl.style.display = 'block'; return; }
     if (!_form.driver.trim()){ errEl.textContent = 'Driver / Operator Name is required.'; errEl.style.display = 'block'; return; }
@@ -270,6 +278,7 @@
       } : null;
       _view = 'saved';
       render();
+      if (alsoEscalate && _savedCtx) escalateSaved();
     }).catch(function(){ errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; });
   }
 
@@ -303,9 +312,13 @@
       .filter(function(r){ return String(r['Record Status']||'').trim().toLowerCase() !== 'removed'; })
       .sort(function(a,b){ return String(b['Date']||'').localeCompare(String(a['Date']||'')); });
 
-    var html = '<div class="pm-header"><div><h1>Vehicle Pre-Use Inspection</h1><div class="pm-sub">View only — Logistics & drivers fill this in</div></div>'
+    var html = '<div class="pm-header"><div><h1>Vehicle Pre-Use Inspection</h1><div class="pm-sub">' + (_canFill ? 'Review, or start a new inspection' : 'View only — Logistics & drivers fill this in') + '</div></div>'
       + '<a class="pm-full-link" href="' + RETURN_URL + '">' + RETURN_LABEL + ' ↗</a></div>';
-    html += '<div class="vpi-view-note">Your role can review these inspections and escalate issues, but entries are made by Logistics and drivers at vehicle handover, same as the full register.</div>';
+    if (_canFill){
+      html += '<button type="button" class="pm-btn-next" style="width:100%;margin-bottom:14px" onclick="VPI.newEntry()">+ New Inspection</button>';
+    } else {
+      html += '<div class="vpi-view-note">Your role can review these inspections and escalate issues, but entries are made by Logistics and drivers at vehicle handover, same as the full register.</div>';
+    }
 
     if (!recs.length){
       html += '<div class="pm-loading">No inspections logged yet.</div>';
@@ -403,7 +416,19 @@
         if (!_canFill && !_canView){ blockPage(); return; }
         _me = (session && (session.name || session.displayName || session.username)) || '';
         initForm();
-        _view = _canFill ? 'form' : 'list';
+        // Rev.139 fix (Claude, 2026-12-05) — confirmed live on Issam's
+        // phone, superadmin walkthrough: a superadmin passes BOTH
+        // canFill_ and canView_, but this used to send anyone who could
+        // fill straight to the blank entry form and never offered the
+        // list at all — so Safety/managers/CEO/superadmin, who are
+        // meant to review and escalate past inspections, never saw a
+        // single past record unless they happened to be a pure
+        // fill-only account. Reviewing roles now land on the list
+        // first (with a "+ New Inspection" button there for anyone who
+        // can also fill); accounts that can ONLY fill (Logistics/
+        // drivers, who do many of these a day) still go straight to
+        // the form, same as before.
+        _view = _canView ? 'list' : 'form';
         render();
       });
     }});

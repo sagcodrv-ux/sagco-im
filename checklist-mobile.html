@@ -57,6 +57,19 @@
   .pm-mini-card{background:var(--pdw-bg3); border:1px solid var(--pdw-border); border-radius:10px; padding:12px; margin-bottom:12px}
   .pm-mini-title{font-size:12px; font-weight:700; color:var(--pdw-gold-lt); margin-bottom:8px}
   .pm-result-banner{text-align:center; padding:12px; border-radius:10px; font-weight:700; font-size:14px; margin-bottom:14px}
+  .pm-list-row{background:var(--pdw-bg2); border:1px solid var(--pdw-border); border-radius:12px; padding:12px 14px; margin-bottom:9px}
+  .pm-list-row .row-top{display:flex; justify-content:space-between; align-items:center; font-size:12.5px; font-weight:700}
+  .pm-list-row .row-sub{font-size:11px; color:var(--pdw-text-muted); margin-top:3px}
+  .pm-list-badge{font-size:10px; font-weight:700; border-radius:9px; padding:2px 9px}
+  .pm-list-badge-ok{background:rgba(79,203,158,.18); color:var(--pdw-grn)}
+  .pm-list-badge-no{background:rgba(240,104,92,.18); color:var(--pdw-red)}
+  .pm-list-row-actions{margin-top:9px; display:flex; gap:8px; flex-wrap:wrap}
+  .pm-list-row-actions button{font-size:11px; font-weight:700; border:none; border-radius:7px; padding:7px 12px; cursor:pointer; font-family:inherit}
+  .pm-list-btn-view{background:var(--pdw-bg3); color:var(--pdw-text)}
+  .pm-list-btn-esc{background:var(--pdw-amb); color:#2a1d00}
+  .pm-list-btn-del{background:rgba(240,104,92,.18); color:var(--pdw-red)}
+  .pm-detail-field{font-size:12px; margin-bottom:6px}
+  .pm-detail-field b{color:var(--pdw-gold-lt)}
 </style>
 </head>
 <body>
@@ -824,6 +837,22 @@
   var _crossRefOptions = {}; // field name -> options list, for cfg.selectFromTab (First Aid Kit's Kit ID)
   var _stepIdx = 0;
   var _values = {};
+  // Rev.139 (Issam, voice, 2026-12-05) — "list first" on every routine
+  // checklist, same as PTW: the non-PTW-linked, Routine-Checklists-hub
+  // types (no cfg.permitField, cfg.returnTo === routine-checklist-
+  // mobile.html — fireprotection/emergencyreadiness/eyewashshower/
+  // machinesafeguard/compressedgas/forklift/firstaidkit/violation) now
+  // show a list of past records before the blank form, mirroring
+  // area-inspection-mobile.html and fire-pump-mobile.html's own
+  // list-first screens built earlier this session. PTW-linked types
+  // (hotwork, loto, cs, scaffold, harness, crane, painting, civilwork,
+  // pipeline, electrical) are untouched — they already have their own,
+  // more specific one-record-per-permit lookup/redo flow above, which
+  // this never runs for.
+  var _topView = 'form'; // 'list' | 'form' — only routine-list types ever use 'list'
+  var _listDetailRec = null;
+  var _mySession_ = null;
+  function isRoutineListType_(){ return !!cfg && !cfg.permitField && cfg.returnTo === 'routine-checklist-mobile.html'; }
   // Rev.96 — the LOTO Reference field is readonly when auto-filled
   // from &lotoId, so it never fires an 'input' event; seed _values
   // directly or the new "every field required" check would wrongly
@@ -1169,6 +1198,139 @@
   }
   // Kept so the existing Hot Work closure call site is unchanged.
   function doEscalate_(idVal, rec){ doEscalateChecklist_('hotwork', idVal, rec); }
+
+  // Rev.139 (Issam, voice, 2026-12-05) — "list first" for the 8 routine
+  // (non-PTW-linked) checklist types, generalizing the exact pattern
+  // already built standalone on area-inspection-mobile.html and
+  // fire-pump-mobile.html: a list of past records (sorted newest
+  // first, colored result badge, "+ New Entry", per-row Open/Escalate/
+  // Delete) shown before the blank form. Entirely gated by
+  // isRoutineListType_() so PTW-linked types' existing permit/redo/
+  // lock flow above is completely untouched.
+  function canDelete_(session){
+    if (!session) return false;
+    if (session.role === 'superadmin') return true;
+    var u = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUserById) ? IMS_AUTH.getUserById(session.userId) : null;
+    var title = (u && u.title) || '';
+    return /safety manager/i.test(title);
+  }
+  // Pulls the result out of whichever computed-result mechanism this
+  // type uses (cfg.autoResult for Yes/No item checklists, cfg.quantityResult
+  // for First Aid Kit's counted-quantity check); null for a type with
+  // neither (HSE Violation — a report, not a pass/fail checklist).
+  function recordResultInfo_(rec){
+    if (cfg.quantityResult){
+      var qr = cfg.quantityResult;
+      var val = rec[qr.resultField];
+      if (!val) return null;
+      return { text: val, ok: val === qr.resultPass };
+    }
+    if (cfg.autoResult){
+      var ar = cfg.autoResult;
+      var val2 = rec[ar.field];
+      if (!val2) return null;
+      return { text: val2, ok: val2 === ar.pass };
+    }
+    return null;
+  }
+  function routineActiveRecords_(){
+    var data = _tabData;
+    if (!data || !data.headers) return [];
+    var statusIdx = colIdx(data.headers, 'Record Status');
+    var out = [];
+    data.rows.forEach(function(r){
+      if (statusIdx >= 0 && String(r[statusIdx]||'').trim() === 'Removed') return;
+      var rec = {};
+      data.headers.forEach(function(h,i){ rec[h] = r[i]; });
+      out.push(rec);
+    });
+    out.reverse(); // newest-saved first (rows are appended in save order)
+    return out;
+  }
+  function findRoutineRecordById_(idVal){
+    var recs = routineActiveRecords_();
+    for (var i=0;i<recs.length;i++){ if (String(recs[i][cfg.idCol]) === String(idVal)) return recs[i]; }
+    return null;
+  }
+  function renderChecklistList_(){
+    var recs = routineActiveRecords_();
+    var canDel = canDelete_(_mySession_);
+    var rowsHtml = recs.length ? recs.map(function(rec){
+      var info = recordResultInfo_(rec);
+      var idVal = rec[cfg.idCol];
+      var dateVal = rec['Date'] || '';
+      var badgeHtml = info ? ('<span class="pm-list-badge ' + (info.ok ? 'pm-list-badge-ok' : 'pm-list-badge-no') + '">' + esc(info.text) + '</span>') : '';
+      var alreadyEscalated = String(rec['Action Reference']||'').trim();
+      var canEscalate = info && !info.ok && TYPE_ESCALATE_MAP_[TYPE] && !alreadyEscalated;
+      var escBtn = canEscalate ? '<button type="button" class="pm-list-btn-esc" onclick="CHKM.escalateFromList(\'' + esc(idVal) + '\')">⚡ Escalate</button>' : '';
+      var delBtn = canDel ? '<button type="button" class="pm-list-btn-del" onclick="CHKM.deleteFromList(\'' + esc(idVal) + '\')">Delete</button>' : '';
+      var who = rec[cfg.personField] || '';
+      return '<div class="pm-list-row">'
+        + '<div class="row-top"><span>' + esc(idVal) + (dateVal ? ' · ' + esc(dateVal) : '') + '</span>' + badgeHtml + '</div>'
+        + (who ? '<div class="row-sub">' + esc(who) + '</div>' : '')
+        + '<div class="pm-list-row-actions">'
+          + '<button type="button" class="pm-list-btn-view" onclick="CHKM.viewFromList(\'' + esc(idVal) + '\')">Open</button>'
+          + escBtn + delBtn
+        + '</div></div>';
+    }).join('') : '<div style="font-size:12px;color:var(--pdw-text-muted);margin:14px 0">No records yet.</div>';
+    root.innerHTML = header()
+      + '<div class="pm-sec-title">Past Records</div>'
+      + '<button type="button" class="pm-btn-next" style="width:100%;margin-bottom:12px" onclick="CHKM.newFromList()">+ New Entry</button>'
+      + rowsHtml;
+  }
+  function renderChecklistDetail_(){
+    var rec = _listDetailRec;
+    if (!rec){ renderChecklistList_(); return; }
+    var fieldOrder = [];
+    (cfg.steps||[]).forEach(function(step){ (step.fields||[]).forEach(function(f){ if (fieldOrder.indexOf(f) === -1) fieldOrder.push(f); }); });
+    if (cfg.quantityResult && fieldOrder.indexOf(cfg.quantityResult.summaryField) === -1) fieldOrder.push(cfg.quantityResult.summaryField);
+    if (fieldOrder.indexOf('Action Reference') === -1) fieldOrder.push('Action Reference');
+    var body = fieldOrder.map(function(f){
+      var v = rec[f];
+      if (v === undefined || v === null || String(v).trim() === '') return '';
+      return '<div class="pm-detail-field"><b>' + esc(f) + ':</b> ' + esc(v) + '</div>';
+    }).join('');
+    root.innerHTML = header()
+      + '<button type="button" class="pm-back" onclick="CHKM.backToListFromDetail()">← Close</button>'
+      + '<div class="pm-sec-title">' + esc(rec[cfg.idCol]||'') + '</div>'
+      + (body || '<div style="font-size:12px;color:var(--pdw-text-muted)">No details recorded.</div>');
+  }
+  function newEntryFromList_(){
+    _existingChecklistRecordId_ = null;
+    _canEditChecklist_ = true;
+    _values = {};
+    _stepIdx = 0;
+    _topView = 'form';
+    applyPermitAutoFill_();
+    renderStep();
+  }
+  function viewFromList_(idVal){
+    var rec = findRoutineRecordById_(idVal);
+    if (!rec) return;
+    _listDetailRec = rec;
+    _topView = 'detail';
+    renderChecklistDetail_();
+  }
+  function backToChecklistList_(){
+    _listDetailRec = null;
+    _topView = 'list';
+    renderChecklistList_();
+  }
+  function escalateFromList_(idVal){
+    var rec = findRoutineRecordById_(idVal);
+    if (!rec) return;
+    doEscalateChecklist_(TYPE, idVal, rec);
+  }
+  function deleteFromList_(idVal){
+    if (!window.confirm('Delete this record? This can be restored by an administrator.')) return;
+    postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: idVal}, {'Record Status':'Removed'}).then(function(){
+      return fetchTab(cfg.tabKey);
+    }).then(function(data){
+      _tabData = data;
+      _topView = 'list';
+      renderChecklistList_();
+    }).catch(function(){ alert('Could not reach the server — check your connection and try again.'); });
+  }
   // Rev.119 — "an item on the checklist is marked failed" across any
   // type that has a cfg.items list (the Yes/No safety items an
   // autoResult or correctiveAction result is computed from) — the same
@@ -2203,6 +2365,17 @@
         // saved or backed out of, returns to its own card list (the PTW
         // card list, or the Routine Checklists hub for the equipment
         // checklists added in Rev.101).
+        // Rev.139 — a routine (non-PTW) checklist now returns to its OWN
+        // past-records list, same page, instead of leaving to the
+        // Routine Checklists hub; PTW-linked types keep the old
+        // behavior unchanged.
+        if (isRoutineListType_()){
+          fetchTab(cfg.tabKey).then(function(data){
+            _tabData = data;
+            backToChecklistList_();
+          });
+          return;
+        }
         window.location.href = RETURN_URL;
       }).catch(function(){
         alert('Could not reach the server — check your connection and try again.');
@@ -2228,11 +2401,21 @@
   window.CHKM = {
     backStep: function(){
       if (_stepIdx === 0){
+        // Rev.139 — a routine (non-PTW) checklist's own past-records
+        // list is "Cancel"'s destination now, same as every other
+        // routine checklist's list screen; PTW-linked types keep
+        // returning to RETURN_URL (their hub page) unchanged.
+        if (isRoutineListType_()){ backToChecklistList_(); return; }
         window.location.href = RETURN_URL;
         return;
       }
       _stepIdx--; renderStep();
     },
+    newFromList: function(){ newEntryFromList_(); },
+    viewFromList: function(idVal){ viewFromList_(idVal); },
+    backToListFromDetail: function(){ backToChecklistList_(); },
+    escalateFromList: function(idVal){ escalateFromList_(idVal); },
+    deleteFromList: function(idVal){ deleteFromList_(idVal); },
     nextStep: function(){
       var err = validateStep();
       if (err){ var el = document.getElementById('pm-err'); el.textContent = err; el.style.display = 'block'; return; }
@@ -2289,6 +2472,7 @@
       // 'username' are accepted too, so this also works against a test
       // harness session shaped either way.
       _me = (session && (session.name || session.displayName || session.username)) || '';
+      _mySession_ = session;
       // Rev.127 (Issam, voice, 2026-12-05) — confirmed live: a
       // Superadmin was blocked from redoing a failed checklist the
       // same as anyone else not named Issuer/Safety Officer/Receiver
@@ -2433,7 +2617,16 @@
             return;
           }
         }
-        renderStep();
+        // Rev.139 — routine (non-PTW) checklist types show their own
+        // past-records list first, same as the PTW hub cards already
+        // do; PTW-linked types are untouched (none of them ever reach
+        // here with isRoutineListType_() true).
+        if (isRoutineListType_()){
+          _topView = 'list';
+          renderChecklistList_();
+        } else {
+          renderStep();
+        }
       });
     }});
   }
