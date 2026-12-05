@@ -90,6 +90,12 @@
   var _violRows = [];
   var _savedMsg = '';
   var _savedId = '';
+  var _savedCtx = null; /* Rev.132 (Issam, voice+text, 2026-12-05) — holds the
+    just-saved record's escalate context so renderSaved() can show a
+    "Save & Escalate to Action" button when there's something to raise
+    (accident/near-miss, PPE violations, or any section flagged Action
+    Taken) — neither this mobile page nor the classic area-inspection.html
+    had this until now. */
 
   function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
   function colIdx(headers, name){
@@ -269,6 +275,18 @@
       if (res && res.status === 'error'){ errEl.textContent = 'Save failed: ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; return; }
       _savedId = rid;
       _savedMsg = rid + ' saved for Shift ' + _form.shift + ' at ' + _form.location.trim() + '.';
+      var hasFinding = values['Accident - Fire - Glass Leak - Damage - Near Miss'] || values['PPE Violations']
+        || values['Housekeeping Action Taken'] || values['Machinery Action Taken'] || values['Firefighting Action Taken'];
+      _savedCtx = hasFinding ? {
+        recordId: rid,
+        description: (function(){
+          var parts = ['Area Shift Inspection: ' + rid, 'Location: ' + _form.location.trim(), 'Shift: ' + _form.shift];
+          if (values['Accident - Fire - Glass Leak - Damage - Near Miss']) parts.push('Accident/Near Miss: ' + values['Accident - Fire - Glass Leak - Damage - Near Miss']);
+          if (values['PPE Violations']) parts.push('PPE Violations: ' + values['PPE Violations']);
+          return parts.join('\n');
+        })(),
+        date: _form.date || new Date().toISOString().slice(0,10)
+      } : null;
       _view = 'saved';
       render();
     }).catch(function(){ errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; });
@@ -276,11 +294,24 @@
 
   function renderSaved(){
     var html = '<div class="pm-result-banner" style="background:rgba(79,203,158,.15); color:var(--pdw-grn); border:1px solid var(--pdw-grn)">✓ ' + esc(_savedMsg) + '</div>';
+    if (_savedCtx){
+      html += '<button type="button" class="pm-btn-next" style="width:100%;margin-bottom:10px;background:var(--pdw-amb);color:#2a1d00" onclick="AIM.escalateSaved()">⚡ Save &amp; Escalate to Action</button>';
+    }
     html += '<div class="pm-step-nav">'
       + '<button type="button" class="pm-btn-back" onclick="AIM.newEntry()">New inspection</button>'
       + '<button type="button" class="pm-btn-next" onclick="window.location.href=RETURN_URL">' + esc(RETURN_LABEL) + '</button>'
       + '</div>';
     root.innerHTML = html;
+  }
+
+  // Rev.132 (Issam, voice+text, 2026-12-05) — same sessionStorage + URL
+  // hand-off to the Action Register as every other register (Rev.68
+  // template), matching the new fromAreaInspection handler just added
+  // to capa-wizard.js and the matching button on area-inspection.html.
+  function escalateSaved(){
+    if (!_savedCtx) return;
+    try { sessionStorage.setItem('incomingAreaInspectionContext', JSON.stringify(_savedCtx)); } catch(e){}
+    window.open('action-register.html?fromAreaInspection=' + encodeURIComponent(_savedCtx.recordId) + '&lane=ACT', '_blank');
   }
   function newEntry(){ initForm(); _view = 'form'; render(); }
 
@@ -289,7 +320,7 @@
     if (_view === 'saved') return renderSaved();
   }
 
-  window.AIM = { setShift: setShift, setToggle: setToggle, addViol: addViol, removeViol: removeViol, updateViol: updateViol, save: save, newEntry: newEntry };
+  window.AIM = { setShift: setShift, setToggle: setToggle, addViol: addViol, removeViol: removeViol, updateViol: updateViol, save: save, newEntry: newEntry, escalateSaved: escalateSaved };
 
   function blockPage(){
     root.innerHTML = '<div style="text-align:center;padding:60px 20px">'

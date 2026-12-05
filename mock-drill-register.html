@@ -307,6 +307,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     toolbarHtml += '<button class="md-btn" id="md-tb-photos-'+tKeyName+'"'+disabledAttr+' onclick="MD.managePhotos(MD.getSelected(\''+tKeyName+'\'))">📷 Photos</button>';
     if (can('edit')) toolbarHtml += '<button class="md-btn" id="md-tb-edit-'+tKeyName+'"'+disabledAttr+' onclick="MD.openEdit(\''+tKeyName+'\', MD.getSelected(\''+tKeyName+'\'))">✏️ Edit</button>';
     if (can('delete')) toolbarHtml += '<button class="md-btn" id="md-tb-remove-'+tKeyName+'"'+disabledAttr+' onclick="MD.remove(\''+tKeyName+'\', MD.getSelected(\''+tKeyName+'\'))">🗑️ Remove</button>';
+    toolbarHtml += '<button class="md-btn" id="md-tb-escalate-'+tKeyName+'"'+disabledAttr+' onclick="MD.escalateToAction(MD.getSelected(\''+tKeyName+'\'))">⚡ Escalate to Action</button>';
 
     var categoryHtml = '';
     if (cfg.filterField){
@@ -1022,6 +1023,31 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         _selected[tKeyName] = null;
         reloadAll();
       }).catch(function(){ alert('Could not remove — check your connection.'); });
+    },
+    // Rev.132 (Issam, voice+text, 2026-12-05) — same sessionStorage +
+    // URL hand-off to the Action Register already used by every other
+    // register on OC-01 (Rev.68 template). capa-wizard.js's own
+    // openFromDrill/notifySourceDrill handler (tab 'mock_drill', idCol
+    // 'Drill ID') has existed since Rev.04 and was ready for this —
+    // only this register's own escalate button was missing.
+    escalateToAction: function(idVal){
+      if (idVal === null || idVal === undefined || idVal === '') return alert('Select a row first.');
+      var data = _cache['register'];
+      if (!data || !data.headers || !data.rows) return alert('Data not loaded yet — try again in a moment.');
+      var idIdx = colIdx(data.headers, 'Drill ID');
+      var row = data.rows.find(function(r){ return String(r[idIdx]) === String(idVal); });
+      if (!row) return alert('Record not found — try refreshing.');
+      var rec = {};
+      data.headers.forEach(function(h,i){ rec[h] = row[i]; });
+      if (rec['Action Reference'] && String(rec['Action Reference']).trim()){
+        return alert('This drill was already escalated — see Action Register record ' + rec['Action Reference'] + '.');
+      }
+      var descParts = ['Mock Drill: ' + idVal];
+      if (rec['Emergency Situation']) descParts.push('Scenario: ' + rec['Emergency Situation']);
+      if (rec['Area & Location']) descParts.push('Area: ' + rec['Area & Location']);
+      var ctx = { drillId: idVal, description: descParts.join('\n'), date: new Date().toISOString().slice(0,10) };
+      try { sessionStorage.setItem('incomingDrillContext', JSON.stringify(ctx)); } catch(e){ /* not fatal */ }
+      window.open('action-register.html?fromDrill=' + encodeURIComponent(idVal) + '&lane=ACT', '_blank');
     }
   };
 

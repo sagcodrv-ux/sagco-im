@@ -154,6 +154,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   <button class="viw-btn viw-btn-add" id="viw-btn-new" onclick="VIW.openAdd()">+ New Violation</button>
   <button class="viw-btn" id="viw-btn-edit" disabled onclick="VIW.openEditSelected()">Open / Edit</button>
   <button class="viw-btn" id="viw-btn-remove" disabled onclick="VIW.removeSelected()">Remove</button>
+  <button class="viw-btn" id="viw-btn-escalate" disabled onclick="VIW.escalateToAction()">⚡ Escalate to Action</button>
   <button class="viw-btn" onclick="window.print()">🖨 Print Register</button>
   <span style="margin-left:auto;font-size:10px;color:var(--viw-text-dim)" id="viw-count-sub"></span>
 </div>
@@ -428,6 +429,31 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var r = getSelected();
     document.getElementById('viw-btn-edit').disabled = !r;
     document.getElementById('viw-btn-remove').disabled = !r || !can('delete');
+    document.getElementById('viw-btn-escalate').disabled = !r;
+  }
+  // Rev.132 (Issam, voice+text, 2026-12-05) — same sessionStorage + URL
+  // hand-off to the Action Register already used by every other
+  // checklist/register on OC-01 (Rev.68 template) — available on any
+  // selected record not already escalated, no approval-stage gating
+  // (capa-wizard.js's own fromViolation handler already existed and
+  // was ready; this register's own escalate button simply didn't
+  // exist until now). NOTE: 'hse_violations' needs a new 'Action
+  // Reference' column on the sheet, same as every other register's
+  // escalate hand-off.
+  function escalateToAction(){
+    var r = getSelected();
+    if (!r) return alert('Select a record first.');
+    if (r['Action Reference'] && String(r['Action Reference']).trim()){
+      return alert('This violation was already escalated — see Action Register record ' + r['Action Reference'] + '.');
+    }
+    var descParts = ['HSE Violation: ' + r['Violation Ref']];
+    if (r['Employee Name']) descParts.push('Employee: ' + r['Employee Name']);
+    if (r['Violation Category']) descParts.push('Category: ' + r['Violation Category']);
+    if (r['Reason']) descParts.push('Reason: ' + r['Reason']);
+    if (r['Description']) descParts.push('Description: ' + r['Description']);
+    var ctx = { entryId: r['Violation Ref'], description: descParts.join('\n'), date: new Date().toISOString().slice(0,10) };
+    try { sessionStorage.setItem('incomingViolationContext', JSON.stringify(ctx)); } catch(e){ /* not fatal */ }
+    window.open('action-register.html?fromViolation=' + encodeURIComponent(r['Violation Ref']) + '&lane=ACT', '_blank');
   }
   function getSelected(){
     return getRecs().filter(function(r){ return r['Violation Ref'] === _selected; })[0] || null;
@@ -873,6 +899,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     onPhotoSelected: onPhotoSelected,
     approveViolation: approveViolation,
     rejectViolation: rejectViolation,
+    escalateToAction: escalateToAction,
     removeSelected: function(){
       if (!can('delete')) return;
       var r = getSelected(); if(!r) return alert('Select a row first.');

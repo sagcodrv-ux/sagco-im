@@ -181,6 +181,11 @@
   var _scnKey = '';
   var _form = {};
   var _savedMsg = '';
+  var _savedCtx = null; /* Rev.132 (Issam, voice+text, 2026-12-05) — holds the
+    just-saved record's escalate context (logId/description/defCount) so
+    renderSaved() can show a "Save & Escalate to Action" button when a
+    deficiency was found — the desktop fire-pump.html has had this since
+    Rev.12; this mobile page never did until now. */
 
   function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
   function colIdx(headers, name){
@@ -345,6 +350,11 @@
       if (res && res.status === 'error'){ errEl.textContent = 'Save failed: ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; return; }
       _cache.rows.push((_cache.headers.length ? _cache.headers : Object.keys(values)).map(function(h){ return values[h]!==undefined?values[h]:''; }));
       _savedMsg = logId + ' saved' + (defCount>0 ? ' — ' + defCount + ' deficiency flagged.' : ' — clean, no deficiencies.');
+      _savedCtx = (defCount > 0) ? {
+        logId: logId,
+        description: 'Fire Pump Log ' + logId + ' — ' + scn.pumpType + ' Fire Pump (' + scn.cadence + ') at ' + _form.location.trim() + '. Deficiency found: ' + defParts.join('; '),
+        date: new Date().toISOString().slice(0,10)
+      } : null;
       _view = 'saved';
       render();
     }).catch(function(){ errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; });
@@ -352,11 +362,24 @@
 
   function renderSaved(){
     var html = '<div class="pm-result-banner" style="background:rgba(79,203,158,.15); color:var(--pdw-grn); border:1px solid var(--pdw-grn)">✓ ' + esc(_savedMsg) + '</div>';
+    if (_savedCtx){
+      html += '<button type="button" class="pm-btn-next" style="width:100%;margin-bottom:10px;background:var(--pdw-amb);color:#2a1d00" onclick="FPM.escalateSaved()">⚡ Save &amp; Escalate to Action</button>';
+    }
     html += '<div class="pm-step-nav">'
       + '<button type="button" class="pm-btn-back" onclick="FPM.pick(' + "'" + _scnKey + "'" + ')">Log another, same type</button>'
       + '<button type="button" class="pm-btn-next" onclick="FPM.backToPicker()">Choose a different pump</button>'
       + '</div>';
     root.innerHTML = html;
+  }
+
+  // Rev.132 (Issam, voice+text, 2026-12-05) — same sessionStorage + URL
+  // hand-off to the Action Register already used by the desktop
+  // fire-pump.html's escalateSelected() (fromFirePump, capa-wizard.js
+  // already handles it fine — only this mobile page lacked the button).
+  function escalateSaved(){
+    if (!_savedCtx) return;
+    try { sessionStorage.setItem('incomingFirePumpContext', JSON.stringify(_savedCtx)); } catch(e){}
+    window.open('action-register.html?fromFirePump=' + encodeURIComponent(_savedCtx.logId) + '&lane=ACT', '_blank');
   }
 
   function pick(key){ _scnKey = key; initForm(); _view = 'form'; render(); }
@@ -368,7 +391,7 @@
     if (_view === 'saved') return renderSaved();
   }
 
-  window.FPM = { pick: pick, backToPicker: backToPicker, setItemVal: setItemVal, save: save };
+  window.FPM = { pick: pick, backToPicker: backToPicker, setItemVal: setItemVal, save: save, escalateSaved: escalateSaved };
 
   function blockPage(){
     root.innerHTML = '<div style="text-align:center;padding:60px 20px">'
