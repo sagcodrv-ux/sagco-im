@@ -321,6 +321,7 @@
       sourcePaintingId: '', /* Rev.21 (Issam, voice, 2026-11-17) — set when this ACT record was forwarded from the Painting Checklist's "Escalate to Action" button (keyed by 'Checklist ID'). Mutually exclusive with the other source-* fields in practice. */
       sourceCivilWorkId: '', /* Rev.22 (Issam, voice, 2026-11-17) — set when this ACT record was forwarded from the Civil Work Checklist's "Escalate to Action" button (keyed by 'Checklist ID'). Mutually exclusive with the other source-* fields in practice. */
       sourcePipelineId: '', /* Rev.23 (Issam, voice, 2026-11-17) — set when this ACT record was forwarded from the Pipeline (LPG / Oil) Checklist's "Escalate to Action" button (keyed by 'Checklist ID'). Mutually exclusive with the other source-* fields in practice. */
+      sourceElectricalId: '', /* Rev.130 (Issam, text chat, 2026-12-05) — set when this ACT record was forwarded from the Electrical Work Checklist's "Escalate to Action" button (keyed by 'Checklist ID'), same pattern as Painting/Civil Work/Pipeline above. Mutually exclusive with the other source-* fields in practice. */
       sourcePatrolId: '', /* Rev.24 (Issam, voice, 2026-11-24) — set when this ACT record was forwarded from the Security Operations Hub's Patrol Tour "📋 Action" button (security-hub.html), keyed by the Patrol ID the item was answered on. Mutually exclusive with the other source-* fields in practice. */
       residualLevel: '', /* Point 4 — RA Residual Level, required before an incident-linked ACT/CAPA record can be set to Closed; see actionFormHtml()/onSaveAction(). */
       residualComment: '',
@@ -551,11 +552,13 @@
                                             ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Civil Work Checklist <strong>' + esc(state.sourceCivilWorkId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
                                             : (state.sourcePipelineId
                                               ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Pipeline (LPG / Oil) Checklist <strong>' + esc(state.sourcePipelineId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
-                                              : (state.sourcePatrolId
-                                                ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Security Patrol Tour <strong>' + esc(state.sourcePatrolId) + '</strong> — a plain Action: no root cause analysis, no approval gate.</div>'
-                                                : (state.sourceFireExtinguisherRoundId
-                                                  ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Fire Extinguisher Round <strong>' + esc(state.sourceFireExtinguisherRoundId) + '</strong> — one Action covering every unit with a finding in that round (Monthly Inspection or Annual Service): no root cause analysis, no approval gate. Closing this Action automatically closes that round too.</div>'
-                                                  : ''))))))))))))))))))))));
+                                              : (state.sourceElectricalId
+                                                ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Electrical Work Checklist <strong>' + esc(state.sourceElectricalId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
+                                                : (state.sourcePatrolId
+                                                  ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Security Patrol Tour <strong>' + esc(state.sourcePatrolId) + '</strong> — a plain Action: no root cause analysis, no approval gate.</div>'
+                                                  : (state.sourceFireExtinguisherRoundId
+                                                    ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Fire Extinguisher Round <strong>' + esc(state.sourceFireExtinguisherRoundId) + '</strong> — one Action covering every unit with a finding in that round (Monthly Inspection or Annual Service): no root cause analysis, no approval gate. Closing this Action automatically closes that round too.</div>'
+                                                    : '')))))))))))))))))))))));
     /* Point 4 — RA Residual Level, required before closing an
        incident-linked Action. Shown whenever this record is linked to
        an incident (sourceIncidentId set) — not just when Status is
@@ -1215,6 +1218,7 @@
       'Source Painting Checklist ID': state.sourcePaintingId || '',
       'Source Civil Work Checklist ID': state.sourceCivilWorkId || '',
       'Source Pipeline Checklist ID': state.sourcePipelineId || '',
+      'Source Electrical Checklist ID': state.sourceElectricalId || '',
       'Source Patrol ID': state.sourcePatrolId || '',
       'RA Residual Level': state.residualLevel || '',
       'RA Residual Comment': state.residualComment || '',
@@ -1303,6 +1307,7 @@
       [state.sourcePaintingId, 'Painting Checklist ' + state.sourcePaintingId],
       [state.sourceCivilWorkId, 'Civil Work Checklist ' + state.sourceCivilWorkId],
       [state.sourcePipelineId, 'Pipeline (LPG / Oil) Checklist ' + state.sourcePipelineId],
+      [state.sourceElectricalId, 'Electrical Work Checklist ' + state.sourceElectricalId],
       [state.sourcePatrolId, 'Security Patrol Tour ' + state.sourcePatrolId],
       [state.sourceFireExtinguisherRoundId, 'Fire Extinguisher Round ' + state.sourceFireExtinguisherRoundId],
     ];
@@ -1840,6 +1845,13 @@
       body: JSON.stringify({ 'Action Reference': state.capaId }),
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
   }
+  function notifySourceElectrical() {
+    if (!state.sourceElectricalId) return;
+    fetch(SHEETS_URL + '?action=update&tab=electrical_checklist&idCol=' + encodeURIComponent('Checklist ID') + '&id=' + encodeURIComponent(state.sourceElectricalId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
 
   /* Rev.09 (Issam, 2026-10-14) — mirrors notifyScaffoldInspectionActionCompleted()
      exactly, for the Fire Pump Test Log: once this ACT-lane record
@@ -1975,6 +1987,7 @@
             notifySourcePainting();
             notifySourceCivilWork();
             notifySourcePipeline();
+            notifySourceElectrical();
             notifySourceFireExtinguisherRound();
             notifyIncidentActionCompleted();
             notifyIncidentResidual();
@@ -2324,6 +2337,7 @@
     state.sourcePaintingId = col('Source Painting Checklist ID');
     state.sourceCivilWorkId = col('Source Civil Work Checklist ID');
     state.sourcePipelineId = col('Source Pipeline Checklist ID');
+    state.sourceElectricalId = col('Source Electrical Checklist ID');
     state.sourcePatrolId = col('Source Patrol ID');
     state.residualLevel = col('RA Residual Level');
     state.residualComment = col('RA Residual Comment');
@@ -3450,6 +3464,17 @@
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
     loadUserDirectory(render);
   }
+  function openFromElectrical(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceElectricalId = ctx.checklistId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Electrical Work Checklist';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
 
   /* Was previously an unconditional DOMContentLoaded listener — moved to
      an explicitly-called function, because that ran independently of
@@ -3858,6 +3883,21 @@
         loadUserDirectory(function () { openFromPipeline(plCtx); });
       } else {
         loadUserDirectory(function () { openFromPipeline({ checklistId: fromPipeline }); });
+      }
+    }
+    // Rev.130 (Issam, text chat, 2026-12-05) — Electrical Work
+    // Checklist's "⚡ Save & Escalate to Action" hand-off, same
+    // sessionStorage-plus-URL-verification pattern as Painting/Civil
+    // Work/Pipeline above.
+    var fromElectrical = params.get('fromElectrical');
+    if (fromElectrical) {
+      showLoadingWizard();
+      var elCtx = null;
+      try { elCtx = JSON.parse(sessionStorage.getItem('incomingElectricalContext') || 'null'); } catch (e) { elCtx = null; }
+      if (elCtx && String(elCtx.checklistId) === String(fromElectrical)) {
+        loadUserDirectory(function () { openFromElectrical(elCtx); });
+      } else {
+        loadUserDirectory(function () { openFromElectrical({ checklistId: fromElectrical }); });
       }
     }
 

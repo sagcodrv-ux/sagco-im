@@ -1015,7 +1015,12 @@
     cs: { q:'fromConfinedSpace', key:'incomingConfinedSpaceContext', idField:'entryId' },
     painting: { q:'fromPainting', key:'incomingPaintingContext', idField:'checklistId' },
     civilwork: { q:'fromCivilWork', key:'incomingCivilWorkContext', idField:'checklistId' },
-    pipeline: { q:'fromPipeline', key:'incomingPipelineContext', idField:'checklistId' }
+    pipeline: { q:'fromPipeline', key:'incomingPipelineContext', idField:'checklistId' },
+    // Rev.130 (Issam, text chat, 2026-12-05) — Electrical gets the
+    // same full redo/escalate/lock parity as every other permit-linked
+    // checklist (previously only had the Date auto-fill + Checked By
+    // lock from Rev.128). Mirrors Painting/Civil Work/Pipeline exactly.
+    electrical: { q:'fromElectrical', key:'incomingElectricalContext', idField:'checklistId' }
   };
   // The wizard's ACT lane has one free-text 'Description' field, edited
   // by whoever raises it inside the wizard itself — there's no separate
@@ -1079,6 +1084,38 @@
     return result;
   }
 
+  // Rev.129 — Confined Space Entrant(s) search/Add UI helpers.
+  // parseEntrantList_ turns the stored semicolon-joined string back
+  // into a deduped, order-preserving array (used both for rendering
+  // the current list and for Add/Remove mutations).
+  function parseEntrantList_(v){
+    var out = [], seen = {};
+    String(v||'').split(';').forEach(function(n){
+      n = n.trim();
+      if (n && !seen[n]){ seen[n] = true; out.push(n); }
+    });
+    return out;
+  }
+  // entrantSuggestionList_ merges the active worker roster with every
+  // distinct Entrant(s) name seen across this checklist type's OWN
+  // history (_tabData, the cs_entry tab already fetched for this
+  // page) — no new sheet/tab, per Issam's explicit instruction. A
+  // name typed fresh on a real entry becomes a future suggestion the
+  // next time this list is built, since it'll then be part of that
+  // same history.
+  function entrantSuggestionList_(){
+    var names = {};
+    (_usersCache || []).forEach(function(n){ if (n) names[n] = true; });
+    if (_tabData && _tabData.headers){
+      var entIdx = colIdx(_tabData.headers, 'Entrant(s)');
+      if (entIdx > -1){
+        (_tabData.rows || []).forEach(function(row){
+          String(row[entIdx] || '').split(';').forEach(function(n){ n = n.trim(); if (n) names[n] = true; });
+        });
+      }
+    }
+    return Object.keys(names).sort();
+  }
   function labelHtml_(f){
     return esc(f) + (isOptionalField(f) ? '' : ' <span style="color:var(--pdw-red)">*</span>');
   }
@@ -1215,13 +1252,35 @@
     //    added here is the anti-collision check in validateStep below
     //    (can't be the same person as an entrant).
     if (TYPE === 'cs' && f === 'Entrant(s)'){
-      var entrantNames = _usersCache || [];
-      var entrantParts = String(v||'').split(';').map(function(s){ return s.trim(); }).filter(Boolean);
-      var entrantChecked = entrantParts.filter(function(n){ return entrantNames.indexOf(n) > -1; });
-      var entrantOther = entrantParts.filter(function(n){ return entrantNames.indexOf(n) === -1; }).join(', ');
-      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><div data-entrantcheck style="display:flex;flex-direction:column;gap:6px;max-height:180px;overflow:auto;padding:8px;border:1px solid var(--pdw-border);border-radius:8px">'
-        + entrantNames.map(function(n){ return '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px"><input type="checkbox" value="'+esc(n)+'"'+(entrantChecked.indexOf(n)>-1?' checked':'')+'> '+esc(n)+'</label>'; }).join('')
-        + '</div><input type="text" data-entrant-other placeholder="Other / contractor workers (comma-separated, for anyone not in the list above)" value="' + esc(entrantOther) + '" style="margin-top:6px"></div>';
+      // Rev.129 (Issam, voice, 2026-12-05) — replaced the checkbox
+      // multiselect + free-text "other" line with a search/Add UI:
+      // type to search or type a brand-new name, pick a suggestion or
+      // not, tap Add, and it lands in the list below with a remove
+      // control. Suggestions merge the active roster with every past
+      // Entrant(s) name seen in THIS checklist's own history
+      // (entrantSuggestionList_(), below) — explicitly no new sheet,
+      // per Issam: "I don't wanna add any sheet there." A brand-new
+      // typed name is accepted even if it matches no suggestion; it
+      // naturally becomes a future suggestion once this entry is saved.
+      // _values['Entrant(s)'] stays a semicolon-joined string exactly
+      // as before, since validateStep()'s Standby/Attendant
+      // anti-collision check below parses it that way.
+      var entrantNames = parseEntrantList_(v);
+      var entrantSuggestions = entrantSuggestionList_();
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label>'
+        + '<div style="display:flex;gap:6px">'
+          + '<input type="text" data-entrant-search list="dl-cs-entrants" placeholder="Search or type a name, then Add" style="flex:1">'
+          + '<datalist id="dl-cs-entrants">' + entrantSuggestions.map(function(n){ return '<option value="'+esc(n)+'">'; }).join('') + '</datalist>'
+          + '<button type="button" data-entrant-add class="pm-btn-back" style="white-space:nowrap;padding:0 14px">+ Add</button>'
+        + '</div>'
+        + '<div data-entrant-list style="margin-top:8px;display:flex;flex-direction:column;gap:6px">'
+          + (entrantNames.length ? entrantNames.map(function(n){
+              return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border:1px solid var(--pdw-border);border-radius:8px;font-size:12.5px">'
+                + '<span>' + esc(n) + '</span>'
+                + '<button type="button" data-entrant-remove="' + esc(n) + '" style="background:none;border:none;color:var(--pdw-red);font-weight:700;cursor:pointer;font-size:14px;line-height:1">✕</button>'
+              + '</div>';
+            }).join('') : '<div style="font-size:11.5px;color:var(--pdw-text-muted)">No entrants added yet.</div>')
+        + '</div></div>';
     }
     if (TYPE === 'cs' && f === 'Standby / Attendant Person'){
       var standbyNames = _usersCache || [];
@@ -1317,6 +1376,11 @@
       painting: ['Checked By'],
       civilwork: ['Checked By'],
       pipeline: ['Checked By'],
+      // Rev.128 (Issam, voice, 2026-12-05) — confirmed-live gap:
+      // "checked by it should be the safety officer", same pattern as
+      // Painting/Civil Work/Pipeline above — Electrical had simply
+      // never been added to this list.
+      electrical: ['Checked By'],
       // Rev.115 (Issam, voice, 2026-12-03) — Confined Space's own
       // release decision ("all safe to enter") should be locked to the
       // permit's Safety Officer, same pattern as Inspected By elsewhere
@@ -1438,18 +1502,37 @@
     // (see fieldHtml above), so the generic [data-field] 'input'
     // listener above already covers it; the old checkbox-group gather
     // logic that used to live here is gone along with the checkboxes.
-    // Rev.115 — Confined Space's Entrant(s) checkbox group + free-text
-    // "other" line, same join pattern as Authorized Personnel above,
-    // the free-text names appended after the checked roster names.
-    container.querySelectorAll('[data-entrantcheck]').forEach(function(groupEl){
-      var otherEl = container.querySelector('[data-entrant-other]');
-      function sync(){
-        var checked = Array.prototype.slice.call(groupEl.querySelectorAll('input[type=checkbox]:checked')).map(function(c){ return c.value; });
-        var other = otherEl ? otherEl.value.split(',').map(function(s){ return s.trim(); }).filter(Boolean) : [];
-        _values['Entrant(s)'] = checked.concat(other).join('; ');
+    // Rev.129 — Confined Space Entrant(s) search + Add/Remove wiring,
+    // replacing the old checkbox-group sync above. Add appends the
+    // search box's current text (trimmed, deduped) to the stored
+    // semicolon-joined list and re-renders the step so the new chip
+    // and a cleared search box both show immediately; Enter in the
+    // search box does the same, for faster mobile entry. Remove drops
+    // one name and re-renders the same way.
+    (function(){
+      var addBtn = container.querySelector('[data-entrant-add]');
+      var searchEl = container.querySelector('[data-entrant-search]');
+      if (!addBtn || !searchEl) return;
+      function addEntrant(){
+        var name = searchEl.value.trim();
+        if (!name) return;
+        var list = parseEntrantList_(_values['Entrant(s)']);
+        if (list.indexOf(name) === -1) list.push(name);
+        _values['Entrant(s)'] = list.join('; ');
+        renderStep();
       }
-      groupEl.querySelectorAll('input[type=checkbox]').forEach(function(cb){ cb.addEventListener('change', sync); });
-      if (otherEl) otherEl.addEventListener('input', sync);
+      addBtn.addEventListener('click', addEntrant);
+      searchEl.addEventListener('keydown', function(e){
+        if (e.key === 'Enter'){ e.preventDefault(); addEntrant(); }
+      });
+    })();
+    container.querySelectorAll('[data-entrant-remove]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var name = btn.getAttribute('data-entrant-remove');
+        var list = parseEntrantList_(_values['Entrant(s)']).filter(function(n){ return n !== name; });
+        _values['Entrant(s)'] = list.join('; ');
+        renderStep();
+      });
     });
     // Rev.115 — Gas Detector Instrument ID: auto-fills its Calibration
     // Due Date from this checklist's own history (same Name/ID history
@@ -1813,7 +1896,7 @@
   // the exact same field-for-field defaults on a fresh blank form,
   // instead of duplicating or drifting from this logic.
   function applyPermitAutoFill_(){
-    if (!(_permitRec && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs'))) return;
+    if (!(_permitRec && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs' || TYPE === 'electrical'))) return;
     // Rev.112 — permit auto-fill for the two create-mode types,
     // mirroring loto-register.html's own wirePermitAutoFill_ and
     // hot-work.html's own PTW-linked fill exactly (field-for-field,
@@ -1836,14 +1919,16 @@
       if (!_values['Location of Scaffold']) _values['Location of Scaffold'] = _permitRec['Location'] || _permitRec['Area'] || '';
     } else if (TYPE === 'crane'){
       if (!_values['Date of Inspection']) _values['Date of Inspection'] = new Date().toISOString().slice(0,10);
-    } else if (TYPE === 'harness' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs'){
+    } else if (TYPE === 'harness' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs' || TYPE === 'electrical'){
       // These sheets carry no Location column of their own (the
       // linked PTW Number/Permit Number is the only location
       // reference), so only Date is auto-filled. Rev.115 (Issam,
       // voice, 2026-12-03) — confirmed live on the Confined Space
       // simulation: Date was never auto-filled here, unlike every
       // other reworked checklist ("the date is not preferred,
-      // which is wrong... it should be preferred").
+      // which is wrong... it should be preferred"). Rev.128 (Issam,
+      // voice, 2026-12-05) — same confirmed-live gap on Electrical:
+      // "for the date is not updated automatically."
       if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
     }
   }
@@ -2111,7 +2196,7 @@
           // forEach/for loop, so the LAST match wins) — confirmed
           // against both before this change, so this was the one place
           // still picking the FIRST match instead.
-          if (PERMIT_ID && cfg.permitField && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs')){
+          if (PERMIT_ID && cfg.permitField && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline' || TYPE === 'cs' || TYPE === 'electrical')){
             var pfIdx_ = colIdx(data.headers, cfg.permitField);
             var selfIdIdx_ = colIdx(data.headers, cfg.idCol);
             var statusIdx_ = colIdx(data.headers, 'Record Status');
