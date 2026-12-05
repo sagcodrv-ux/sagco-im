@@ -118,6 +118,13 @@
   .pm-chip-done{background:rgba(79,203,158,.16); color:var(--pdw-grn); border:1px solid rgba(79,203,158,.4)}
   .pm-chip-todo{background:rgba(232,179,57,.16); color:var(--pdw-amb); border:1px solid rgba(232,179,57,.4)}
   .pm-chip-locked{background:rgba(255,255,255,.06); color:var(--pdw-text-dim); border:1px solid var(--pdw-border); cursor:not-allowed}
+  /* Rev.127 (Issam, voice, 2026-12-05) — confirmed-live gap: a
+     checklist already saved with a failed result (Reject Crane, a
+     Hot Work/LOTO/Confined Space "No", etc.) looked IDENTICAL on this
+     card to one nobody had started yet (both rendered "+ Label" in
+     the same amber pm-chip-todo). This gives "failed" its own clearly
+     distinct, more alarming red. */
+  .pm-chip-failed{background:rgba(240,104,92,.16); color:var(--pdw-red); border:1px solid rgba(240,104,92,.55); font-weight:800}
   /* Rev.100 (Issam, voice, 2026-11-23) — a visibly different colour
      from both done (green) and todo (amber): this permit is Active,
      and Hot Work's Execution/Post/Closure or LOTO's Reinstatement is
@@ -627,7 +634,15 @@
       if (String(rec['Status']||'').trim() === 'Active' && f && !hwClosed){
         chips.push('<a class="pm-chip pm-chip-continue" href="checklist-mobile.html?type=hotwork_continue&permitId=' + encodeURIComponent(permitId) + '&recordId=' + encodeURIComponent(f.id) + '" target="_blank">▶ Continue Hot Work</a>');
       } else {
-        chips.push(chip_('Hot Work', f, 'hotwork', permitId));
+        // Rev.127 — this used to default to done=!!f (any saved
+        // record counted as done), which was correct back when a "No"
+        // on Pre Hot Work couldn't be saved at all. Rev.124 changed
+        // that (a "No" now saves and offers Escalate), so this chip
+        // needs the SAME Pre Hot Work readiness check
+        // checklistWaitingNames_mobile_ above already uses, or a
+        // failed Pre Hot Work record would still show green here.
+        var hwReady = f && HOT_WORK_PRE_ITEMS.every(function(h){ var v = fieldVal_(f,h); return v==='Yes'||v==='N/A'; });
+        chips.push(chip_('Hot Work', f, 'hotwork', permitId, hwReady));
       }
     }
     if (permitNeedsElectrical(rec)){
@@ -658,7 +673,12 @@
       } else {
         var extra = (lotoFound && lotoFound.id) ? '&lotoId=' + encodeURIComponent(lotoFound.id) : '';
         var f3 = findLinkedRow_(_cs, permitId, 'PTW Number');
-        chips.push(chip_('Confined Space', f3, 'cs', permitId, null, extra));
+        // Rev.127 — same fix as Hot Work above: was passing `null`
+        // (done=!!f3, any saved record counted as ready), which missed
+        // a failed "All Safe to Enter" = No. Matches
+        // checklistWaitingNames_mobile_'s own Confined Space check.
+        var csReady = f3 && fieldVal_(f3,'All Safe to Enter (Y/N)') === 'Yes';
+        chips.push(chip_('Confined Space', f3, 'cs', permitId, csReady, extra));
       }
     }
     if (permitNeedsCrane(rec)){
@@ -687,10 +707,19 @@
     }
     return chips.length ? '<div class="pm-chip-row">' + chips.join('') + '</div>' : '';
   }
+  // Rev.127 (Issam, voice, 2026-12-05) — a record that EXISTS but
+  // isn't ready is now its own "Failed" state, distinct from "not
+  // started yet" (no record at all). Every create-mode checklist
+  // requires every one of its own fields to be filled before it can
+  // save at all (missingFieldsInStep), so a saved record always means
+  // the whole form was actually answered — `found` with `ready` false
+  // is therefore a genuine failed result, never a half-filled draft.
   function chip_(label, found, type, permitId, readyOverride, extraQS){
-    var done = readyOverride !== undefined && readyOverride !== null ? readyOverride : !!found;
-    var cls = done ? 'pm-chip-done' : 'pm-chip-todo';
-    var text = done ? ('✓ ' + label) : ('+ ' + label);
+    var ready = readyOverride !== undefined && readyOverride !== null ? readyOverride : !!found;
+    var cls, text;
+    if (ready){ cls = 'pm-chip-done'; text = '✓ ' + label; }
+    else if (found){ cls = 'pm-chip-failed'; text = '✗ Failed: ' + label; }
+    else { cls = 'pm-chip-todo'; text = '+ ' + label; }
     return '<a class="pm-chip ' + cls + '" href="checklist-mobile.html?type=' + type + '&permitId=' + encodeURIComponent(permitId) + (extraQS||'') + '" target="_blank">' + esc(text) + '</a>';
   }
 
