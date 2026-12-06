@@ -1388,7 +1388,15 @@
       data.headers.forEach(function(h,i){ rec[h] = r[i]; });
       out.push(rec);
     });
-    out.sort(function(a,b){ return dateKey_(b['Date']||b['Month']) - dateKey_(a['Date']||a['Month']); });
+    // Rev.147 — sort by date, then (newest first) by the record's own
+    // recorded time-of-day within that date; an older record with no
+    // stamp at all just contributes 0 and sorts after its stamped
+    // same-day siblings, never ahead of a different, earlier date.
+    out.sort(function(a,b){
+      var ak = dateKey_(a['Date']||a['Month']), bk = dateKey_(b['Date']||b['Month']);
+      if (ak !== bk) return bk - ak;
+      return stampTimeMs_(recordStampRaw_(b)) - stampTimeMs_(recordStampRaw_(a));
+    });
     return out;
   }
   // Rev.141 — search box matching every field on the record, same as
@@ -1427,6 +1435,37 @@
   function dateOnly_(v){
     return String(v||'').replace(/[T ].*$/, '');
   }
+  // Rev.147 (Issam, voice, 2026-12-06) — "the stamp time... it should
+  // be showed on the [list]" and "the sort it should be by date, and
+  // for sure then it should be sorted by time": every routine type now
+  // has a real recorded instant somewhere (the new 'Recorded At' stamp
+  // for non-signature types, or the existing signature timestamp for
+  // fireprotection/emergencyreadiness/compressedgas) — this pulls
+  // whichever one applies, so the list and its sort can use it without
+  // caring which mechanism a given type happens to use.
+  function recordStampRaw_(rec){
+    if (rec['Recorded At']) return rec['Recorded At'];
+    if (cfg.requireSignature && cfg.requireSignature.signedAtField) return rec[cfg.requireSignature.signedAtField] || '';
+    return '';
+  }
+  // Pulls just the HH:mm (seconds dropped — the stamp may or may not
+  // carry them depending on whether it was read back from a real
+  // Sheets Date cell or a freshly-saved string) off a stamp value for
+  // display next to the date, so the list doesn't repeat the date
+  // itself a second time.
+  function stampTimeOnly_(raw){
+    var m = /(\d{1,2}):(\d{2})(?::\d{2})?\s*$/.exec(String(raw||'').trim());
+    return m ? (m[1].length<2?'0'+m[1]:m[1]) + ':' + m[2] : '';
+  }
+  // Milliseconds-since-midnight parsed off the same stamp, purely to
+  // break ties within dateKey_()'s own date-level sort below — always
+  // added on top of that record's OWN date, so it never matters
+  // whether the stamp's calendar date and the Date field agree.
+  function stampTimeMs_(raw){
+    var m = /(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/.exec(String(raw||'').trim());
+    if (!m) return 0;
+    return (parseInt(m[1],10)*3600 + parseInt(m[2],10)*60 + parseInt(m[3]||'0',10)) * 1000;
+  }
   function routineListRowsHtml_(recs){
     var canDel = canDelete_(_mySession_);
     if (!recs.length) return '<div style="font-size:12px;color:var(--pdw-text-muted);margin:14px 0">' + (_chkListQuery_.trim() ? 'No records match your search.' : 'No records yet.') + '</div>';
@@ -1434,6 +1473,12 @@
       var info = recordResultInfo_(rec);
       var idVal = rec[cfg.idCol];
       var dateVal = dateOnly_(rec['Date'] || rec['Month'] || '');
+      // Rev.147 — "the stamp time... it should be showed on the list":
+      // the same recorded instant used to sort the list (Recorded At,
+      // or the signature timestamp for signed types) now shows next to
+      // the date; older records with neither just show the date alone,
+      // same as before.
+      var stampTime = stampTimeOnly_(recordStampRaw_(rec));
       var badgeHtml = info ? ('<span class="pm-list-badge ' + (info.ok ? 'pm-list-badge-ok' : 'pm-list-badge-no') + '">' + esc(info.text) + '</span>') : '';
       var alreadyEscalated = String(rec['Action Reference']||'').trim();
       var canEscalate = info && !info.ok && TYPE_ESCALATE_MAP_[TYPE] && !alreadyEscalated;
@@ -1441,7 +1486,7 @@
       var delBtn = canDel ? '<button type="button" class="pm-list-btn-del" onclick="CHKM.deleteFromList(\'' + esc(idVal) + '\')">Delete</button>' : '';
       var who = rec[cfg.personField] || '';
       return '<div class="pm-list-row">'
-        + '<div class="row-top"><span>' + esc(idVal) + (dateVal ? ' · ' + esc(dateVal) : '') + '</span>' + badgeHtml + '</div>'
+        + '<div class="row-top"><span>' + esc(idVal) + (dateVal ? ' · ' + esc(dateVal) : '') + (stampTime ? ' ' + esc(stampTime) : '') + '</span>' + badgeHtml + '</div>'
         + (who ? '<div class="row-sub">' + esc(who) + '</div>' : '')
         + '<div class="pm-list-row-actions">'
           + '<button type="button" class="pm-list-btn-view" onclick="CHKM.viewFromList(\'' + esc(idVal) + '\')">Open</button>'
