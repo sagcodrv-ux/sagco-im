@@ -187,6 +187,39 @@
     return fetch(SHEETS_URL + '?action=' + action + '&' + qs, { method:'POST', body: JSON.stringify(body) }).then(function(r){ return r.json(); });
   }
   function todayStr(){ return new Date().toISOString().slice(0,10); }
+  // Rev.151 (Issam, voice, 2026-12-06 — "I want to make sure that the
+  // timestamp even is existing on the shift area inspection... the
+  // timestamp, it will be the credible point that it will show when
+  // this checklist is done"), firmly corrected to save-time only ("No,
+  // no, no... I think that is better to be on the time stamping. Yeah,
+  // on the saving level"): this page gets the same 'Recorded At' stamp,
+  // list time-stamp display and date-then-time sort as every other
+  // routine checklist, captured strictly when save() runs — never at
+  // form-open. Same trio of helpers as checklist-mobile.html and
+  // vehicle-preuse-mobile.html (each file is separate, so each keeps
+  // its own copy).
+  function riyadhNowString_(){
+    var d = new Date();
+    function p(n){ return (n<10?'0':'')+n; }
+    return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+  }
+  // Same leftover-time fix as checklist-mobile.html's/vehicle-preuse-
+  // mobile.html's own dateOnly_() — a plain date input's bare
+  // 'yyyy-MM-dd' can get Sheets-auto-typed into a Date cell at midnight
+  // in the wrong timezone, so the server's Asia/Riyadh read-back shows a
+  // meaningless leftover time; strip anything after the first space/T.
+  function dateOnly_(v){
+    return String(v||'').replace(/[T ].*$/, '');
+  }
+  function stampTimeOnly_(raw){
+    var m = /(\d{1,2}):(\d{2})(?::\d{2})?\s*$/.exec(String(raw||'').trim());
+    return m ? (m[1].length<2?'0'+m[1]:m[1]) + ':' + m[2] : '';
+  }
+  function stampTimeMs_(raw){
+    var m = /(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/.exec(String(raw||'').trim());
+    if (!m) return 0;
+    return (parseInt(m[1],10)*3600 + parseInt(m[2],10)*60 + parseInt(m[3]||'0',10)) * 1000;
+  }
   // Same year-scoped scheme as the desktop register's nextRecordId().
   function nextRecordId(prefix){
     var year = new Date().getFullYear();
@@ -376,6 +409,7 @@
       'Accident - Fire - Glass Leak - Damage - Near Miss': (document.getElementById('aim-accident').value||'').trim(),
       'Other Observations': (document.getElementById('aim-other').value||'').trim(),
       'Overall Result': overallResult,
+      'Recorded At': riyadhNowString_(),
       'Record Status': 'Active'
     };
     /* Rev.136 — Corrective Action / "Action Taken" fields and PPE
@@ -479,7 +513,17 @@
   function activeRows_(){
     return _cache.rows.map(function(r){ return recFromRow(_cache.headers, r); })
       .filter(function(r){ return String(r['Record Status']||'').trim().toLowerCase() !== 'removed'; })
-      .sort(function(a,b){ return dateKey_(b['Date']) - dateKey_(a['Date']) || String(b[TABLE.idCol]||'').localeCompare(String(a[TABLE.idCol]||'')); });
+      // Rev.151 — sort by date, then (newest first) by 'Recorded At'
+      // time-of-day within that date, same as every other routine
+      // checklist; an older record with no stamp contributes 0 and
+      // falls back to the ID tiebreak among its same-day siblings.
+      .sort(function(a,b){
+        var ak = dateKey_(a['Date']), bk = dateKey_(b['Date']);
+        if (ak !== bk) return bk - ak;
+        var at = stampTimeMs_(a['Recorded At']), bt = stampTimeMs_(b['Recorded At']);
+        if (at !== bt) return bt - at;
+        return String(b[TABLE.idCol]||'').localeCompare(String(a[TABLE.idCol]||''));
+      });
   }
   // Matches the search box text against every field on the record
   // (ID, date, shift, location, attendant, result, remarks, ...) so one
@@ -506,9 +550,13 @@
         : result === 'Satisfactory' ? '<span class="aim-badge aim-badge-ok">Satisfactory</span>' : '';
       var alreadyEsc = r['Action Reference'] && String(r['Action Reference']).trim();
       var idv = String(r[TABLE.idCol]).replace(/'/g,"\\'");
+      // Rev.151 — the recorded time now shows next to the date, same as
+      // every other routine checklist's list; an older record with no
+      // 'Recorded At' stamp just shows the date alone, as before.
+      var stampTime = stampTimeOnly_(r['Recorded At']);
       return '<div class="aim-list-row">'
         + '<div class="row-top"><span>' + esc(r[TABLE.idCol]) + '</span>' + badge + '</div>'
-        + '<div class="row-sub">' + esc(r['Date']) + ' · Shift ' + esc(r['Shift']) + ' · ' + esc(r['Location']) + '</div>'
+        + '<div class="row-sub">' + esc(dateOnly_(r['Date'])) + (stampTime ? ' ' + esc(stampTime) : '') + ' · Shift ' + esc(r['Shift']) + ' · ' + esc(r['Location']) + '</div>'
         + '<div class="row-sub">Safety Attendant: ' + esc(r['Safety Attendant']) + '</div>'
         + '<div class="aim-row-actions">'
         + '<button type="button" class="aim-btn-view" onclick="AIM.viewRecord(' + "'" + idv + "'" + ')">Open</button>'
@@ -589,11 +637,11 @@
       : '';
     return '<div class="pm-slip">'
       + '<div class="pm-slip-head"><div><div class="co">SAUDI ARABIAN GLASS CO. (SAGCO)</div><div class="sub">Shift Area Safety Inspection</div></div>'
-        + '<div class="idbox"><b>' + esc(r[TABLE.idCol]||'') + '</b>' + esc(r['Date']||'') + '</div></div>'
+        + '<div class="idbox"><b>' + esc(r[TABLE.idCol]||'') + '</b>' + esc(dateOnly_(r['Date'])) + '</div></div>'
       + '<div class="pm-slip-sec"><div class="pm-slip-sec-title">Details</div>'
         + '<div class="pm-slip-meta-row"><span class="l">Shift</span><span class="v">' + esc(r['Shift']||'') + '</span></div>'
         + '<div class="pm-slip-meta-row"><span class="l">Location</span><span class="v">' + esc(r['Location']||'') + '</span></div>'
-        + '<div class="pm-slip-meta-row"><span class="l">Safety Attendant</span><span class="v">' + esc(r['Safety Attendant']||'') + '</span></div>'
+        + '<div class="pm-slip-meta-row"><span class="l">Safety Attendant</span><span class="v">' + esc(r['Safety Attendant']||'') + (r['Recorded At'] ? ' — ' + esc(r['Recorded At']) : '') + '</span></div>'
         + '</div>'
       + secsHtml
       + findingHtml
