@@ -1262,7 +1262,23 @@
     var ctx = { description: descParts.join('\n'), date: new Date().toISOString().slice(0,10) };
     ctx[m.idField] = idVal;
     try { sessionStorage.setItem(m.key, JSON.stringify(ctx)); } catch(e){}
-    window.open('action-register.html?' + m.q + '=' + encodeURIComponent(idVal) + '&lane=ACT', '_blank');
+    var escalateUrl_ = 'action-register.html?' + m.q + '=' + encodeURIComponent(idVal) + '&lane=ACT';
+    // Rev.143 (Issam, voice, 2026-12-06) — on the checklists that sign
+    // before saving (Hot Work, and the 4 requireSignature types), the
+    // signature pad's Confirm click is an async callback, not the same
+    // user gesture as the original Escalate tap — so window.open here
+    // gets treated as a popup and silently blocked by the browser,
+    // which is why Escalate stopped jumping straight to the Action
+    // form once signing was added. Navigating the same tab instead
+    // needs no user-gesture at all, so it can't be blocked. Left as
+    // window.open (new tab) for every other routine type, which never
+    // had this problem since there's no async step between the tap and
+    // the open.
+    if (typeKey === 'hotwork' || (CONFIGS[typeKey] && CONFIGS[typeKey].requireSignature)){
+      location.href = escalateUrl_;
+    } else {
+      window.open(escalateUrl_, '_blank');
+    }
   }
   // Kept so the existing Hot Work closure call site is unchanged.
   function doEscalate_(idVal, rec){ doEscalateChecklist_('hotwork', idVal, rec); }
@@ -2534,9 +2550,15 @@
           if (TYPE === 'hotwork_continue' && _pendingEscalate_){
             var recForEsc = {};
             Object.keys(_values).forEach(function(k){ recForEsc[k] = _values[k]; });
+            // Rev.143 (Issam, voice, 2026-12-06) — doEscalate_ now
+            // redirects this SAME tab (location.href) rather than
+            // opening a new one, so it must be the only navigation that
+            // fires here — falling through to window.location.href =
+            // RETURN_URL right after would immediately overwrite it.
             doEscalate_(RECORD_ID_PARAM, recForEsc);
+          } else {
+            window.location.href = RETURN_URL;
           }
-          window.location.href = RETURN_URL;
         }).catch(function(){
           alert('Could not reach the server — check your connection and try again.');
           if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
@@ -2611,6 +2633,13 @@
             _tabData = data;
             backToChecklistList_();
           });
+          return;
+        }
+        // Rev.143 (Issam, voice, 2026-12-06) — Hot Work's escalate hand-
+        // off above now redirects this SAME tab (location.href) instead
+        // of opening a new one; don't immediately overwrite that
+        // navigation with the normal RETURN_URL redirect below.
+        if (_pendingEscalate_ && (TYPE === 'hotwork' || cfg.requireSignature)){
           return;
         }
         window.location.href = RETURN_URL;

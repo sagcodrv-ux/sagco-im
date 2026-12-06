@@ -182,6 +182,23 @@
     _cache.rows.forEach(function(r){ var v = String(r[idx]||'').trim(); if (v && !seen[v]){ seen[v]=true; out.push(v); } });
     return out;
   }
+  // Rev.144 (Issam, voice, 2026-12-06) — no separate Vehicle Register
+  // tab: Vehicle/Equipment Type is a fixed short list instead, and the
+  // Plate/Equipment ID field keeps suggesting from this tab's own past
+  // inspections, filtered to the chosen type.
+  var VEHICLE_TYPES = ['Pickup', 'Bus', 'Car', 'Truck', 'Loader', 'Forklift', 'Van', 'Other'];
+  function plateSuggestionsForType_(type){
+    var typeIdx = colIdx(_cache.headers, 'Vehicle / Equipment Type');
+    var idIdx = colIdx(_cache.headers, 'Vehicle / Equipment ID / Plate No.');
+    if (idIdx < 0) return [];
+    var seen = {}, out = [];
+    _cache.rows.forEach(function(r){
+      if (type && typeIdx >= 0 && String(r[typeIdx]||'').trim() !== type) return;
+      var v = String(r[idIdx]||'').trim();
+      if (v && !seen[v]){ seen[v]=true; out.push(v); }
+    });
+    return out;
+  }
 
   var _cache = {headers:[],rows:[]};
   var _view = 'form'; // form | saved | list | detail
@@ -230,10 +247,8 @@
 
   /* ── Entry form (Logistics / drivers) ────────────────────────────── */
   function renderForm(){
-    var vehSuggestions = uniqueValues_('Vehicle / Equipment ID / Plate No.');
+    var vehSuggestions = plateSuggestionsForType_(_form.vehicleType);
     var vehDlHtml = vehSuggestions.length ? ('<datalist id="vpi-veh-dl">' + vehSuggestions.map(function(s){ return '<option value="'+esc(s)+'">'; }).join('') + '</datalist>') : '';
-    var typeSuggestions = uniqueValues_('Vehicle / Equipment Type');
-    var typeDlHtml = typeSuggestions.length ? ('<datalist id="vpi-type-dl">' + typeSuggestions.map(function(s){ return '<option value="'+esc(s)+'">'; }).join('') + '</datalist>') : '';
 
     var html = '<div class="pm-header"><div><h1>Vehicle Pre-Use Inspection</h1><div class="pm-sub">Every driver handover — Logistics</div></div>'
       + '<a class="pm-full-link" href="' + RETURN_URL + '">' + RETURN_LABEL + ' ↗</a></div>';
@@ -242,7 +257,10 @@
 
     html += '<div class="pm-field"><label>Date</label><input type="date" id="vpi-date" value="' + esc(_form.date) + '"></div>';
     html += '<div class="pm-field"><label>Time Vehicle Taken Over</label><input type="time" id="vpi-time" value="' + esc(_form.time) + '"></div>';
-    html += '<div class="pm-field"><label>Vehicle / Equipment Type</label><input type="text" id="vpi-vehtype" value="' + esc(_form.vehicleType) + '"' + (typeDlHtml?' list="vpi-type-dl"':'') + '>' + typeDlHtml + '</div>';
+    html += '<div class="pm-field"><label>Vehicle / Equipment Type</label><select id="vpi-vehtype">'
+      + '<option value=""' + (!_form.vehicleType?' selected':'') + ' disabled>Select type…</option>'
+      + VEHICLE_TYPES.map(function(t){ return '<option value="'+esc(t)+'"' + (_form.vehicleType===t?' selected':'') + '>'+esc(t)+'</option>'; }).join('')
+      + '</select></div>';
     html += '<div class="pm-field"><label>Vehicle / Equipment ID / Plate No.</label><input type="text" id="vpi-vehicle" value="' + esc(_form.vehicleId) + '"' + (vehDlHtml?' list="vpi-veh-dl"':'') + '>' + vehDlHtml + '</div>';
     html += '<div class="pm-field"><label>Driver / Operator Name</label><input type="text" id="vpi-driver" value="' + esc(_form.driver) + '"></div>';
     html += '<div class="pm-field"><label>Inspected By</label><input type="text" id="vpi-inspectedby" value="' + esc(_form.inspectedBy) + '"></div>';
@@ -268,7 +286,7 @@
     root.innerHTML = html;
     document.getElementById('vpi-date').onchange = function(){ _form.date = this.value; };
     document.getElementById('vpi-time').onchange = function(){ _form.time = this.value; };
-    document.getElementById('vpi-vehtype').oninput = function(){ _form.vehicleType = this.value; };
+    document.getElementById('vpi-vehtype').onchange = function(){ _form.vehicleType = this.value; renderForm(); };
     document.getElementById('vpi-vehicle').oninput = function(){ _form.vehicleId = this.value; };
     document.getElementById('vpi-driver').oninput = function(){ _form.driver = this.value; };
     document.getElementById('vpi-inspectedby').oninput = function(){ _form.inspectedBy = this.value; };
@@ -280,6 +298,7 @@
 
   function save(alsoEscalate){
     var errEl = document.getElementById('vpi-err');
+    if (!_form.vehicleType.trim()){ errEl.textContent = 'Please select a Vehicle / Equipment Type.'; errEl.style.display = 'block'; return; }
     if (!_form.vehicleId.trim()){ errEl.textContent = 'Vehicle / Equipment ID / Plate No. is required.'; errEl.style.display = 'block'; return; }
     if (!_form.driver.trim()){ errEl.textContent = 'Driver / Operator Name is required.'; errEl.style.display = 'block'; return; }
     var overallResult = overallResult_();
