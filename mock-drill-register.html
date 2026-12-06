@@ -107,7 +107,38 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 .md-dark-wrap .md-modal-bg{position:fixed;inset:0;background:rgba(4,7,20,.72);display:flex;
   align-items:center;justify-content:center;z-index:9999}
 .md-dark-wrap .md-modal{background:var(--mdw-bg2);border:1px solid var(--mdw-border-gold);border-radius:14px;
-  padding:20px;width:460px;max-width:92vw;max-height:86vh;overflow-y:auto;box-shadow:0 12px 40px rgba(0,0,0,.5);color:var(--mdw-text)}
+  padding:20px;width:640px;max-width:92vw;max-height:86vh;overflow-y:auto;box-shadow:0 12px 40px rgba(0,0,0,.5);color:var(--mdw-text)}
+/* Rev.5 (Issam, voice, 2026-12-06) — "the form of a new record is not
+   following the form layout or even the slip format layout". The Add/
+   Edit modal's section order already matched SST-FRM-40 (Rev.2), but
+   every field was a plain stacked label+input regardless of how the
+   printed slip shows it — a 7-way single-select dropdown where the
+   paper form has a checkbox grid, 3 plain dropdowns where it has
+   Yes/No rows, and a single free-text "Photos" box the person had to
+   hand-type as pipe-separated lines. These widgets below make the
+   on-screen form actually look like the slip: a checkbox-style grid
+   for Emergency Situation, a Yes/No row for each Yes/No field, a
+   2-column grid for the short header/timeline fields, and a proper
+   per-photo entry editor (see md-photo-entry below) in place of the
+   bracket-typing text box. */
+.md-dark-wrap .md-modal-sec-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:0 14px}
+.md-dark-wrap .md-es-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px 10px;margin-top:2px}
+.md-dark-wrap .md-es-box{display:flex;align-items:center;gap:6px;font-size:11px;padding:6px 8px;
+  border:1px solid var(--mdw-border);border-radius:6px;background:var(--mdw-bg3);cursor:pointer}
+.md-dark-wrap .md-es-box input{margin:0}
+.md-dark-wrap .md-es-box:has(input:checked){border-color:var(--mdw-gold);background:rgba(201,168,76,.15);color:var(--mdw-gold-lt)}
+.md-dark-wrap .md-yn-row{display:flex;gap:14px;margin-top:2px}
+.md-dark-wrap .md-yn-opt{display:flex;align-items:center;gap:5px;font-size:11px;padding:5px 12px;
+  border:1px solid var(--mdw-border);border-radius:6px;background:var(--mdw-bg3);cursor:pointer}
+.md-dark-wrap .md-yn-opt input{margin:0}
+.md-dark-wrap .md-yn-opt:has(input:checked){border-color:var(--mdw-gold);background:rgba(201,168,76,.15);color:var(--mdw-gold-lt)}
+.md-dark-wrap .md-photo-entry{border:1px solid var(--mdw-border);border-radius:8px;padding:10px;
+  margin-bottom:10px;background:var(--mdw-bg3)}
+.md-dark-wrap .md-photo-entry-hdr{display:flex;justify-content:space-between;align-items:center;
+  font-size:11px;font-weight:700;color:var(--mdw-gold-lt);margin-bottom:6px}
+.md-dark-wrap .md-photo-entry-move{display:flex;gap:4px}
+.md-dark-wrap .md-photo-entry-move .md-btn{padding:2px 8px;font-size:10px}
+.md-dark-wrap .md-photo-entry-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:0 10px}
 .md-dark-wrap .md-modal h3{margin:0 0 12px;font-size:14px;color:var(--mdw-gold-lt)}
 .md-dark-wrap .md-modal-sec{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;
   color:var(--mdw-gold-lt);margin:14px 0 6px;padding-top:10px;border-top:1px solid var(--mdw-border)}
@@ -226,10 +257,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // kept with the sign-off block as the one field that closes the
       // record out digitally.
       modalSections: [
-        { title: 'Drill Information', fields: ['Drill ID','Area & Location','Number of Participants','Date','Time'] },
+        { title: 'Drill Information', layout: 'grid2', fields: ['Drill ID','Area & Location','Number of Participants','Date','Time'] },
         { title: 'Emergency Situation', fields: ['Emergency Situation'] },
         { title: 'Scenario', fields: ['Scenario Description'] },
-        { title: 'Response Timeline', fields: ['Time of Declaration','First Responder Response Time','Alarm Sounded','Assembled at Point','Ambulance/Medical Called','Finish Time','Total Time Elapsed','Previous Total Time'] },
+        { title: 'Response Timeline', layout: 'grid2', fields: ['Time of Declaration','First Responder Response Time','Alarm Sounded','Assembled at Point','Ambulance/Medical Called','Finish Time','Total Time Elapsed','Previous Total Time'] },
         { title: 'Production Lines and Finish Goods Pallets Situation', fields: ['Production Lines Affected'] },
         { title: 'Deficiency Observed During the Exercise', fields: ['Deficiency Observed'] },
         { title: 'Action Recommended for Improvement', fields: ['Corrective Actions'] },
@@ -553,16 +584,43 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     function renderField(f, fi){
       var v = (initialValues && initialValues[f] !== undefined) ? initialValues[f] : '';
       var vEsc = String(v).replace(/"/g,'&quot;');
+      // Rev.5 — the real form shows Emergency Situation as a 7-box
+      // checkbox grid and each Yes/No field as a Yes/No row, not a
+      // generic dropdown. Both still save through the exact same
+      // data-field mechanism as every other field (see the fixed
+      // radio/checkbox collection in the Save handler below) — only
+      // the widget changes, matching the print layout exactly.
+      if (selFields[f] === SCENARIOS){
+        var esHtml = SCENARIOS.map(function(s){
+          var checked = (s === v) ? ' checked' : '';
+          return '<label class="md-es-box"><input type="radio" name="md-field-emergency-situation" value="'+String(s).replace(/"/g,'&quot;')+'" data-field="'+f+'"'+checked+'><span>'+String(s).replace(/</g,'&lt;')+'</span></label>';
+        }).join('');
+        return '<div class="md-field"><label>'+f+'</label><div class="md-es-grid">'+esHtml+'</div></div>';
+      }
+      if (selFields[f] === YESNO){
+        var name = 'md-field-' + f.replace(/[^a-z0-9]/gi,'-').toLowerCase();
+        var val = String(v||'').trim().toLowerCase();
+        return '<div class="md-field"><label>'+f+'</label><div class="md-yn-row">' +
+          '<label class="md-yn-opt"><input type="radio" name="'+name+'" value="Yes" data-field="'+f+'"'+(val==='yes'?' checked':'')+'><span>Yes</span></label>' +
+          '<label class="md-yn-opt"><input type="radio" name="'+name+'" value="No" data-field="'+f+'"'+(val==='no'?' checked':'')+'><span>No</span></label>' +
+        '</div></div>';
+      }
       if (selFields[f]){
         var optsHtml = '<option value=""></option>' + selFields[f].map(function(o){
           return '<option value="'+String(o).replace(/"/g,'&quot;')+'"'+(o===v?' selected':'')+'>'+o+'</option>';
         }).join('');
         return '<div class="md-field"><label>'+f+'</label><select data-field="'+f+'">'+optsHtml+'</select></div>';
       }
+      if (f === 'Photos'){
+        return '<div class="md-field"><label>Photos — per-photo log</label>' +
+          '<div id="md-photo-entries"></div>' +
+          '<button type="button" class="md-btn" id="md-photo-add-entry">+ Add Photo Entry</button>' +
+          '<span class="md-hint">One entry per photo you will upload via the 📷 Photos button, in the order they happened — Step 1, Step 2, and so on. Date and time are prefilled with now; change them if the photo was taken earlier.</span>' +
+        '</div>';
+      }
       if (taFields.indexOf(f) > -1){
         var hint = '';
         if (f === 'Corrective Actions') hint = '<span class="md-hint">One per line: Recommendation | Responsibility | Date</span>';
-        if (f === 'Photos') hint = '<span class="md-hint">One per line: Date | Time | Location | Description (actual image files go via the 📷 Photos button)</span>';
         return '<div class="md-field"><label>'+f+'</label><textarea data-field="'+f+'">'+String(v).replace(/</g,'&lt;')+'</textarea>'+hint+'</div>';
       }
       var isDateField = /date$/i.test(f.trim());
@@ -573,11 +631,16 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // Sectioned layout when the table config provides one (matches
     // the paper form's own flow); falls back to one flat list of
     // fields otherwise, so this still works for any future table that
-    // doesn't define modalSections.
+    // doesn't define modalSections. A section marked layout:'grid2'
+    // lays its fields out two-to-a-row, matching the slip's own boxed
+    // header/timeline rows instead of one field stacked per line.
     var fieldsHtml;
+    var hasPhotosField = (taFields.indexOf('Photos') > -1) || fields.indexOf('Photos') > -1;
     if (cfg.modalSections){
       fieldsHtml = cfg.modalSections.map(function(sec){
-        return '<div class="md-modal-sec">'+sec.title+'</div>' + sec.fields.map(renderField).join('');
+        var inner = sec.fields.map(renderField).join('');
+        if (sec.layout === 'grid2') inner = '<div class="md-modal-sec-grid">'+inner+'</div>';
+        return '<div class="md-modal-sec">'+sec.title+'</div>' + inner;
       }).join('');
     } else {
       fieldsHtml = fields.map(renderField).join('');
@@ -592,9 +655,83 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     document.getElementById('md-modal-cancel').onclick = function(){ root.innerHTML=''; };
     document.getElementById('md-modal-bg').onclick = function(e){ if(e.target.id==='md-modal-bg') root.innerHTML=''; };
 
+    // ── Per-photo entry editor (Rev.5) — replaces hand-typing
+    // "Date|Time|Location|Description" lines into a bare textarea with
+    // a proper repeatable row editor. Still stored as the exact same
+    // pipe-delimited lines under the hood, in the Photos column, so
+    // the print template (parsePhotoLines) and any existing data need
+    // no changes at all. ─────────────────────────────────────────────
+    var photoEntries = hasPhotosField ? parseAllPhotoLines(initialValues && initialValues['Photos']) : [];
+    function pad2(n){ return (n<10?'0':'')+n; }
+    function nowDateStr(){ return new Date().toISOString().slice(0,10); }
+    function nowTimeStr(){ var d=new Date(); return pad2(d.getHours())+':'+pad2(d.getMinutes()); }
+    function renderPhotoEntries(){
+      var el = root.querySelector('#md-photo-entries');
+      if (!el) return;
+      if (!photoEntries.length){
+        el.innerHTML = '<div style="font-size:10.5px;color:var(--mdw-text-dim);padding:6px 0">No photo entries yet — add one below for each photo you will upload.</div>';
+        return;
+      }
+      var locOpts = getPhotoLocationSuggestions();
+      var dlHtml = locOpts.length ? ('<datalist id="md-photo-loc-dl">' + locOpts.map(function(o){ return '<option value="'+String(o).replace(/"/g,'&quot;')+'">'; }).join('') + '</datalist>') : '';
+      el.innerHTML = dlHtml + photoEntries.map(function(p, i){
+        return '<div class="md-photo-entry">' +
+          '<div class="md-photo-entry-hdr"><span>Step '+(i+1)+'</span><span class="md-photo-entry-move">' +
+            (i>0 ? '<button type="button" class="md-btn md-photo-mv" data-dir="up" data-idx="'+i+'" title="Move up">↑</button>' : '') +
+            (i<photoEntries.length-1 ? '<button type="button" class="md-btn md-photo-mv" data-dir="down" data-idx="'+i+'" title="Move down">↓</button>' : '') +
+            '<button type="button" class="md-btn md-photo-rm" data-idx="'+i+'" title="Remove">✕</button>' +
+          '</span></div>' +
+          '<div class="md-photo-entry-grid">' +
+            '<div class="md-field"><label>Date</label><input type="date" class="md-photo-f" data-idx="'+i+'" data-k="date" value="'+String(p.date||'').replace(/"/g,'&quot;')+'"></div>' +
+            '<div class="md-field"><label>Time</label><input type="time" class="md-photo-f" data-idx="'+i+'" data-k="time" value="'+String(p.time||'').replace(/"/g,'&quot;')+'"></div>' +
+            '<div class="md-field"><label>Location</label><input type="text" class="md-photo-f" data-idx="'+i+'" data-k="loc" list="md-photo-loc-dl" value="'+String(p.loc||'').replace(/"/g,'&quot;')+'"></div>' +
+          '</div>' +
+          '<div class="md-field"><label>Event Description</label><textarea class="md-photo-f" data-idx="'+i+'" data-k="desc" style="min-height:36px">'+String(p.desc||'').replace(/</g,'&lt;')+'</textarea></div>' +
+        '</div>';
+      }).join('');
+      el.querySelectorAll('.md-photo-f').forEach(function(inp){
+        inp.addEventListener('input', function(){
+          var idx = parseInt(inp.getAttribute('data-idx'),10), k = inp.getAttribute('data-k');
+          if (photoEntries[idx]) photoEntries[idx][k] = inp.value;
+        });
+      });
+      el.querySelectorAll('.md-photo-rm').forEach(function(btn){
+        btn.addEventListener('click', function(){
+          photoEntries.splice(parseInt(btn.getAttribute('data-idx'),10), 1);
+          renderPhotoEntries();
+        });
+      });
+      el.querySelectorAll('.md-photo-mv').forEach(function(btn){
+        btn.addEventListener('click', function(){
+          var idx = parseInt(btn.getAttribute('data-idx'),10);
+          var swapWith = btn.getAttribute('data-dir') === 'up' ? idx-1 : idx+1;
+          if (swapWith<0 || swapWith>=photoEntries.length) return;
+          var tmp = photoEntries[idx]; photoEntries[idx] = photoEntries[swapWith]; photoEntries[swapWith] = tmp;
+          renderPhotoEntries();
+        });
+      });
+    }
+    if (hasPhotosField){
+      renderPhotoEntries();
+      var addBtn = root.querySelector('#md-photo-add-entry');
+      if (addBtn) addBtn.addEventListener('click', function(){
+        photoEntries.push({ date: nowDateStr(), time: nowTimeStr(), loc:'', desc:'' });
+        renderPhotoEntries();
+      });
+    }
+
     document.getElementById('md-modal-save').onclick = function(){
       var values = {};
-      root.querySelectorAll('[data-field]').forEach(function(inp){ values[inp.getAttribute('data-field')] = inp.value.trim(); });
+      root.querySelectorAll('[data-field]').forEach(function(inp){
+        // Rev.5 fix: Emergency Situation and the Yes/No fields are now
+        // radio groups, several inputs sharing one data-field name —
+        // only the CHECKED one should contribute a value, otherwise
+        // the last radio in DOM order always wins regardless of which
+        // one the user picked.
+        if ((inp.type === 'radio' || inp.type === 'checkbox') && !inp.checked) return;
+        values[inp.getAttribute('data-field')] = (inp.value||'').trim();
+      });
+      if (hasPhotosField) values['Photos'] = serializePhotoEntries(photoEntries);
       var saveBtn = document.getElementById('md-modal-save');
       saveBtn.disabled = true;
       window._mdReenableModalSave = function(){ if (saveBtn) saveBtn.disabled = false; };
@@ -725,14 +862,50 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }
     return rows;
   }
-  // Parses "Date | Time | Location | Description" lines into up to 4
-  // photo blocks matching the form's own Photo #1–#4 layout.
-  function parsePhotoLines(text){
+  // Parses every "Date | Time | Location | Description" line — the
+  // full per-photo log, used by the Rev.5 entry editor (which needs
+  // all of them, not just the first 4) and by the print template
+  // below (which still only shows the physical form's first 4 boxes).
+  function parseAllPhotoLines(text){
     var lines = String(text||'').split('\n').map(function(l){ return l.trim(); }).filter(Boolean);
-    return lines.slice(0,4).map(function(l){
+    return lines.map(function(l){
       var parts = l.split('|').map(function(p){ return p.trim(); });
       return { date: parts[0]||'', time: parts[1]||'', loc: parts[2]||'', desc: parts[3]||'' };
     });
+  }
+  // Parses "Date | Time | Location | Description" lines into up to 4
+  // photo blocks matching the form's own Photo #1–#4 layout.
+  function parsePhotoLines(text){
+    return parseAllPhotoLines(text).slice(0,4);
+  }
+  // Serializes the Rev.5 entry editor's rows back to the exact same
+  // pipe-delimited storage format parseAllPhotoLines reads — so the
+  // Photos column, the print template and any pre-existing data all
+  // keep working unchanged. A row left completely empty (added, then
+  // not filled in) is dropped rather than saved as a blank line.
+  function serializePhotoEntries(entries){
+    return (entries||[]).map(function(p){
+      return [p.date||'', p.time||'', p.loc||'', p.desc||''].join('|');
+    }).filter(function(line){ return line.replace(/\|/g,'').trim() !== ''; }).join('\n');
+  }
+  // Rev.5 — location suggestions for the per-photo entry editor, built
+  // from every Location ever typed across every drill's Photos log
+  // (not just the current record), so people can reuse past wording
+  // ("Furnace 1", "Packaging") instead of retyping it from memory.
+  function getPhotoLocationSuggestions(){
+    var data = _cache['register'];
+    if (!data || !data.headers || !data.rows) return [];
+    var idx = colIdx(data.headers, 'Photos');
+    if (idx < 0) return [];
+    var seen = {}, out = [];
+    data.rows.forEach(function(r){
+      parseAllPhotoLines(r[idx]).forEach(function(p){
+        var loc = String(p.loc||'').trim();
+        if (loc && !seen[loc.toLowerCase()]){ seen[loc.toLowerCase()] = true; out.push(loc); }
+      });
+    });
+    out.sort();
+    return out;
   }
 
   function buildDrillPrintHtml(rec, uploadedFiles){
