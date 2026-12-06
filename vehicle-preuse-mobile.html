@@ -208,6 +208,34 @@
   var _savedCtx = null;
   var _detailRec = null; // Rev.142 (Issam, voice, 2026-12-05) — this page's first Open/detail view
 
+  // Rev.148 (Issam, voice, 2026-12-06) — "the stamp time... it should
+  // be showed on the list" and "sorted by time", now extended to
+  // Vehicle Pre-Use (it lives on its own page, not checklist-mobile.
+  // html, so it missed the earlier round). Builds an unambiguous
+  // 'yyyy-MM-dd HH:mm:ss' string from the device's own local-clock
+  // getters, same fix and same reason as checklist-mobile.html's own
+  // riyadhNowString_() — new Date().toLocaleString() is locale-
+  // ambiguous and can get Sheets-auto-typed under the wrong timezone.
+  function riyadhNowString_(){
+    var d = new Date();
+    function p(n){ return (n<10?'0':'')+n; }
+    return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+  }
+  // Same pair of helpers as checklist-mobile.html's own
+  // stampTimeOnly_()/stampTimeMs_() — pulls the HH:mm (or ms-since-
+  // midnight, for sorting) off a 'Recorded At' stamp. An older record
+  // with none just returns '' / 0, so it shows date-only and sorts by
+  // date alone among its same-day siblings.
+  function stampTimeOnly_(raw){
+    var m = /(\d{1,2}):(\d{2})(?::\d{2})?\s*$/.exec(String(raw||'').trim());
+    return m ? (m[1].length<2?'0'+m[1]:m[1]) + ':' + m[2] : '';
+  }
+  function stampTimeMs_(raw){
+    var m = /(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/.exec(String(raw||'').trim());
+    if (!m) return 0;
+    return (parseInt(m[1],10)*3600 + parseInt(m[2],10)*60 + parseInt(m[3]||'0',10)) * 1000;
+  }
+
   function initForm(){
     _form = { date: todayStr(), time: nowTimeStr(), vehicleType:'', vehicleId:'', driver:_me, inspectedBy:_me, remarks:'' };
     _toggles = {};
@@ -325,6 +353,7 @@
       'Remarks': (document.getElementById('vpi-remarks').value||'').trim(),
       'Overall Result': overallResult,
       'Status': overallResult === 'Unsatisfactory' ? 'Open' : 'Closed',
+      'Recorded At': riyadhNowString_(),
       'Record Status': 'Active'
     };
     ITEMS.forEach(function(q){
@@ -398,7 +427,16 @@
   function activeRows_(){
     return _cache.rows.map(function(r){ return recFromRow(_cache.headers, r); })
       .filter(function(r){ return String(r['Record Status']||'').trim().toLowerCase() !== 'removed'; })
-      .sort(function(a,b){ return dateKey_(b['Date']) - dateKey_(a['Date']); });
+      // Rev.148 — sort by date, then (newest first) by the record's
+      // own 'Recorded At' time-of-day within that date; an older
+      // record with no stamp just contributes 0 and sorts after its
+      // stamped same-day siblings, never ahead of a different, earlier
+      // date.
+      .sort(function(a,b){
+        var ak = dateKey_(a['Date']), bk = dateKey_(b['Date']);
+        if (ak !== bk) return bk - ak;
+        return stampTimeMs_(b['Recorded At']) - stampTimeMs_(a['Recorded At']);
+      });
   }
   function recMatchesQuery_(r, q){
     if (!q) return true;
@@ -421,9 +459,13 @@
         : result === 'Satisfactory' ? '<span class="vpi-badge vpi-badge-ok">Satisfactory</span>' : '';
       var alreadyEsc = r['Action Reference'] && String(r['Action Reference']).trim();
       var idv = String(r[TABLE.idCol]).replace(/'/g,"\\'");
+      // Rev.148 — the recorded time now shows next to the date, same
+      // as checklist-mobile.html's routine lists; older records with
+      // no 'Recorded At' stamp just show the date alone, as before.
+      var stampTime = stampTimeOnly_(r['Recorded At']);
       return '<div class="vpi-list-row">'
         + '<div class="row-top"><span>' + esc(r['Vehicle / Equipment ID / Plate No.']) + '</span>' + badge + '</div>'
-        + '<div class="row-sub">' + esc(r['Date']) + ' · Driver: ' + esc(r['Driver / Operator Name']) + ' · ' + esc(r[TABLE.idCol]) + '</div>'
+        + '<div class="row-sub">' + esc(r['Date']) + (stampTime ? ' ' + esc(stampTime) : '') + ' · Driver: ' + esc(r['Driver / Operator Name']) + ' · ' + esc(r[TABLE.idCol]) + '</div>'
         + (r['Remarks'] ? '<div class="row-sub">Remarks: ' + esc(r['Remarks']) + '</div>' : '')
         + '<div class="vpi-esc-row" style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">'
         + '<button type="button" class="vpi-btn-view" onclick="VPI.viewRecord(' + "'" + idv + "'" + ')">Open</button>'
@@ -498,6 +540,7 @@
         + '<div class="pm-slip-meta-row"><span class="l">Vehicle / Equipment Type</span><span class="v">' + esc(r['Vehicle / Equipment Type']||'') + '</span></div>'
         + '<div class="pm-slip-meta-row"><span class="l">Vehicle / Equipment ID / Plate No.</span><span class="v">' + esc(r['Vehicle / Equipment ID / Plate No.']||'') + '</span></div>'
         + '<div class="pm-slip-meta-row"><span class="l">Driver / Operator Name</span><span class="v">' + esc(r['Driver / Operator Name']||'') + '</span></div>'
+        + '<div class="pm-slip-meta-row"><span class="l">Inspected By</span><span class="v">' + esc(r['Inspected By']||'') + (r['Recorded At'] ? ' — ' + esc(r['Recorded At']) : '') + '</span></div>'
         + '</div>'
       + (itemsHtml ? '<div class="pm-slip-sec"><div class="pm-slip-sec-title">Checklist</div>' + itemsHtml + '</div>' : '')
       + remarksHtml
