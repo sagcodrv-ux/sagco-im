@@ -107,6 +107,15 @@
   html[dir="rtl"] .pm-slip-meta-row{flex-direction:row-reverse}
   html[dir="rtl"] .pm-slip-head .idbox{text-align:left}
   html[dir="rtl"] .pm-slip-row .a, html[dir="rtl"] .pm-slip-meta-row .v{text-align:left}
+  /* Rev.155 (Issam, voice, 2026-12-06) — same optional photo/document
+     attach control as checklist-mobile.html, same classes/markup, so
+     this page's own CSS matches it exactly rather than drifting. */
+  .pm-attach-btn{width:100%; padding:11px; border-radius:9px; border:1px dashed var(--pdw-border-gold); background:transparent; color:var(--pdw-gold-lt); font-size:13px; font-weight:600; cursor:pointer; font-family:inherit}
+  .pm-attach-list{margin-top:8px}
+  .pm-attach-item{display:flex; align-items:center; justify-content:space-between; gap:8px; background:var(--pdw-bg3); border:1px solid var(--pdw-border); border-radius:8px; padding:8px 10px; margin-bottom:6px; font-size:12.5px}
+  .pm-attach-item .nm{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .pm-attach-rm{background:none; border:none; color:var(--pdw-red); font-size:14px; font-weight:700; cursor:pointer; padding:0 4px}
+  .pm-attach-status{font-size:11.5px; color:var(--pdw-text-muted); margin-top:6px}
   @media print{
     body *{visibility:hidden}
     .pm-slip, .pm-slip *{visibility:visible}
@@ -290,6 +299,9 @@
       field_remarks: 'Remarks',
       field_remarks_hint: '— describe any issue marked No',
       remarks_placeholder: 'Describe the issue…',
+      field_attachments: 'Photos / Documents',
+      field_attachments_optional: '(optional)',
+      btn_add_attachment: '+ Add Photo / Document',
       btn_cancel: 'Cancel',
       btn_save: 'Save',
       btn_saving: 'Saving…',
@@ -347,6 +359,9 @@
       field_remarks: 'ملاحظات',
       field_remarks_hint: '— صِف أي مشكلة محددة بـ "لا"',
       remarks_placeholder: 'صِف المشكلة…',
+      field_attachments: 'صور / مستندات',
+      field_attachments_optional: '(اختياري)',
+      btn_add_attachment: '+ إضافة صورة / مستند',
       btn_cancel: 'إلغاء',
       btn_save: 'حفظ',
       btn_saving: 'جارٍ الحفظ…',
@@ -455,6 +470,73 @@
   function initForm(){
     _form = { date: todayStr(), time: nowTimeStr(), vehicleType:'', vehicleId:'', driver:_me, inspectedBy:_me, remarks:'' };
     _toggles = {};
+    _pendingAttachments = [];
+  }
+
+  // Rev.155 (Issam, voice, 2026-12-06 — "it would be better to have the
+  // possibility to take photo on all mobile checklist"): same optional
+  // photo/document attach feature as checklist-mobile.html, same
+  // methodology (Issam's own explicit instruction — reuse the existing
+  // uploadFileToDrive action, no new backend, no new Drive-folder
+  // logic). This page is a single-step form (no step wizard), so the
+  // attach control just sits on the one form screen; files are only
+  // uploaded at Save time, once this record's real new ID exists, so a
+  // form never abandoned leaves an orphan Drive file, and every
+  // uploaded file is tagged with a real, final record ID.
+  var _pendingAttachments = [];
+  function attachItemsHtml_(){
+    return _pendingAttachments.map(function(a, i){
+      return '<div class="pm-attach-item"><span class="nm">📎 ' + esc(a.file.name) + '</span>'
+        + '<button type="button" class="pm-attach-rm" onclick="VPI.removeAttachment(' + i + ')">✕</button></div>';
+    }).join('');
+  }
+  function attachSectionHtml_(){
+    return '<div class="pm-field pm-attach-section">'
+      + '<label>' + esc(t_('field_attachments')) + ' <span style="font-weight:400;color:var(--pdw-text-muted)">' + esc(t_('field_attachments_optional')) + '</span></label>'
+      + '<input type="file" id="pm-attach-input" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" multiple style="display:none">'
+      + '<button type="button" class="pm-attach-btn" onclick="document.getElementById(\'pm-attach-input\').click()">' + esc(t_('btn_add_attachment')) + '</button>'
+      + '<div id="pm-attach-list" class="pm-attach-list">' + attachItemsHtml_() + '</div>'
+      + '<div id="pm-attach-status" class="pm-attach-status"></div>'
+      + '</div>';
+  }
+  function wireAttachEvents_(){
+    var input = document.getElementById('pm-attach-input');
+    if (!input) return;
+    input.addEventListener('change', function(){
+      Array.prototype.forEach.call(input.files, function(f){ _pendingAttachments.push({file: f}); });
+      input.value = '';
+      var list = document.getElementById('pm-attach-list');
+      if (list) list.innerHTML = attachItemsHtml_();
+    });
+  }
+  function readFileAsDataURL_(file){
+    return new Promise(function(resolve, reject){
+      var reader = new FileReader();
+      reader.onload = function(ev){ resolve(ev.target.result); };
+      reader.onerror = function(){ reject(new Error('read failed')); };
+      reader.readAsDataURL(file);
+    });
+  }
+  function uploadPendingAttachments_(docId){
+    if (!_pendingAttachments.length) return Promise.resolve('');
+    var files = _pendingAttachments.slice();
+    var results = [];
+    var statusEl = document.getElementById('pm-attach-status');
+    function uploadNext(i){
+      if (i >= files.length) return Promise.resolve(results.join('\n'));
+      if (statusEl) statusEl.textContent = 'Uploading ' + (i+1) + ' of ' + files.length + '…';
+      var f = files[i].file;
+      return readFileAsDataURL_(f).then(function(dataUrl){
+        return postJSON('uploadFileToDrive', {}, {
+          docId: docId, fileName: f.name, mimeType: f.type || 'application/octet-stream',
+          base64Data: dataUrl, uploadedBy: _me || 'unknown', attachmentType: TABLE.tabKey
+        });
+      }).then(function(res){
+        if (res && res.ok && res.webViewLink) results.push(f.name + '|' + res.webViewLink);
+        return uploadNext(i+1);
+      }).catch(function(){ return uploadNext(i+1); });
+    }
+    return uploadNext(0);
   }
 
   /* ── Automatic live result (any "No" -> issue) ───────────────────── */
@@ -516,6 +598,8 @@
     html += '<div class="pm-field"><label>' + esc(t_('field_remarks')) + ' <span style="font-weight:400;color:var(--pdw-text-muted)">' + esc(t_('field_remarks_hint')) + '</span></label>'
       + '<textarea id="vpi-remarks" rows="3" placeholder="' + esc(t_('remarks_placeholder')) + '"></textarea></div>';
 
+    html += attachSectionHtml_();
+
     html += '<div class="pm-err" id="vpi-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="window.location.href=RETURN_URL">' + esc(t_('btn_cancel')) + '</button>'
       + '<button type="button" class="pm-btn-next" onclick="VPI.save()">' + esc(t_('btn_save')) + '</button></div>';
@@ -537,6 +621,7 @@
     document.getElementById('vpi-inspectedby').oninput = function(){ _form.inspectedBy = this.value; };
     document.getElementById('vpi-remarks').oninput = function(){ _form.remarks = this.value; };
     var remEl = document.getElementById('vpi-remarks'); if (remEl) remEl.value = _form.remarks || '';
+    wireAttachEvents_();
   }
 
   function setToggle(q, val){ _toggles[q] = val; renderForm(); }
@@ -579,8 +664,17 @@
     });
 
     var btn = event.target; btn.disabled = true; btn.textContent = t_('btn_saving');
+    // Rev.155 — upload any pending photos/documents first, now that rid
+    // (this record's own, final ID) exists, then fold the resulting
+    // links into 'Attachments' before the normal write — same ordering
+    // as checklist-mobile.html's own saveCreate(), so no Drive file is
+    // ever uploaded under a form that doesn't go on to save.
+    uploadPendingAttachments_(rid).then(function(attachStr){
+    if (attachStr) values['Attachments'] = attachStr;
+    btn.textContent = t_('btn_saving');
     postJSON('write', {tab: TABLE.tabKey}, [values]).then(function(res){
       if (res && res.status === 'error'){ errEl.textContent = t_('err_save_failed_prefix') + (res.message||t_('err_save_failed_unknown')); errEl.style.display='block'; btn.disabled=false; btn.textContent=t_('btn_save'); return; }
+      _pendingAttachments = [];
       _savedMsg = rid + t_('saved_suffix') + _form.vehicleId.trim() + '.';
       _savedCtx = overallResult === 'Unsatisfactory' ? {
         inspectionId: rid,
@@ -599,6 +693,12 @@
       render();
       if (alsoEscalate && _savedCtx) escalateSaved();
     }).catch(function(){ errEl.textContent = t_('err_no_connection'); errEl.style.display='block'; btn.disabled=false; btn.textContent=t_('btn_save'); });
+    }).catch(function(){
+      // uploadPendingAttachments_() itself never rejects (every path
+      // resolves, even on a failed individual upload) — this only
+      // guards the unexpected.
+      errEl.textContent = t_('err_no_connection'); errEl.style.display='block'; btn.disabled=false; btn.textContent=t_('btn_save');
+    });
   }
 
   function renderSaved(){
@@ -755,6 +855,19 @@
     var resultHtml = result ? '<div class="pm-slip-result ' + (result === 'Satisfactory' ? 'ok' : 'no') + '">' + esc(t_('slip_overall_result')) + esc(resultLabel_(result)) + '</div>' : '';
     var remarksVal = r['Remarks'];
     var remarksHtml = remarksVal ? '<div class="pm-slip-sec"><div class="pm-slip-sec-title">' + esc(t_('field_remarks')) + '</div><div style="font-size:12.5px;white-space:pre-wrap">' + esc(remarksVal) + '</div></div>' : '';
+    // Rev.155 — optional photo/document attachments, stored as
+    // "name|link" lines in the record's own 'Attachments' column, same
+    // shape and rendering as checklist-mobile.html's own slip.
+    var attachVal = r['Attachments'];
+    var attachHtml = (attachVal && String(attachVal).trim())
+      ? '<div class="pm-slip-sec no-print"><div class="pm-slip-sec-title">' + esc(t_('field_attachments')) + '</div>'
+        + String(attachVal).split('\n').filter(function(l){ return l.trim(); }).map(function(line){
+            var parts = line.split('|');
+            var nm = parts[0] || 'Attachment', url = parts[1] || '#';
+            return '<div style="font-size:12.5px;margin-bottom:4px"><a href="' + esc(url) + '" target="_blank" rel="noopener" style="color:var(--pdw-gold-lt)">📎 ' + esc(nm) + '</a></div>';
+          }).join('')
+        + '</div>'
+      : '';
     var actionRef = r['Action Reference'];
     return '<div class="pm-slip">'
       + '<div class="pm-slip-head"><div><div class="co">' + esc(t_('slip_company')) + '</div><div class="sub">' + esc(t_('header_title')) + '</div></div>'
@@ -767,6 +880,7 @@
         + '</div>'
       + (itemsHtml ? '<div class="pm-slip-sec"><div class="pm-slip-sec-title">' + esc(t_('section_checklist')) + '</div>' + itemsHtml + '</div>' : '')
       + remarksHtml
+      + attachHtml
       + resultHtml
       + (actionRef ? '<div class="pm-slip-meta-row"><span class="l">' + esc(t_('slip_action_reference')) + '</span><span class="v">' + esc(actionRef) + '</span></div>' : '')
       + '</div>';
@@ -787,7 +901,13 @@
     if (_view === 'detail') return renderDetail();
   }
 
-  window.VPI = { setToggle: setToggle, save: save, newEntry: newEntry, escalateSaved: escalateSaved, escalateRecord: escalateRecord, onSearch: onSearch_, viewRecord: viewRecord, backToList: backToList, setLang: setLang };
+  window.VPI = { setToggle: setToggle, save: save, newEntry: newEntry, escalateSaved: escalateSaved, escalateRecord: escalateRecord, onSearch: onSearch_, viewRecord: viewRecord, backToList: backToList, setLang: setLang,
+    removeAttachment: function(i){
+      _pendingAttachments.splice(i, 1);
+      var list = document.getElementById('pm-attach-list');
+      if (list) list.innerHTML = attachItemsHtml_();
+    }
+  };
 
   function blockPage(){
     // No language toggle here (unlike the other views) — this page is

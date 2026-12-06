@@ -92,6 +92,15 @@
   .pm-slip-actions{display:flex; gap:8px; margin-bottom:12px}
   .pm-slip-actions button{flex:1; padding:11px; border-radius:8px; border:none; font-size:13px; font-weight:700; font-family:inherit; cursor:pointer}
   .pm-slip-print-btn{background:var(--pdw-bg3); color:var(--pdw-text); border:1px solid var(--pdw-border) !important}
+  /* Rev.155 (Issam, voice, 2026-12-06) — same optional photo/document
+     attach control as checklist-mobile.html/vehicle-preuse-mobile.html,
+     same classes/markup. */
+  .pm-attach-btn{width:100%; padding:11px; border-radius:9px; border:1px dashed var(--pdw-border-gold); background:transparent; color:var(--pdw-gold-lt); font-size:13px; font-weight:600; cursor:pointer; font-family:inherit}
+  .pm-attach-list{margin-top:8px}
+  .pm-attach-item{display:flex; align-items:center; justify-content:space-between; gap:8px; background:var(--pdw-bg3); border:1px solid var(--pdw-border); border-radius:8px; padding:8px 10px; margin-bottom:6px; font-size:12.5px}
+  .pm-attach-item .nm{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .pm-attach-rm{background:none; border:none; color:var(--pdw-red); font-size:14px; font-weight:700; cursor:pointer; padding:0 4px}
+  .pm-attach-status{font-size:11.5px; color:var(--pdw-text-muted); margin-top:6px}
   @media print{
     body *{visibility:hidden}
     .pm-slip, .pm-slip *{visibility:visible}
@@ -260,6 +269,71 @@
   function initForm(){
     _form = { date: todayStr(), shift:'A', location:'', attendant:_me, accident:'', other:'' };
     _toggles = {};
+    _pendingAttachments = [];
+  }
+
+  // Rev.155 (Issam, voice, 2026-12-06 — "it would be better to have the
+  // possibility to take photo on all mobile checklist"): same optional
+  // photo/document attach feature as checklist-mobile.html/vehicle-
+  // preuse-mobile.html, same methodology (Issam's own explicit
+  // instruction — reuse the existing uploadFileToDrive action, no new
+  // backend, no new Drive-folder logic). This page is a single-step
+  // form, so the attach control sits on the one form screen; files are
+  // only uploaded at Save time, once this record's real new ID exists.
+  var _pendingAttachments = [];
+  function attachItemsHtml_(){
+    return _pendingAttachments.map(function(a, i){
+      return '<div class="pm-attach-item"><span class="nm">📎 ' + esc(a.file.name) + '</span>'
+        + '<button type="button" class="pm-attach-rm" onclick="AIM.removeAttachment(' + i + ')">✕</button></div>';
+    }).join('');
+  }
+  function attachSectionHtml_(){
+    return '<div class="pm-field pm-attach-section">'
+      + '<label>Photos / Documents <span style="font-weight:400;color:var(--pdw-text-muted)">(optional)</span></label>'
+      + '<input type="file" id="pm-attach-input" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" multiple style="display:none">'
+      + '<button type="button" class="pm-attach-btn" onclick="document.getElementById(\'pm-attach-input\').click()">+ Add Photo / Document</button>'
+      + '<div id="pm-attach-list" class="pm-attach-list">' + attachItemsHtml_() + '</div>'
+      + '<div id="pm-attach-status" class="pm-attach-status"></div>'
+      + '</div>';
+  }
+  function wireAttachEvents_(){
+    var input = document.getElementById('pm-attach-input');
+    if (!input) return;
+    input.addEventListener('change', function(){
+      Array.prototype.forEach.call(input.files, function(f){ _pendingAttachments.push({file: f}); });
+      input.value = '';
+      var list = document.getElementById('pm-attach-list');
+      if (list) list.innerHTML = attachItemsHtml_();
+    });
+  }
+  function readFileAsDataURL_(file){
+    return new Promise(function(resolve, reject){
+      var reader = new FileReader();
+      reader.onload = function(ev){ resolve(ev.target.result); };
+      reader.onerror = function(){ reject(new Error('read failed')); };
+      reader.readAsDataURL(file);
+    });
+  }
+  function uploadPendingAttachments_(docId){
+    if (!_pendingAttachments.length) return Promise.resolve('');
+    var files = _pendingAttachments.slice();
+    var results = [];
+    var statusEl = document.getElementById('pm-attach-status');
+    function uploadNext(i){
+      if (i >= files.length) return Promise.resolve(results.join('\n'));
+      if (statusEl) statusEl.textContent = 'Uploading ' + (i+1) + ' of ' + files.length + '…';
+      var f = files[i].file;
+      return readFileAsDataURL_(f).then(function(dataUrl){
+        return postJSON('uploadFileToDrive', {}, {
+          docId: docId, fileName: f.name, mimeType: f.type || 'application/octet-stream',
+          base64Data: dataUrl, uploadedBy: _me || 'unknown', attachmentType: TABLE.tabKey
+        });
+      }).then(function(res){
+        if (res && res.ok && res.webViewLink) results.push(f.name + '|' + res.webViewLink);
+        return uploadNext(i+1);
+      }).catch(function(){ return uploadNext(i+1); });
+    }
+    return uploadNext(0);
   }
 
   /* Rev.136 — automatic live result (any "No" -> issue), same pattern
@@ -338,6 +412,7 @@
       + '<textarea id="aim-accident" rows="3" placeholder="Describe any event…"></textarea></div>';
 
     html += '<div class="pm-field"><label>Other Observations</label><textarea id="aim-other" rows="3"></textarea></div>';
+    html += attachSectionHtml_();
     html += '<div class="pm-err" id="aim-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="AIM.backToList()">Cancel</button>'
       + '<button type="button" class="pm-btn-next" onclick="AIM.save()">Save</button></div>';
@@ -366,6 +441,7 @@
     // restore any already-typed free text that survives a re-render (toggle clicks)
     var accEl = document.getElementById('aim-accident'); if (accEl) accEl.value = _form.accident || '';
     var othEl = document.getElementById('aim-other'); if (othEl) othEl.value = _form.other || '';
+    wireAttachEvents_();
   }
 
   function setShift(s){ _form.shift = s; renderForm(); }
@@ -425,8 +501,16 @@
     });
 
     var btn = event.target; btn.disabled = true; btn.textContent = 'Saving…';
+    // Rev.155 — upload any pending photos/documents first, now that rid
+    // (this record's own, final ID) exists, then fold the resulting
+    // links into 'Attachments' before the normal write — same ordering
+    // as checklist-mobile.html/vehicle-preuse-mobile.html's own saves.
+    uploadPendingAttachments_(rid).then(function(attachStr){
+    if (attachStr) values['Attachments'] = attachStr;
+    btn.textContent = 'Saving…';
     postJSON('write', {tab: TABLE.tabKey}, [values]).then(function(res){
       if (res && res.status === 'error'){ errEl.textContent = 'Save failed: ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; return; }
+      _pendingAttachments = [];
       // Rev.139 — keep the in-memory list in sync so the new record
       // shows up immediately on "Back to list", without a re-fetch.
       _cache.rows.push((_cache.headers.length ? _cache.headers : Object.keys(values)).map(function(h){ return values[h]!==undefined?values[h]:''; }));
@@ -447,6 +531,12 @@
       render();
       if (alsoEscalate && _savedCtx) escalateSaved();
     }).catch(function(){ errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save'; });
+    }).catch(function(){
+      // uploadPendingAttachments_() itself never rejects (every path
+      // resolves, even on a failed individual upload) — this only
+      // guards the unexpected.
+      errEl.textContent = 'Could not save — check your connection.'; errEl.style.display='block'; btn.disabled=false; btn.textContent='Save';
+    });
   }
 
   function renderSaved(){
@@ -629,6 +719,19 @@
         + (otherVal ? '<div style="font-size:12.5px"><b>Other Observations:</b> ' + esc(otherVal) + '</div>' : '')
         + '</div>'
       : '';
+    // Rev.155 — optional photo/document attachments, stored as
+    // "name|link" lines in the record's own 'Attachments' column, same
+    // shape and rendering as the other mobile pages' slips.
+    var attachVal = r['Attachments'];
+    var attachHtml = (attachVal && String(attachVal).trim())
+      ? '<div class="pm-slip-sec no-print"><div class="pm-slip-sec-title">Photos / Documents</div>'
+        + String(attachVal).split('\n').filter(function(l){ return l.trim(); }).map(function(line){
+            var parts = line.split('|');
+            var nm = parts[0] || 'Attachment', url = parts[1] || '#';
+            return '<div style="font-size:12.5px;margin-bottom:4px"><a href="' + esc(url) + '" target="_blank" rel="noopener" style="color:var(--pdw-gold-lt)">📎 ' + esc(nm) + '</a></div>';
+          }).join('')
+        + '</div>'
+      : '';
     var result = r['Overall Result'];
     var resultHtml = result ? '<div class="pm-slip-result ' + (result === 'Satisfactory' ? 'ok' : 'no') + '">Overall Result: ' + esc(result) + '</div>' : '';
     var actionRef = r['Action Reference'];
@@ -645,6 +748,7 @@
         + '</div>'
       + secsHtml
       + findingHtml
+      + attachHtml
       + resultHtml
       + actionHtml
       + '</div>';
@@ -684,7 +788,13 @@
   }
 
   window.AIM = { setShift: setShift, setToggle: setToggle, save: save, newEntry: newEntry, escalateSaved: escalateSaved,
-    viewRecord: viewRecord, backToList: backToList, escalateRecord: escalateRecord, deleteRecord: deleteRecord, onSearch: onSearch_ };
+    viewRecord: viewRecord, backToList: backToList, escalateRecord: escalateRecord, deleteRecord: deleteRecord, onSearch: onSearch_,
+    removeAttachment: function(i){
+      _pendingAttachments.splice(i, 1);
+      var list = document.getElementById('pm-attach-list');
+      if (list) list.innerHTML = attachItemsHtml_();
+    }
+  };
 
   function blockPage(){
     root.innerHTML = '<div style="text-align:center;padding:60px 20px">'
