@@ -63,6 +63,14 @@
   .pm-btn-next{background:var(--pdw-gold); color:#15223f}
   .pm-btn-back{background:var(--pdw-bg2); color:var(--pdw-text); border:1px solid var(--pdw-border) !important}
   .pm-err{font-size:12px; color:var(--pdw-red); margin-top:6px; display:none; white-space:pre-line}
+  /* Rev.153 (Issam, voice, 2026-12-06) — optional photo/document
+     attachments, shown on the last step of every routine checklist. */
+  .pm-attach-btn{width:100%; padding:11px; border-radius:9px; border:1px dashed var(--pdw-border-gold); background:transparent; color:var(--pdw-gold-lt); font-size:13px; font-weight:600; cursor:pointer; font-family:inherit}
+  .pm-attach-list{margin-top:8px}
+  .pm-attach-item{display:flex; align-items:center; justify-content:space-between; gap:8px; background:var(--pdw-bg3); border:1px solid var(--pdw-border); border-radius:8px; padding:8px 10px; margin-bottom:6px; font-size:12.5px}
+  .pm-attach-item .nm{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .pm-attach-rm{background:none; border:none; color:var(--pdw-red); font-size:14px; font-weight:700; cursor:pointer; padding:0 4px}
+  .pm-attach-status{font-size:11.5px; color:var(--pdw-text-muted); margin-top:6px}
   .pm-loading{text-align:center; padding:60px 10px; color:var(--pdw-text-muted); font-size:13px}
   .pm-mini-card{background:var(--pdw-bg3); border:1px solid var(--pdw-border); border-radius:10px; padding:12px; margin-bottom:12px}
   .pm-mini-title{font-size:12px; font-weight:700; color:var(--pdw-gold-lt); margin-bottom:8px}
@@ -937,6 +945,17 @@
   var _crossRefOptions = {}; // field name -> options list, for cfg.selectFromTab (First Aid Kit's Kit ID)
   var _stepIdx = 0;
   var _values = {};
+  // Rev.153 (Issam, voice, 2026-12-06 — "it would be better to have the
+  // possibility to take photo on all mobile checklist... is optional"):
+  // files picked but not yet uploaded. Uploaded only at Save time (see
+  // uploadPendingAttachments_()), once the record's real ID exists, so
+  // an abandoned form never leaves an orphan file in Drive. Reuses the
+  // platform's existing attachment method exactly, per Issam's own
+  // instruction — the same uploadFileToDrive action, same SAGCO IMS
+  // Attachments Drive folder, same ' Attachments' sheet log every other
+  // page already uses (security-hub.html, PTW's method-statement
+  // attachments) — no new backend action.
+  var _pendingAttachments = [];
   // Rev.139 (Issam, voice, 2026-12-05) — "list first" on every routine
   // checklist, same as PTW: the non-PTW-linked, Routine-Checklists-hub
   // types (no cfg.permitField, cfg.returnTo === routine-checklist-
@@ -1611,6 +1630,18 @@
     var remarksHtml = (remarksVal && String(remarksVal).trim())
       ? '<div class="pm-slip-sec"><div class="pm-slip-sec-title">Remarks</div><div style="font-size:12.5px;white-space:pre-wrap">' + esc(remarksVal) + '</div></div>'
       : '';
+    // Rev.153 — optional photo/document attachments, stored as
+    // "name|link" lines in the record's own 'Attachments' column.
+    var attachVal = rec['Attachments'];
+    var attachHtml = (attachVal && String(attachVal).trim())
+      ? '<div class="pm-slip-sec no-print"><div class="pm-slip-sec-title">Photos / Documents</div>'
+        + String(attachVal).split('\n').filter(function(l){ return l.trim(); }).map(function(line){
+            var parts = line.split('|');
+            var nm = parts[0] || 'Attachment', url = parts[1] || '#';
+            return '<div style="font-size:12.5px;margin-bottom:4px"><a href="' + esc(url) + '" target="_blank" rel="noopener" style="color:var(--pdw-gold-lt)">📎 ' + esc(nm) + '</a></div>';
+          }).join('')
+        + '</div>'
+      : '';
     var resultInfo = recordResultInfo_(rec);
     var resultHtml = resultInfo
       ? '<div class="pm-slip-result ' + (resultInfo.ok ? 'ok' : 'no') + '">' + esc(resultField||'Result') + ': ' + esc(resultInfo.text) + '</div>'
@@ -1635,6 +1666,7 @@
       + '<div class="pm-slip-sec"><div class="pm-slip-sec-title">Details</div>' + metaHtml + '</div>'
       + (itemsHtml ? '<div class="pm-slip-sec"><div class="pm-slip-sec-title">Checklist</div>' + itemsHtml + '</div>' : '')
       + remarksHtml
+      + attachHtml
       + resultHtml
       + (personVal || actionHtml ? '<div class="pm-slip-sec">' + (personVal ? '<div class="pm-slip-meta-row"><span class="l">' + esc(cfg.personField||'Inspected By') + '</span><span class="v">' + esc(personVal) + (recordedAt ? ' — ' + esc(recordedAt) : '') + '</span></div>' : '') + actionHtml + '</div>' : '')
       + sigHtml
@@ -1652,6 +1684,7 @@
     _existingChecklistRecordId_ = null;
     _canEditChecklist_ = true;
     _values = {};
+    _pendingAttachments = [];
     _stepIdx = 0;
     _topView = 'form';
     applyPermitAutoFill_();
@@ -2410,6 +2443,74 @@
     var slot = root.querySelector('#pm-escalate-slot');
     if (slot) slot.innerHTML = escalateSlotHtml_();
   }
+  // Rev.153 — optional photo/document attachments. Files are only held
+  // in memory (never uploaded) until Save actually succeeds in minting
+  // a real record ID — see uploadPendingAttachments_() inside
+  // saveCreate(), which is the only place these get sent to Drive.
+  function attachItemsHtml_(){
+    return _pendingAttachments.map(function(a, i){
+      return '<div class="pm-attach-item"><span class="nm">📎 ' + esc(a.file.name) + '</span>'
+        + '<button type="button" class="pm-attach-rm" onclick="CHKM.removeAttachment(' + i + ')">✕</button></div>';
+    }).join('');
+  }
+  function attachSectionHtml_(){
+    return '<div class="pm-field pm-attach-section">'
+      + '<label>Photos / Documents <span style="font-weight:400;color:var(--pdw-text-muted)">(optional)</span></label>'
+      + '<input type="file" id="pm-attach-input" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" multiple style="display:none">'
+      + '<button type="button" class="pm-attach-btn" onclick="document.getElementById(\'pm-attach-input\').click()">+ Add Photo / Document</button>'
+      + '<div id="pm-attach-list" class="pm-attach-list">' + attachItemsHtml_() + '</div>'
+      + '<div id="pm-attach-status" class="pm-attach-status"></div>'
+      + '</div>';
+  }
+  function wireAttachEvents_(){
+    var input = document.getElementById('pm-attach-input');
+    if (!input) return;
+    input.addEventListener('change', function(){
+      Array.prototype.forEach.call(input.files, function(f){ _pendingAttachments.push({file: f}); });
+      input.value = ''; // lets the same file name be picked again later
+      var list = document.getElementById('pm-attach-list');
+      if (list) list.innerHTML = attachItemsHtml_();
+    });
+  }
+  function readFileAsDataURL_(file){
+    return new Promise(function(resolve, reject){
+      var reader = new FileReader();
+      reader.onload = function(ev){ resolve(ev.target.result); };
+      reader.onerror = function(){ reject(new Error('read failed')); };
+      reader.readAsDataURL(file);
+    });
+  }
+  // Uploads every pending file to Drive via the platform's existing
+  // uploadFileToDrive action (same one security-hub.html and PTW's
+  // attachment picker already use — no new backend action), tagged
+  // under this record's own (now-final) ID, and returns a Promise of
+  // the compact "name|link" string to store in the record's own
+  // 'Attachments' column. Resolves to '' with nothing pending. A
+  // failed individual upload is skipped (best-effort) rather than
+  // blocking the checklist save itself — the checklist data matters
+  // more than any one photo.
+  function uploadPendingAttachments_(docId){
+    if (!_pendingAttachments.length) return Promise.resolve('');
+    var files = _pendingAttachments.slice();
+    var results = [];
+    var statusEl = document.getElementById('pm-attach-status');
+    function uploadNext(i){
+      if (i >= files.length) return Promise.resolve(results.join('\n'));
+      if (statusEl) statusEl.textContent = 'Uploading ' + (i+1) + ' of ' + files.length + '…';
+      var f = files[i].file;
+      return readFileAsDataURL_(f).then(function(dataUrl){
+        return postJSON('uploadFileToDrive', {}, {
+          docId: docId, fileName: f.name, mimeType: f.type || 'application/octet-stream',
+          base64Data: dataUrl, uploadedBy: _me || 'unknown', attachmentType: cfg.tabKey
+        });
+      }).then(function(res){
+        if (res && res.ok && res.webViewLink) results.push(f.name + '|' + res.webViewLink);
+        return uploadNext(i+1);
+      }).catch(function(){ return uploadNext(i+1); });
+    }
+    return uploadNext(0);
+  }
+
   function renderStep(){
     var step = cfg.steps[_stepIdx];
     var isLast = isLastStep();
@@ -2428,6 +2529,7 @@
       + '<div class="pm-sec-title">' + esc(step.title) + '</div>'
       + noteHtml
       + bodyHtml
+      + (isLast ? attachSectionHtml_() : '')
       + '<div class="pm-err" id="pm-err"></div>'
       + '<div class="pm-step-nav">'
         + (_stepIdx>0 ? '<button type="button" class="pm-btn-back" onclick="CHKM.backStep()">← Back</button>' : '')
@@ -2444,6 +2546,7 @@
       // updateEscalateSlot_() below, without a full re-render.
       + '<div id="pm-escalate-slot">' + escalateSlotHtml_() + '</div>';
     wireFieldEvents(root);
+    wireAttachEvents_();
     // Rev.112 — only run the fire-watch ticker while its own step and
     // field are actually on screen; leaving the step (Back, or saving)
     // must stop it so it never updates a #pm-fw-status that no longer
@@ -2835,6 +2938,16 @@
       values['Recorded At'] = riyadhNowString_();
     }
     function saveCreate(){
+      // Rev.153 — upload any pending photos/documents first, now that
+      // newId (this record's own, final ID) exists, then fold the
+      // resulting links into 'Attachments' before the normal write/
+      // update call. Uploading up front (rather than after) means a
+      // save never partially succeeds with files the record can't yet
+      // reference.
+      if (_pendingAttachments.length && btn){ btn.disabled = true; btn.textContent = 'Uploading…'; }
+      uploadPendingAttachments_(newId).then(function(attachStr){
+      if (attachStr) values['Attachments'] = attachStr;
+      if (btn){ btn.textContent = 'Saving…'; }
       var action = _existingChecklistRecordId_ ? 'update' : 'write';
       var payload = _existingChecklistRecordId_
         ? {tab: cfg.tabKey, idCol: cfg.idCol, id: _existingChecklistRecordId_}
@@ -2846,6 +2959,7 @@
           if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
           return;
         }
+        _pendingAttachments = [];
         // Rev.119 — the generalized Escalate-to-Action button: once this
         // save succeeds, open the hand-off with the real (new-or-
         // existing) record id before returning, same timing as Hot
@@ -2884,6 +2998,13 @@
         }
         window.location.href = RETURN_URL;
       }).catch(function(){
+        alert('Could not reach the server — check your connection and try again.');
+        if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+      });
+      }).catch(function(){
+        // uploadPendingAttachments_() itself never rejects (every path
+        // resolves, even on a failed individual upload) — this only
+        // guards the unexpected.
         alert('Could not reach the server — check your connection and try again.');
         if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
       });
@@ -2962,9 +3083,15 @@
       _existingChecklistRecordId_ = null;
       _canEditChecklist_ = true;
       _values = {};
+      _pendingAttachments = [];
       _stepIdx = 0;
       applyPermitAutoFill_();
       renderStep();
+    },
+    removeAttachment: function(i){
+      _pendingAttachments.splice(i, 1);
+      var list = document.getElementById('pm-attach-list');
+      if (list) list.innerHTML = attachItemsHtml_();
     }
   };
 
