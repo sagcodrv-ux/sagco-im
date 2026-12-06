@@ -248,6 +248,21 @@
     Rev.12; this mobile page never did until now. */
 
   function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  // Rev.144 (Issam, live phone test, 2026-12-06) — same fix as
+  // checklist-mobile.html's riyadhNowString_: `new Date().toLocaleString()`
+  // is an ambiguous, locale-formatted string that the Apps Script's
+  // riyadhifyValues_()/riyadhLocalStringToDate_() can't recognize, so it
+  // passed through unprotected and Sheets silently reinterpreted it
+  // using the spreadsheet's own Time zone setting (observed: a 9:23 AM
+  // signature showing as 19:23 on the slip). This unambiguous
+  // 'yyyy-MM-dd HH:mm:ss' format matches what that Apps Script function
+  // expects, built from the device's own local clock (same underlying
+  // assumption as before — the device's clock is Riyadh time).
+  function riyadhNowString_(){
+    var d = new Date();
+    function p(n){ return (n<10?'0':'')+n; }
+    return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+  }
   // Rev.142 (Issam, voice, 2026-12-05) — same mobile signature pad as
   // checklist-mobile.html's openSignaturePad_ (same drawn-signature-as-
   // PNG-data-URL contract: canvas.toDataURL('image/png')), copied here
@@ -486,7 +501,7 @@
       + cbNames.map(function(n){ return '<option value="'+esc(n)+'"'+(n===_form.checkedBy?' selected':'')+'>'+esc(n)+'</option>'; }).join('')
       + '</select></div>';
     html += '<div class="pm-field"><label>Sign-off Date</label><input type="date" id="fpm-signdate" value="' + esc(_form.signDate) + '"></div>';
-    html += '<div class="pm-field"><label>Comments (optional)</label><textarea id="fpm-comments" rows="2" placeholder="Any observations…">' + esc(_form.comments) + '</textarea></div>';
+    html += '<div class="pm-field"><label>Comments (required if any item is a deficiency)</label><textarea id="fpm-comments" rows="2" placeholder="Any observations…">' + esc(_form.comments) + '</textarea></div>';
     html += '<div class="pm-err" id="fpm-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FPM.backToScenarioList()">Cancel</button>'
       + '<button type="button" class="pm-btn-next" onclick="FPM.save()">Save</button></div>';
@@ -530,6 +545,16 @@
       grid.values.push([v]);
       if (isDeficient(item, v)){ defCount++; defParts.push('#'+item.id+' ('+item.item+')'); }
     });
+    // Rev.144 (Issam, voice, 2026-12-06) — "if there is any issue, the
+    // remark should be filled": same rule already enforced on every
+    // other routine checklist (Area Inspection, Vehicle Pre-Use, etc.);
+    // Fire Pump was missing it and let a deficient log save with no
+    // Comments at all.
+    if (defCount > 0 && !_form.comments.trim()){
+      errEl.textContent = 'At least one item is a deficiency — please describe it in Comments before saving.';
+      errEl.style.display = 'block';
+      return;
+    }
 
     var logId = nextLogId();
     var values = {
@@ -575,7 +600,7 @@
     // column that isn't there.
     openSignaturePad_('Checked By Signature', 'Sign to confirm this Fire Pump test log', function(dataUrl){
       values['Checked By Signature'] = dataUrl;
-      values['Checked By Signed At'] = new Date().toLocaleString();
+      values['Checked By Signed At'] = riyadhNowString_();
       doWrite();
     }, function(){
       btn.disabled = false; btn.textContent = 'Save';

@@ -1147,6 +1147,28 @@
     tickFireWatch_();
     _fwInterval = setInterval(tickFireWatch_, 1000);
   }
+  // Rev.144 (Issam, live phone test, 2026-12-06 — signature slip showing
+  // "19:04" for a signature actually made at 9:04 AM): `new
+  // Date().toLocaleString()` produces an AMBIGUOUS, locale-formatted
+  // string (e.g. "12/6/2026, 9:04:30 AM"). SAGCO_IMS_AppsScript_
+  // UPDATED.gs's riyadhifyValues_()/riyadhLocalStringToDate_() (Rev.123,
+  // the same fix already applied to every OTHER datetime field in this
+  // app) only recognizes an unambiguous 'yyyy-MM-dd HH:mm[:ss]' string
+  // and converts THAT into a real, timezone-safe Date before it ever
+  // reaches Sheets — anything else is left as plain text, which Sheets
+  // then auto-types into a Date cell using the SPREADSHEET's own (not
+  // necessarily Riyadh) Time zone setting, silently reinterpreting the
+  // wall-clock time. toLocaleString()'s output never matched that
+  // regex, so every signature timestamp slipped through unprotected.
+  // Fix: build the SAME unambiguous format from the device's own local
+  // clock (still assumes the device's clock is itself set to Riyadh
+  // time — unchanged from before, just no longer ALSO mangled by Sheets
+  // on top of that).
+  function riyadhNowString_(){
+    var d = new Date();
+    function p(n){ return (n<10?'0':'')+n; }
+    return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+  }
   // Mobile, touch-friendly version of hot-work.html's own
   // openSignaturePad_ — same drawn-signature-as-PNG-data-URL contract
   // (canvas.toDataURL('image/png')), just styled for a full-screen
@@ -1370,13 +1392,29 @@
     for (var i=0;i<recs.length;i++){ if (String(recs[i][cfg.idCol]) === String(idVal)) return recs[i]; }
     return null;
   }
+  // Rev.144 (Issam, live phone test, 2026-12-06 — Compressed Gas list
+  // showing "11:00" on every single record): the 'Date' field is a
+  // plain HTML date input with no time of day in it at all. Google
+  // Sheets auto-types the bare "yyyy-MM-dd" the client sends into a
+  // Date cell at MIDNIGHT IN THE SPREADSHEET'S OWN Time zone setting
+  // (not necessarily Asia/Riyadh — riyadhifyValues_() only protects
+  // strings that already carry a time of day, Rev.123's own comment
+  // says so explicitly), so the server's readSheet() — which always
+  // re-formats in Asia/Riyadh — sees a non-midnight time-in-Riyadh and
+  // appends it. That appended time is meaningless either way, so the
+  // fix (Issam's own call) is simply to never show it: strip anything
+  // after the first space/T off a 'Date' or 'Month' value before
+  // display, everywhere it's shown.
+  function dateOnly_(v){
+    return String(v||'').replace(/[T ].*$/, '');
+  }
   function routineListRowsHtml_(recs){
     var canDel = canDelete_(_mySession_);
     if (!recs.length) return '<div style="font-size:12px;color:var(--pdw-text-muted);margin:14px 0">' + (_chkListQuery_.trim() ? 'No records match your search.' : 'No records yet.') + '</div>';
     return recs.map(function(rec){
       var info = recordResultInfo_(rec);
       var idVal = rec[cfg.idCol];
-      var dateVal = rec['Date'] || rec['Month'] || '';
+      var dateVal = dateOnly_(rec['Date'] || rec['Month'] || '');
       var badgeHtml = info ? ('<span class="pm-list-badge ' + (info.ok ? 'pm-list-badge-ok' : 'pm-list-badge-no') + '">' + esc(info.text) + '</span>') : '';
       var alreadyEscalated = String(rec['Action Reference']||'').trim();
       var canEscalate = info && !info.ok && TYPE_ESCALATE_MAP_[TYPE] && !alreadyEscalated;
@@ -1437,6 +1475,7 @@
     var metaHtml = metaFields.map(function(f){
       var v = rec[f];
       if (v === undefined || v === null || String(v).trim() === '') return '';
+      if (f === 'Date' || f === 'Month') v = dateOnly_(v);
       return '<div class="pm-slip-meta-row"><span class="l">' + esc(f) + '</span><span class="v">' + esc(v) + '</span></div>';
     }).join('');
     var itemsHtml = '';
@@ -1523,6 +1562,24 @@
     if (!rec) return;
     doEscalateChecklist_(TYPE, idVal, rec);
   }
+  // Rev.144 (Issam, voice, 2026-12-06) — "refresh the list when you
+  // return from the Action form": escalating now redirects THIS SAME
+  // tab to action-register.html (Rev.143's popup-blocking fix), so
+  // coming back is a browser Back, which Chrome usually serves straight
+  // from bfcache — the exact DOM/data snapshot from before the Action
+  // was created, so a freshly-written Action Reference or signature
+  // doesn't show until a manual reload. `pageshow`'s `persisted` flag
+  // is true only on a real bfcache restore (never on first load), so
+  // this only ever re-fetches when it's actually needed.
+  window.addEventListener('pageshow', function(e){
+    if (!e.persisted) return;
+    if (!isRoutineListType_()) return;
+    if (_topView !== 'list' && _topView !== 'detail') return;
+    fetchTab(cfg.tabKey).then(function(data){
+      _tabData = data;
+      backToChecklistList_();
+    });
+  });
   function deleteFromList_(idVal){
     if (!window.confirm('Delete this record? This can be restored by an administrator.')) return;
     postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: idVal}, {'Record Status':'Removed'}).then(function(){
@@ -2571,7 +2628,7 @@
       if (TYPE === 'hotwork_continue' && String(_values['Inspector Name']||'').trim()){
         openSignaturePad_('Inspector Signature', 'Sign to confirm this closure inspection', function(dataUrl){
           updateValues['Inspector Signature'] = dataUrl;
-          updateValues['Inspector Signed At'] = new Date().toLocaleString();
+          updateValues['Inspector Signed At'] = riyadhNowString_();
           saveContinue();
         }, function(){
           if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
@@ -2619,6 +2676,21 @@
         // existing) record id before returning, same timing as Hot
         // Work closure's own existing auto-escalate just below.
         if (_pendingEscalate_){ doEscalateChecklist_(TYPE, values[cfg.idCol], values); }
+        // Rev.144 (Issam, live phone test, 2026-12-06 — Compressed Gas's
+        // Save & Escalate landing back on the list instead of the Action
+        // form, even though it shares this exact code with Fire
+        // Protection and Emergency Readiness, which both DID redirect
+        // correctly): this check used to come AFTER the isRoutineListType_
+        // branch below, so for any requireSignature list-type the
+        // location.href navigation just started above was racing
+        // against this branch's OWN async fetchTab().then() re-render —
+        // whichever won was down to timing, not logic, which is exactly
+        // why the three identical types behaved inconsistently. Checking
+        // this FIRST and returning immediately means nothing on this
+        // page runs after the navigation starts.
+        if (_pendingEscalate_ && (TYPE === 'hotwork' || cfg.requireSignature)){
+          return;
+        }
         // Rev.100 (Issam, voice, 2026-11-23) — mobile never hands the
         // person back to the classic desktop register; every checklist,
         // saved or backed out of, returns to its own card list (the PTW
@@ -2633,13 +2705,6 @@
             _tabData = data;
             backToChecklistList_();
           });
-          return;
-        }
-        // Rev.143 (Issam, voice, 2026-12-06) — Hot Work's escalate hand-
-        // off above now redirects this SAME tab (location.href) instead
-        // of opening a new one; don't immediately overwrite that
-        // navigation with the normal RETURN_URL redirect below.
-        if (_pendingEscalate_ && (TYPE === 'hotwork' || cfg.requireSignature)){
           return;
         }
         window.location.href = RETURN_URL;
@@ -2659,7 +2724,7 @@
     if (TYPE === 'hotwork'){
       openSignaturePad_('Authorized Personnel Signature', 'Sign to confirm this Pre Hot Work checklist', function(dataUrl){
         values['Authorized Personnel Signature'] = dataUrl;
-        values['Authorized Personnel Signed At'] = new Date().toLocaleString();
+        values['Authorized Personnel Signed At'] = riyadhNowString_();
         saveCreate();
       }, function(){
         if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
@@ -2667,7 +2732,7 @@
     } else if (cfg.requireSignature){
       openSignaturePad_(cfg.requireSignature.title, cfg.requireSignature.subtitle, function(dataUrl){
         values[cfg.requireSignature.sigField] = dataUrl;
-        values[cfg.requireSignature.signedAtField] = new Date().toLocaleString();
+        values[cfg.requireSignature.signedAtField] = riyadhNowString_();
         saveCreate();
       }, function(){
         if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
