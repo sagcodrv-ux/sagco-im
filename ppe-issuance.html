@@ -182,6 +182,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     <button class="ppw-btn ppw-btn-add" id="ppw-dept-btn-new" onclick="PPW.openDeptAdd()">+ New Distribution</button>
     <button class="ppw-btn" id="ppw-dept-btn-edit" disabled onclick="PPW.openDeptEditSelected()">Open / Edit</button>
     <button class="ppw-btn" id="ppw-dept-btn-remove" disabled onclick="PPW.removeDeptSelected()">Remove</button>
+    <button class="ppw-btn" id="ppw-dept-btn-slip" disabled onclick="PPW.viewDeptSlipSelected()">📄 View / Print Slip</button>
     <span style="margin-left:auto;font-size:10px;color:var(--ppw-text-dim)" id="ppw-dept-count-sub"></span>
   </div>
   <div class="ppw-table-wrap"><div id="live-table-dept"><div class="empty-state"><strong>Loading…</strong></div></div></div>
@@ -602,6 +603,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     var r = getSelectedDept();
     document.getElementById('ppw-dept-btn-edit').disabled = !r;
     document.getElementById('ppw-dept-btn-remove').disabled = !r || !can('delete');
+    document.getElementById('ppw-dept-btn-slip').disabled = !r;
   }
   function getSelectedDept(){
     if (!_deptCache || !_deptSelected) return null;
@@ -623,8 +625,9 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
         + '<div><label>Qty.</label><input type="number" step="any" id="ppw-d-qty" value="' + ppEsc(existingRec?existingRec['Qty.']:'') + '"></div>'
         + '<div><label>UOM</label><input type="text" id="ppw-d-uom" value="' + ppEsc(existingRec?existingRec['UOM']:'Pair') + '"></div>'
         + '<div><label>Dept.</label><input type="text" id="ppw-d-dept" list="ppw-d-dept-dl" value="' + ppEsc(existingRec?existingRec['Dept.']:'') + '">' + buildDatalist('ppw-d-dept-dl', getDeptSuggestions()) + '</div>'
+        + '<div><label>Issued By <span style="opacity:.6;text-transform:none">(optional)</span></label><input type="text" id="ppw-d-issuedby" value="' + ppEsc(existingRec?existingRec['Issued By']:'') + '"></div>'
       + '</div>'
-      + '<div class="ppw-note">General PPE distribution — this is a log entry only. It does not affect any stock quantity (that is managed in the ERP), except Safety Shoes, which are logged in section 3 instead, by individual. Picking an Item Code from the list fills in its Description and UOM from the store catalogue — you can still edit either afterward.</div>'
+      + '<div class="ppw-note">General PPE distribution — this is a log entry only. It does not affect any stock quantity (that is managed in the ERP), except Safety Shoes, which are logged in section 3 instead, by individual. Picking an Item Code from the list fills in its Description and UOM from the store catalogue — you can still edit either afterward. On Save, a printable slip opens automatically for a new distribution — use "View / Print Slip" to reopen it for any record later.</div>'
       + '<div class="ppw-modal-actions"><button class="ppw-btn" id="ppw-d-cancel">Cancel</button><button class="ppw-btn ppw-btn-add" id="ppw-d-save">Save</button></div>'
     + '</div></div>';
     document.getElementById('ppw-d-cancel').onclick = function(){ root.innerHTML=''; };
@@ -645,7 +648,8 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
       'PPE Type': document.getElementById('ppw-d-type').value.trim(),
       'Qty.': document.getElementById('ppw-d-qty').value,
       'UOM': document.getElementById('ppw-d-uom').value.trim(),
-      'Dept.': document.getElementById('ppw-d-dept').value.trim()
+      'Dept.': document.getElementById('ppw-d-dept').value.trim(),
+      'Issued By': document.getElementById('ppw-d-issuedby').value.trim()
     };
     if (isEdit){
       postJSON('update', {tab: DEPT.tabKey, idCol: DEPT.idCol, id: rid}, values).then(function(res){
@@ -656,9 +660,64 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
       values[STATUS_COL] = 'Active';
       postJSON('write', {tab: DEPT.tabKey}, [values]).then(function(res){
         if (res && res.status==='error'){ alert('Save failed: '+(res.message||'unknown error')); reenable(); return; }
-        root.innerHTML=''; loadAll();
+        root.innerHTML='';
+        // Rev.163 (Issam, voice, 2026-12-06) — "after you save a
+        // distribution... it should be shown as a slip". Opens
+        // automatically right after a NEW distribution is saved (not
+        // on an edit/correction, which isn't a new physical hand-off);
+        // "View / Print Slip" on the toolbar reopens it for any record
+        // at any time afterward.
+        openDeptSlip(values);
+        loadAll();
       }).catch(function(){ alert('Could not save — check your connection.'); reenable(); });
     }
+  }
+
+  /* ── Bulk/Dept distribution slip (Rev.163) ───────────────────────
+     A printable hand-off slip for one distribution: reference number,
+     date, department, item code, description, quantity + unit of
+     measure, MR reference, issued by. Deliberately no signature box
+     (Issam, voice, 2026-12-06: "without the need of the signature of
+     the other side"). Opened in its own tab so printing it never
+     disturbs the live register page underneath. */
+  function deptSlipHtml(rec){
+    var rows = [
+      ['Reference Number', rec['Record ID']],
+      ['Date', rec['Date']],
+      ['Department', rec['Dept.']],
+      ['Item Code', rec['Item Code']],
+      ['Description', rec['PPE Type']],
+      ['Quantity', (rec['Qty.']||'') + (rec['UOM'] ? (' ' + rec['UOM']) : '')],
+      ['MR Reference', rec['MR#']],
+      ['Issued By', rec['Issued By']]
+    ];
+    var rowsHtml = rows.map(function(r){
+      return '<tr><td class="lbl">' + ppEsc(r[0]) + '</td><td class="val">' + ppEsc(r[1] || '—') + '</td></tr>';
+    }).join('');
+    return '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>PPE Distribution Slip — ' + ppEsc(rec['Record ID']) + '</title>'
+      + '<style>'
+      + 'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;max-width:520px;margin:30px auto;color:#1a2a50;padding:0 16px}'
+      + 'h1{font-size:16px;margin:0 0 2px}'
+      + '.sub{font-size:11px;color:#667;margin:0 0 18px}'
+      + 'table{width:100%;border-collapse:collapse;font-size:13px}'
+      + 'td{padding:8px 6px;border-bottom:1px solid #e3e6ee}'
+      + 'td.lbl{color:#667;width:40%;font-weight:600}'
+      + 'td.val{color:#1a2a50}'
+      + '.btnrow{margin-top:22px;text-align:right}'
+      + 'button{font-size:12px;font-weight:700;padding:8px 16px;border-radius:7px;border:1px solid #C9A84C;background:#f5ecd6;color:#7a5c12;cursor:pointer}'
+      + '@media print{.btnrow{display:none}}'
+      + '</style></head><body>'
+      + '<h1>PPE Distribution Slip</h1>'
+      + '<div class="sub">General PPE — bulk / department distribution · SAGCO IMS</div>'
+      + '<table>' + rowsHtml + '</table>'
+      + '<div class="btnrow"><button onclick="window.print()">Print</button></div>'
+      + '</body></html>';
+  }
+  function openDeptSlip(rec){
+    var w = window.open('', '_blank');
+    if (!w){ alert('Pop-up blocked — allow pop-ups for this site to view the slip.'); return; }
+    w.document.write(deptSlipHtml(rec));
+    w.document.close();
   }
 
   /* ── Section 3: Individual issuance log ──────────────────────── */
@@ -726,7 +785,15 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     var r = getSelectedIndiv();
     document.getElementById('ppw-indiv-btn-edit').disabled = !r;
     document.getElementById('ppw-indiv-btn-remove').disabled = !r || !can('delete');
-    document.getElementById('ppw-indiv-btn-escalate').disabled = !r;
+    // Rev.163 (Issam, voice, 2026-12-06) — the button was only ever
+    // disabled by "nothing selected". It stayed clickable even after a
+    // record was already escalated (Action Reference filled in), so a
+    // second click just bounced off the existing double-escalation
+    // alert instead of being visibly greyed out like every other
+    // register's Escalate button (e.g. OH Surveillance). Now matches
+    // that pattern: also disabled once Action Reference is filled.
+    var alreadyEscalated = !!(r && r['Action Reference'] && String(r['Action Reference']).trim());
+    document.getElementById('ppw-indiv-btn-escalate').disabled = !r || alreadyEscalated;
   }
   function getSelectedIndiv(){
     if (!_indivCache || !_indivSelected) return null;
@@ -943,6 +1010,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
         _deptSelected = null; loadAll();
       }).catch(function(){ alert('Could not remove — check your connection.'); });
     },
+    viewDeptSlipSelected: function(){ var r=getSelectedDept(); if(!r) return alert('Select a row first.'); openDeptSlip(r); },
 
     onIndivSearch: function(v){ _indivFilters.search = v; render(); },
     onIndivTypeFilter: function(v){ _indivFilters.type = v; render(); },
