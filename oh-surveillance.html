@@ -182,6 +182,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 
   var _progCache = null, _logCache = null;
   var _progCacheRaw = null, _logCacheRaw = null; /* Rev.158 — unfiltered (Removed rows included), for ID generation only */
+  var _logPendingAttachments = []; /* Rev.159 — round-form Attachments field, reset each time buildLogModal() opens */
   var _progSelected = null, _logSelected = null;
   var _progFilters = { search:'', special:null };
   var _logFilters = { search:'', special:null };
@@ -320,9 +321,32 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     return { completion:completion, outcomeCheck:outcomeCheck, nextDue:nextDue, status:status };
   }
 
+  /* Rev.159 (Issam, voice, 2026-12-06 — "do you think that this column
+     of coverage really we need it... you can do it automatic") —
+     Coverage Status is no longer a manually-picked field (the sheet
+     column/dropdown are gone from the UI); it is computed fresh on
+     every render from the Surveillance Log itself: Covered = the most
+     recently COMPLETED round for this line is not itself late (plain
+     'Completed'); Partial = a round was completed but the next one is
+     now late ('Completed – next due passed'); Not Covered = no round
+     for this line has ever been completed. This also overwrites
+     p['Coverage Status'] in place so every existing consumer below
+     (KPI counts, the Programme table badge, the dashboard badge, the
+     Covered/Partial/Not-Covered filter clicks) keeps working with zero
+     other changes. */
+  function computeCoverage(ref, logRecs){
+    var rounds = logRecs.filter(function(r){ return r['Prog Ref'] === ref; });
+    var completed = rounds.filter(function(r){ return r['Date Completed']; });
+    if (!completed.length) return 'Not Covered';
+    completed.sort(function(a,b){ return String(a['Date Completed']).localeCompare(String(b['Date Completed'])); });
+    var latest = completed[completed.length - 1];
+    return latest['Status'] === 'Completed – next due passed' ? 'Partial' : 'Covered';
+  }
+
   /* ── KPIs + chart ─────────────────────────────────────────────── */
   function render(){
     var progRecs = getProgRecs(), logRecs = getLogRecs();
+    progRecs.forEach(function(p){ p['Coverage Status'] = computeCoverage(p['Prog Ref'], logRecs); });
 
     setTxt('oh-kpi-prog-total', progRecs.length);
     var coveredN = progRecs.filter(function(p){ return p['Coverage Status']==='Covered'; }).length;
@@ -333,7 +357,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     setTxt('oh-kpi-notcovered', notcovN);
 
     setTxt('oh-kpi-rounds', logRecs.length);
-    var overdueN = logRecs.filter(function(r){ return r['Status']==='Overdue' || r['Status']==='Completed – next due passed'; }).length;
+    /* Rev.159 (Issam, voice — "each round should count only once...
+       show it as completed only, put the late warning on the NEXT
+       round that is due") — a 'Completed – next due passed' round
+       used to be counted here AND in "Rounds Completed" below, so one
+       physical round could read as 2 across the two KPIs. It already
+       counts toward Completed (it has a Date Completed); this KPI now
+       only counts rounds that were never done at all (true 'Overdue'). */
+    var overdueN = logRecs.filter(function(r){ return r['Status']==='Overdue'; }).length;
     setTxt('oh-kpi-overdue', overdueN);
     var examinedTotal = logRecs.reduce(function(s,r){ return s + (parseFloat(r['Workers Examined'])||0); }, 0);
     setTxt('oh-kpi-examined', examinedTotal);
@@ -411,12 +442,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     return getProgRecs().map(function(p){ return { ref: p['Prog Ref'], label: p['Prog Ref'] + ' — ' + p['Work Area / Exposure Group'] + ' / ' + p['Surveillance Type'] }; }).filter(function(o){ return o.ref; });
   }
 
-  var COVERAGE_OPTS = ['Covered','Partial','Not Covered'];
   function buildProgModal(existingRec){
     var root = document.getElementById('oh-modal-root');
     var isEdit = !!existingRec;
     var ref = isEdit ? existingRec['Prog Ref'] : nextProgRef(_progCacheRaw);
-    var covOpts = COVERAGE_OPTS.map(function(c){ return '<option value="'+c+'"'+((existingRec&&existingRec['Coverage Status']===c)?' selected':(!existingRec&&c==='Not Covered'?' selected':''))+'>'+c+'</option>'; }).join('');
     var ynOpts = function(val){ return ['Yes','No'].map(function(y){ return '<option value="'+y+'"'+(y===val?' selected':'')+'>'+y+'</option>'; }).join(''); };
     root.innerHTML = '<div class="ohw-modal-bg" id="ohm-bg"><div class="ohw-modal">'
       + '<h3>' + (isEdit?'Edit':'Add') + ' Programme Line — ' + ohEsc(ref) + '</h3>'
@@ -429,8 +458,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + '<div><label>Exit Exam</label><select id="ohm-prog-exit">' + ynOpts(existingRec?existingRec['Exit Exam']:'No') + '</select></div>'
         + '<div><label>Legal / Standard Basis</label><input type="text" id="ohm-prog-legal" value="' + ohEsc(existingRec?existingRec['Legal / Standard Basis']:'ISO 45001 §8.1; M/51; HIRA') + '"></div>'
         + '<div><label>Responsible</label><input type="text" id="ohm-prog-resp" value="' + ohEsc(existingRec?existingRec['Responsible']:'HSSE Manager') + '"></div>'
-        + '<div><label>Coverage Status</label><select id="ohm-prog-cov">' + covOpts + '</select></div>'
       + '</div>'
+      + '<div class="ohw-note">Coverage Status is computed automatically from the Surveillance Log below (Covered / Partial / Not Covered) — it is no longer set by hand here.</div>'
       + '<div class="ohw-field" style="margin-bottom:14px"><label>Evidence on File</label><textarea id="ohm-prog-evid" rows="2" style="width:100%;background:var(--ohw-bg3);border:1px solid var(--ohw-border);color:var(--ohw-text);border-radius:7px;padding:7px 9px;font-size:12px">' + ohEsc(existingRec?existingRec['Evidence on File']:'') + '</textarea></div>'
       + '<div class="ohw-note">Counts and documents only — never type a worker\'s name, ID, or individual medical result into this field.</div>'
       + '<div class="ohw-modal-actions"><button class="ohw-btn" id="ohm-prog-cancel">Cancel</button><button class="ohw-btn ohw-btn-add" id="ohm-prog-save">Save</button></div>'
@@ -453,8 +482,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Exit Exam': document.getElementById('ohm-prog-exit').value,
       'Legal / Standard Basis': document.getElementById('ohm-prog-legal').value.trim(),
       'Responsible': document.getElementById('ohm-prog-resp').value.trim(),
-      'Evidence on File': document.getElementById('ohm-prog-evid').value.trim(),
-      'Coverage Status': document.getElementById('ohm-prog-cov').value
+      'Evidence on File': document.getElementById('ohm-prog-evid').value.trim()
     };
     if (isEdit){
       postJSON('update', {tab: PROG.tabKey, idCol: PROG.idCol, id: ref}, values).then(function(res){
@@ -478,7 +506,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         var hay = ((r['Round ID']||'')+' '+(r['Prog Ref']||'')).toLowerCase();
         if (hay.indexOf(f.search.toLowerCase()) < 0) return false;
       }
-      if (f.special === 'overdue' && !(r['Status']==='Overdue' || r['Status']==='Completed – next due passed')) return false;
+      /* Rev.159 — kept in sync with the "Overdue Rounds" KPI count
+         above (pure 'Overdue' only now), so clicking that card shows
+         exactly the rows it counted. 'Completed – next due passed'
+         rounds still show their own distinct amber badge in the full
+         list and are still escalatable — just not double-booked here. */
+      if (f.special === 'overdue' && r['Status'] !== 'Overdue') return false;
       return true;
     });
   }
@@ -526,10 +559,65 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     return row ? recFromRow(_logCache.headers, row) : null;
   }
 
+  /* Rev.159 (Issam, voice, 2026-12-06 — "we need to add the attachment
+     field in the round... I need it for the photo and report links")
+     — same column convention already used across the shop-floor mobile
+     pages this session: a round's 'Attachments' column holds one
+     "name|driveLink" line per file, and uploads go through the same
+     existing uploadFileToDrive backend action (no new Apps Script
+     route needed). Round ID is already known before the modal opens
+     (nextRoundId() runs first), so new and edited rounds both upload
+     under their own real Round ID right away. */
+  function logAttachItemsHtml_(){
+    return _logPendingAttachments.map(function(a, i){
+      return '<div style="display:flex;align-items:center;gap:8px;font-size:11px;padding:3px 0;color:var(--ohw-text)"><span>📎 ' + ohEsc(a.file.name) + '</span>'
+        + '<button type="button" style="background:none;border:none;color:var(--ohw-red,#E06060);cursor:pointer;font-size:12px" onclick="OHS.removeLogAttachment(' + i + ')">✕</button></div>';
+    }).join('');
+  }
+  function logExistingAttachLinksHtml_(existingRec){
+    if (!existingRec || !existingRec['Attachments']) return '';
+    return String(existingRec['Attachments']).split('\n').filter(function(l){ return l.trim(); }).map(function(line){
+      var parts = line.split('|');
+      var name = parts[0] || 'Attachment', link = parts[1] || '#';
+      return '<div style="font-size:11px;padding:3px 0"><a href="' + ohEsc(link) + '" target="_blank" title="Existing attachment" style="color:var(--ohw-gold,#C9A84C)">📎 ' + ohEsc(name) + '</a></div>';
+    }).join('');
+  }
+  function readLogFileAsDataURL_(file){
+    return new Promise(function(resolve, reject){
+      var reader = new FileReader();
+      reader.onload = function(ev){ resolve(ev.target.result); };
+      reader.onerror = function(){ reject(new Error('read failed')); };
+      reader.readAsDataURL(file);
+    });
+  }
+  function uploadLogAttachments_(roundId){
+    if (!_logPendingAttachments.length) return Promise.resolve('');
+    var files = _logPendingAttachments.slice();
+    var results = [];
+    var statusEl = document.getElementById('ohm-log-attach-status');
+    var me = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
+    var uploadedBy = (me && (me.name || me.username)) || 'unknown';
+    function next(i){
+      if (i >= files.length) return Promise.resolve(results.join('\n'));
+      if (statusEl) statusEl.textContent = 'Uploading ' + (i+1) + ' of ' + files.length + '…';
+      var f = files[i].file;
+      return readLogFileAsDataURL_(f).then(function(dataUrl){
+        return postJSON('uploadFileToDrive', {}, {
+          docId: roundId, fileName: f.name, mimeType: f.type || 'application/octet-stream',
+          base64Data: dataUrl, uploadedBy: uploadedBy, attachmentType: LOG.tabKey
+        });
+      }).then(function(res){
+        if (res && res.ok && res.webViewLink) results.push(f.name + '|' + res.webViewLink);
+        return next(i+1);
+      }).catch(function(){ return next(i+1); });
+    }
+    return next(0);
+  }
   function buildLogModal(existingRec){
     var root = document.getElementById('oh-modal-root');
     var isEdit = !!existingRec;
     var roundId = isEdit ? existingRec['Round ID'] : nextRoundId(_logCacheRaw);
+    _logPendingAttachments = [];
     var progOpts = getProgOptions();
     var selectedRef = existingRec ? existingRec['Prog Ref'] : '';
     var progSelectOpts = '<option value="">-- select programme line --</option>' + progOpts.map(function(o){
@@ -551,14 +639,28 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + '<div><label>Provider Report Ref.</label><input type="text" id="ohm-log-reportref" value="' + ohEsc(existingRec?existingRec['Provider Report Ref']:'') + '"></div>'
       + '</div>'
       + '<div class="ohw-field" style="margin-bottom:14px"><label>Follow-up Action / CAPA Ref.</label><input type="text" id="ohm-log-followup" style="width:100%;background:var(--ohw-bg3);border:1px solid var(--ohw-border);color:var(--ohw-text);border-radius:7px;padding:7px 9px;font-size:12px" value="' + ohEsc(existingRec?existingRec['Follow-up Action / CAPA Ref']:'') + '"></div>'
+      + '<div class="ohw-field" style="margin-bottom:14px"><label>Attachments <span style="font-weight:400;opacity:.7">(doctor\'s report / test result, optional)</span></label>'
+        + '<div id="ohm-log-attach-existing">' + logExistingAttachLinksHtml_(existingRec) + '</div>'
+        + '<input type="file" id="ohm-log-attach-input" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" multiple style="display:none">'
+        + '<button type="button" class="ohw-btn" id="ohm-log-attach-btn">+ Add Photo / Document</button>'
+        + '<div id="ohm-log-attach-list">' + logAttachItemsHtml_() + '</div>'
+        + '<div id="ohm-log-attach-status" style="font-size:10px;color:var(--ohw-text-dim);margin-top:4px"></div>'
+      + '</div>'
       + '<div class="ohw-note">Enter COUNTS only — never a worker\'s name, ID, or individual result. Completion %, Next Due and Status are computed automatically from Workers Required/Examined, Date Completed, and the programme line\'s Frequency.</div>'
       + '<div class="ohw-modal-actions"><button class="ohw-btn" id="ohm-log-cancel">Cancel</button><button class="ohw-btn ohw-btn-add" id="ohm-log-save">Save</button></div>'
     + '</div></div>';
     document.getElementById('ohm-log-cancel').onclick = function(){ root.innerHTML=''; };
     document.getElementById('ohm-bg').onclick = function(e){ if (e.target.id==='ohm-bg') root.innerHTML=''; };
-    document.getElementById('ohm-log-save').onclick = function(){ saveLog(roundId, isEdit); };
+    var existingAttachments = existingRec ? (existingRec['Attachments'] || '') : '';
+    document.getElementById('ohm-log-save').onclick = function(){ saveLog(roundId, isEdit, existingAttachments); };
+    document.getElementById('ohm-log-attach-btn').onclick = function(){ document.getElementById('ohm-log-attach-input').click(); };
+    document.getElementById('ohm-log-attach-input').addEventListener('change', function(e){
+      Array.prototype.forEach.call(e.target.files, function(f){ _logPendingAttachments.push({file: f}); });
+      e.target.value = '';
+      document.getElementById('ohm-log-attach-list').innerHTML = logAttachItemsHtml_();
+    });
   }
-  function saveLog(roundId, isEdit){
+  function saveLog(roundId, isEdit, existingAttachments){
     var root = document.getElementById('oh-modal-root');
     var btn = document.getElementById('ohm-log-save'); btn.disabled = true;
     var reenable = function(){ if (btn) btn.disabled = false; };
@@ -594,18 +696,27 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Follow-up Action / CAPA Ref': document.getElementById('ohm-log-followup').value.trim(),
       'Status': evalResult.status
     };
-    if (isEdit){
-      postJSON('update', {tab: LOG.tabKey, idCol: LOG.idCol, id: roundId}, values).then(function(res){
-        if (res && res.status==='error'){ alert('Save failed: '+(res.message||'unknown error')); reenable(); return; }
-        root.innerHTML=''; loadAll();
-      }).catch(function(){ alert('Could not save — check your connection.'); reenable(); });
-    } else {
-      values[STATUS_COL] = 'Active';
-      postJSON('write', {tab: LOG.tabKey}, [values]).then(function(res){
-        if (res && res.status==='error'){ alert('Save failed: '+(res.message||'unknown error')); reenable(); return; }
-        root.innerHTML=''; loadAll();
-      }).catch(function(){ alert('Could not save — check your connection.'); reenable(); });
-    }
+    /* Rev.159 — upload any newly-picked files first, then merge their
+       "name|link" lines onto whatever Attachments this round already
+       had (edit case), so re-saving a round never drops earlier
+       attachments. Uploads happen before the write/update either way,
+       since roundId is already fixed by the time this modal is open. */
+    uploadLogAttachments_(roundId).then(function(newLines){
+      var merged = [existingAttachments, newLines].filter(function(s){ return s && s.trim(); }).join('\n');
+      if (merged) values['Attachments'] = merged;
+      if (isEdit){
+        postJSON('update', {tab: LOG.tabKey, idCol: LOG.idCol, id: roundId}, values).then(function(res){
+          if (res && res.status==='error'){ alert('Save failed: '+(res.message||'unknown error')); reenable(); return; }
+          root.innerHTML=''; loadAll();
+        }).catch(function(){ alert('Could not save — check your connection.'); reenable(); });
+      } else {
+        values[STATUS_COL] = 'Active';
+        postJSON('write', {tab: LOG.tabKey}, [values]).then(function(res){
+          if (res && res.status==='error'){ alert('Save failed: '+(res.message||'unknown error')); reenable(); return; }
+          root.innerHTML=''; loadAll();
+        }).catch(function(){ alert('Could not save — check your connection.'); reenable(); });
+      }
+    });
   }
 
   /* ── Dashboard — computed only, grouped by Programme line.
@@ -622,7 +733,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var ref = p['Prog Ref'];
       var rounds = logRecs.filter(function(r){ return r['Prog Ref'] === ref; });
       var completed = rounds.filter(function(r){ return r['Date Completed']; });
-      var overdue = rounds.filter(function(r){ return r['Status']==='Overdue' || r['Status']==='Completed – next due passed'; }).length;
+      /* Rev.159 — same one-round-one-bucket fix as the top KPI: a round
+         already counted in `completed` (above) no longer also counts
+         in `overdue`. "Needs attention" (used only for the Due Status
+         badge, not a number) still flags a 'Completed – next due
+         passed' line, since the NEXT round for it really is late. */
+      var overdue = rounds.filter(function(r){ return r['Status']==='Overdue'; }).length;
+      var needsAttention = rounds.some(function(r){ return r['Status']==='Overdue' || r['Status']==='Completed – next due passed'; });
       var required = rounds.reduce(function(s,r){ return s+(parseFloat(r['Workers Required'])||0); },0);
       var examined = rounds.reduce(function(s,r){ return s+(parseFloat(r['Workers Examined'])||0); },0);
       var fit = rounds.reduce(function(s,r){ return s+(parseFloat(r['Fit'])||0); },0);
@@ -633,7 +750,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var sorted = completed.slice().sort(function(a,b){ return String(a['Date Completed']).localeCompare(String(b['Date Completed'])); });
       var last = sorted.length ? sorted[sorted.length-1]['Date Completed'] : '—';
       var lastNext = sorted.length ? sorted[sorted.length-1]['Next Due'] : '';
-      var dueStatus = overdue>0 ? '<span class="badge kc-red">Overdue</span>' : (rounds.length ? '<span class="badge kc-grn">OK</span>' : '<span class="badge kc-amb">No rounds logged</span>');
+      var dueStatus = needsAttention ? '<span class="badge kc-red">Overdue</span>' : (rounds.length ? '<span class="badge kc-grn">OK</span>' : '<span class="badge kc-amb">No rounds logged</span>');
       var cov = p['Coverage Status']==='Covered' ? '<span class="badge kc-grn">Covered</span>' : (p['Coverage Status']==='Partial' ? '<span class="badge kc-amb">Partial</span>' : '<span class="badge kc-red">Not Covered</span>');
       return '<tr>'
         + '<td>' + ohEsc(ref) + '</td>'
@@ -718,6 +835,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       }).catch(function(){ alert('Could not remove — check your connection.'); });
     },
     openLogAdd: function(){ if (can('add')) buildLogModal(null); },
+    removeLogAttachment: function(i){
+      _logPendingAttachments.splice(i, 1);
+      var el = document.getElementById('ohm-log-attach-list');
+      if (el) el.innerHTML = logAttachItemsHtml_();
+    },
     openLogEditSelected: function(){ var r=getSelectedLog(); if(!r) return alert('Select a row first.'); buildLogModal(r); },
     removeLogSelected: function(){
       if (!can('delete')) return;
