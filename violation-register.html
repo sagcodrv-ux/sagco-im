@@ -134,7 +134,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 <div class="kpi-grid">
   <div class="kpi-card kc-nvy"><div class="kpi-lbl">Violations Logged</div><div class="kpi-val" id="viw-kpi-total">—</div><div class="kpi-sub">All time</div></div>
   <div class="kpi-card kc-blue"><div class="kpi-lbl">This Month</div><div class="kpi-val" id="viw-kpi-month">—</div><div class="kpi-sub">Violations logged</div></div>
-  <div class="kpi-card kc-red"><div class="kpi-lbl">High Risk</div><div class="kpi-val" id="viw-kpi-highrisk">—</div><div class="kpi-sub">All time, High Risk category</div></div>
+  <div class="kpi-card kc-red"><div class="kpi-lbl">High Risk</div><div class="kpi-val" id="viw-kpi-highrisk">—</div><div class="kpi-sub">All time, High Risk severity</div></div>
   <div class="kpi-card kc-amb"><div class="kpi-lbl">Repeat Offenders</div><div class="kpi-val" id="viw-kpi-repeat">—</div><div class="kpi-sub">Employees with 2+ violations on file</div></div>
 </div>
 
@@ -143,11 +143,21 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   <input type="text" id="viw-search" placeholder="Search employee / reason / reported by…" oninput="VIW.onSearch(this.value)">
   <select id="viw-cat-filter" onchange="VIW.onCatFilter(this.value)">
     <option value="">All categories</option>
-    <option value="High Risk">High Risk</option>
-    <option value="Forklift">Forklift</option>
-    <option value="Safety">Safety</option>
-    <option value="Behavioral">Behavioral</option>
+    <option value="PPE Non-Compliance">PPE Non-Compliance</option>
+    <option value="Permit to Work / Isolation Breach">Permit to Work / Isolation Breach</option>
+    <option value="Working at Height">Working at Height</option>
+    <option value="Housekeeping &amp; Unsafe Conditions">Housekeeping &amp; Unsafe Conditions</option>
+    <option value="Unsafe Behavior">Unsafe Behavior</option>
+    <option value="Vehicle &amp; Forklift">Vehicle &amp; Forklift</option>
+    <option value="Fire &amp; Emergency">Fire &amp; Emergency</option>
+    <option value="Chemical Handling">Chemical Handling</option>
     <option value="Food Safety">Food Safety</option>
+  </select>
+  <select id="viw-sev-filter" onchange="VIW.onSevFilter(this.value)">
+    <option value="">All severities</option>
+    <option value="High Risk">High Risk</option>
+    <option value="Medium">Medium</option>
+    <option value="Low">Low</option>
   </select>
   <input type="date" id="viw-date-from" onchange="VIW.onDateFrom(this.value)">
   <input type="date" id="viw-date-to" onchange="VIW.onDateTo(this.value)">
@@ -168,19 +178,48 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   var VIOLATION = { tabKey:'hse_violations', idCol:'Violation Ref' };
   var STATUS_COL = 'Record Status';
 
-  /* Category → Reason cascade, and the reprimand escalation matrix,
-     both taken verbatim from HSE_Department.xlsm's own 'Violations'
-     reference sheet. */
+  /* Rev.146 (Issam, voice, 2026-12-06) — replaces the old 5-bucket
+     list ('High Risk','Forklift','Safety','Behavioral','Food Safety')
+     with Issam's own 9-category list, matched option-for-option
+     against checklist-mobile.html's 'violation' CONFIGS entry so a
+     record raised on mobile reads identically here. 'High Risk' is no
+     longer a category — it moves to the new, separate SEVERITY_OPTS
+     below (High Risk/Medium/Low), since any of these 9 can be
+     high-severity.
+     The reasons under each NEW category are regrouped from the same
+     HSE_Department.xlsm 'Violations' reference sheet the old 5-bucket
+     list came from (nothing invented for the categories that already
+     had matching reasons) — except 'Working at Height' and 'Chemical
+     Handling', which are brand new categories with no reasons in that
+     workbook yet; flagged below and to Issam, these two need real
+     reasons from the safety team before they're more than a label to
+     pick. */
   var CATEGORY_REASONS = {
-    'High Risk': [
-      'Smoking inside the plant',
-      'Take anesthetic plants inside production area',
-      'Bypass/remove/disable safety device',
-      'Performing hot work without permit-to-Work',
+    'PPE Non-Compliance': [
+      'Not using PPEs',
       'Not wearing mask during infectious disease pandemic',
       'Not wearing goggles'
     ],
-    'Forklift': [
+    'Permit to Work / Isolation Breach': [
+      'Performing hot work without permit-to-Work',
+      'Bypass/remove/disable safety device'
+    ],
+    'Working at Height': [
+      // Rev.146 — brand new category, not in HSE_Department.xlsm yet;
+      // placeholder reasons only, pending the safety team's own list.
+    ],
+    'Housekeeping & Unsafe Conditions': [
+      'Bad housekeeping',
+      'Blocking pedestrian walkways'
+    ],
+    'Unsafe Behavior': [
+      'Take anesthetic plants inside production area',
+      'Using mobile phone or earphones inside plant',
+      'Sleeping inside the plant',
+      'Not wearing uniform',
+      'Horseplay'
+    ],
+    'Vehicle & Forklift': [
       'Driving forklift with high speed',
       'Carrying people while driving forklift',
       'Driving forklift without wearing seat belt',
@@ -190,17 +229,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Driving forklift without authorization',
       'Not following storage layout'
     ],
-    'Safety': [
-      'Not using PPEs',
-      'Using mobile phone or earphones inside plant',
-      'Bad housekeeping',
-      'Blocking pedestrian walkways',
-      'Sleeping inside the plant'
+    'Fire & Emergency': [
+      'Smoking inside the plant',
+      'Not reporting fire/incident'
     ],
-    'Behavioral': [
-      'Not wearing uniform',
-      'Not reporting fire/incident',
-      'Horseplay'
+    'Chemical Handling': [
+      // Rev.146 — brand new category, not in HSE_Department.xlsm yet;
+      // placeholder reasons only, pending the safety team's own list.
     ],
     'Food Safety': [
       'Eating/drinking in non-designated area',
@@ -212,15 +247,29 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Fix wrong tag on the pallet'
     ]
   };
-  /* Escalation by offense number within a category (1st..5th+), same
-     progression table as the reference sheet. */
+  /* Escalation by offense number within a category (1st..5th+). Kept
+     at the same severity tier the matching old-category reasons used
+     to sit under (e.g. 'Permit to Work / Isolation Breach' absorbed
+     the old High Risk's two most serious reasons, so it keeps High
+     Risk's own ladder) — 'Working at Height' and 'Chemical Handling'
+     are judgement calls (new categories, no history yet) and should be
+     confirmed with the safety team along with their reasons above. */
   var ESCALATION = {
-    'High Risk':   ['Salary Deduction (2 days)', 'Salary Deduction (3 days)', 'Salary Deduction (5 days)', 'HR Action', 'HR Action'],
-    'Forklift':    ['Salary Deduction (2 days)', 'Salary Deduction (3 days)', 'Salary Deduction (5 days)', 'HR Action', 'HR Action'],
-    'Safety':      ['Salary Deduction (10% of the day)', 'Salary Deduction (25% of the day)', 'Salary Deduction (50% of the day)', 'Salary Deduction (1 day)', 'HR Action'],
-    'Behavioral':  ['Warning Letter', 'Salary Deduction (1 day)', 'Salary Deduction (2 days)', 'Salary Deduction (5 days)', 'HR Action'],
-    'Food Safety': ['Warning Letter', 'Salary Deduction (10% of the day)', 'Salary Deduction (50% of the day)', 'Salary Deduction (1 day)', 'HR Action']
+    'PPE Non-Compliance':               ['Salary Deduction (10% of the day)', 'Salary Deduction (25% of the day)', 'Salary Deduction (50% of the day)', 'Salary Deduction (1 day)', 'HR Action'],
+    'Permit to Work / Isolation Breach': ['Salary Deduction (2 days)', 'Salary Deduction (3 days)', 'Salary Deduction (5 days)', 'HR Action', 'HR Action'],
+    'Working at Height':                ['Salary Deduction (2 days)', 'Salary Deduction (3 days)', 'Salary Deduction (5 days)', 'HR Action', 'HR Action'],
+    'Housekeeping & Unsafe Conditions':  ['Salary Deduction (10% of the day)', 'Salary Deduction (25% of the day)', 'Salary Deduction (50% of the day)', 'Salary Deduction (1 day)', 'HR Action'],
+    'Unsafe Behavior':                  ['Warning Letter', 'Salary Deduction (1 day)', 'Salary Deduction (2 days)', 'Salary Deduction (5 days)', 'HR Action'],
+    'Vehicle & Forklift':               ['Salary Deduction (2 days)', 'Salary Deduction (3 days)', 'Salary Deduction (5 days)', 'HR Action', 'HR Action'],
+    'Fire & Emergency':                 ['Salary Deduction (2 days)', 'Salary Deduction (3 days)', 'Salary Deduction (5 days)', 'HR Action', 'HR Action'],
+    'Chemical Handling':                ['Salary Deduction (2 days)', 'Salary Deduction (3 days)', 'Salary Deduction (5 days)', 'HR Action', 'HR Action'],
+    'Food Safety':                      ['Warning Letter', 'Salary Deduction (10% of the day)', 'Salary Deduction (50% of the day)', 'Salary Deduction (1 day)', 'HR Action']
   };
+  // Rev.146 — new Severity field, replacing 'High Risk' as a category:
+  // any of the 9 categories above can be raised at any of these three
+  // levels, matched exactly against checklist-mobile.html's own
+  // segFields['Severity'].
+  var SEVERITY_OPTS = ['High Risk', 'Medium', 'Low'];
   var REPRIMAND_OPTS = [
     'Warning Letter',
     'Salary Deduction (10% of the day)',
@@ -235,7 +284,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   var SIGNED_OPTS = ['Yes', 'No', 'Refused to Sign', 'Employee Left Company'];
 
   var _cache = null, _selected = null, _users = [];
-  var _filters = { search:'', category:'', dateFrom:'', dateTo:'' };
+  var _filters = { search:'', category:'', severity:'', dateFrom:'', dateTo:'' };
   // Rev.30 (Issam, voice, 2026-11-12) — Supervisor and Manager are now
   // picked from the real User Register, not typed free text, so the
   // approval chain has a real email to notify at each step. Same
@@ -353,6 +402,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var f = _filters;
     return allRecs.filter(function(r){
       if (f.category && r['Violation Category'] !== f.category) return false;
+      if (f.severity && r['Severity'] !== f.severity) return false;
       if (f.dateFrom && String(r['Date']||'') < f.dateFrom) return false;
       if (f.dateTo && String(r['Date']||'') > f.dateTo) return false;
       if (f.search){
@@ -371,7 +421,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var thisMonth = new Date().toISOString().slice(0,7);
     setTxt('viw-kpi-total', all.length);
     setTxt('viw-kpi-month', all.filter(function(r){ return String(r['Date']||'').slice(0,7) === thisMonth; }).length);
-    setTxt('viw-kpi-highrisk', all.filter(function(r){ return r['Violation Category'] === 'High Risk'; }).length);
+    // Rev.146 — 'High Risk' moved from Violation Category to the new
+    // Severity field; this KPI now follows it there.
+    setTxt('viw-kpi-highrisk', all.filter(function(r){ return r['Severity'] === 'High Risk'; }).length);
     var byEmp = {};
     all.forEach(function(r){
       var key = String(r['Employee Name']||'').trim().toLowerCase() + '|' + String(r['Card No.']||'').trim().toLowerCase();
@@ -398,7 +450,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       if (!key.trim()) return;
       byEmp[key] = (byEmp[key]||0) + 1;
     });
-    var catCls = { 'High Risk':'kc-red', 'Forklift':'kc-amb', 'Safety':'kc-blue', 'Behavioral':'kc-purple', 'Food Safety':'kc-grn' };
+    // Rev.146 — catCls re-keyed to the 9 new categories ('High Risk'
+    // removed as a category key, now handled by sevCls below instead).
+    var catCls = {
+      'PPE Non-Compliance':'kc-amb', 'Permit to Work / Isolation Breach':'kc-red',
+      'Working at Height':'kc-red', 'Housekeeping & Unsafe Conditions':'kc-blue',
+      'Unsafe Behavior':'kc-purple', 'Vehicle & Forklift':'kc-amb',
+      'Fire & Emergency':'kc-red', 'Chemical Handling':'kc-red', 'Food Safety':'kc-grn'
+    };
+    var sevCls = { 'High Risk':'kc-red', 'Medium':'kc-amb', 'Low':'kc-dim' };
     var rows = recs.slice().sort(function(a,b){ return String(b['Date']) < String(a['Date']) ? -1 : 1; }).map(function(r){
       var sel = _selected === r['Violation Ref'];
       var key = String(r['Employee Name']||'').trim().toLowerCase() + '|' + String(r['Card No.']||'').trim().toLowerCase();
@@ -409,6 +469,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + '<td>' + vEsc(r['Employee Name']) + (isRepeat?' <span style="color:var(--viw-red)">⚠</span>':'') + '</td>'
         + '<td>' + vEsc(r['Department']) + '</td>'
         + '<td><span class="badge ' + (catCls[r['Violation Category']]||'kc-dim') + '">' + vEsc(r['Violation Category']) + '</span></td>'
+        + '<td>' + (r['Severity'] ? '<span class="badge ' + (sevCls[r['Severity']]||'kc-dim') + '">' + vEsc(r['Severity']) + '</span>' : '—') + '</td>'
         + '<td>' + vEsc(r['Reason']) + '</td>'
         + '<td>' + vEsc(r['Type of Reprimand']) + '</td>'
         + '<td>' + vEsc(r['Reported By']) + '</td>'
@@ -417,7 +478,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + '<td>' + approvalStageBadge(r['Approval Stage']) + '</td>'
       + '</tr>';
     }).join('');
-    el.innerHTML = '<table class="viw-tbl"><thead><tr><th>Date</th><th>Employee</th><th>Dept.</th><th>Category</th><th>Reason</th><th>Reprimand</th><th>Reported By</th><th>Signed</th><th>Photo</th><th>Approval</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    el.innerHTML = '<table class="viw-tbl"><thead><tr><th>Date</th><th>Employee</th><th>Dept.</th><th>Category</th><th>Severity</th><th>Reason</th><th>Reprimand</th><th>Reported By</th><th>Signed</th><th>Photo</th><th>Approval</th></tr></thead><tbody>' + rows + '</tbody></table>';
     updateButtons();
   }
   function approvalStageBadge(stage){
@@ -449,6 +510,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var descParts = ['HSE Violation: ' + r['Violation Ref']];
     if (r['Employee Name']) descParts.push('Employee: ' + r['Employee Name']);
     if (r['Violation Category']) descParts.push('Category: ' + r['Violation Category']);
+    if (r['Severity']) descParts.push('Severity: ' + r['Severity']);
     if (r['Reason']) descParts.push('Reason: ' + r['Reason']);
     if (r['Description']) descParts.push('Description: ' + r['Description']);
     var ctx = { entryId: r['Violation Ref'], description: descParts.join('\n'), date: new Date().toISOString().slice(0,10) };
@@ -538,7 +600,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var ref = isEdit ? existingRec['Violation Ref'] : nextRef(_cache);
     var r = existingRec || {};
     var catOpts = Object.keys(CATEGORY_REASONS).map(function(c){
-      return '<option value="'+c+'"'+(r['Violation Category']===c?' selected':'')+'>'+c+'</option>';
+      return '<option value="'+vEsc(c)+'"'+(r['Violation Category']===c?' selected':'')+'>'+vEsc(c)+'</option>';
+    }).join('');
+    var sevOpts = '<option value="">-- select --</option>' + SEVERITY_OPTS.map(function(s){
+      return '<option value="'+vEsc(s)+'"'+(r['Severity']===s?' selected':'')+'>'+vEsc(s)+'</option>';
     }).join('');
     var reprimandOpts = REPRIMAND_OPTS.map(function(o){ return '<option value="'+o+'"'+(r['Type of Reprimand']===o?' selected':'')+'>'+o+'</option>'; }).join('');
     var signedOpts = SIGNED_OPTS.map(function(o){ return '<option value="'+o+'"'+(r['Signed']===o?' selected':'')+'>'+o+'</option>'; }).join('');
@@ -576,8 +641,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + '</div>'
       + '<div class="viw-hdr-grid" style="grid-template-columns:1fr 1fr">'
         + '<div><label>Violation Category</label><select id="viw-category" onchange="VIW.onCategoryChange()">' + catOpts + '</select></div>'
+        + '<div><label>Severity</label><select id="viw-severity">' + sevOpts + '</select></div>'
+      + '</div>'
+      + '<div class="viw-hdr-grid" style="grid-template-columns:1fr 1fr">'
         + pickerFieldHtml('viw-reason-select', 'viw-reason-new', 'Reason',
-            reasonChoicesForCategory(r['Violation Category']||'High Risk'),
+            reasonChoicesForCategory(r['Violation Category']||Object.keys(CATEGORY_REASONS)[0]),
             r['Reason']==='Other' ? (r['Reason Other']||'') : (r['Reason']||''), 'Type new reason')
       + '</div>'
       + '<div id="viw-hist-box"></div>'
@@ -849,6 +917,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Photo File ID': document.getElementById('viw-photo-fileid').value,
       'Photo': document.getElementById('viw-photo-url').value ? 'Yes' : 'No',
       'Violation Category': document.getElementById('viw-category').value,
+      'Severity': document.getElementById('viw-severity').value,
       'Reason': pickerValue('viw-reason-select', 'viw-reason-new'),
       'Reason Other': '',
       'Description': document.getElementById('viw-description').value.trim(),
@@ -860,6 +929,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Remarks': document.getElementById('viw-remarks').value.trim()
     };
     if (!values['Employee Name']){ alert('Employee Name is required.'); reenable(); return; }
+    if (!values['Severity']){ alert('Severity is required.'); reenable(); return; }
     if (isEdit){
       postJSON('update', {tab: VIOLATION.tabKey, idCol: VIOLATION.idCol, id: ref}, values).then(function(res){
         if (res && res.status==='error'){ alert('Save failed: '+(res.message||'unknown error')); reenable(); return; }
@@ -894,6 +964,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     select: function(id){ _selected = (_selected!==null && String(_selected)===String(id)) ? null : id; render(); },
     openAdd: function(){ if (can('add')) buildModal(null); },
     openEditSelected: function(){ var r=getSelected(); if(!r) return alert('Select a row first.'); buildModal(r); },
+    onSevFilter: function(v){ _filters.severity = v; render(); },
     onCategoryChange: onCategoryChange,
     onPickerChange: onPickerChange,
     onPhotoSelected: onPhotoSelected,
