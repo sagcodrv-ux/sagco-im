@@ -117,12 +117,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 </head><body><div class="ctr-dark-wrap">
 <div class="back-row"><a href="proc-c8.html" class="back-link">← L2-IMS-800-P-05</a><a href="oc01-safety.html" class="back-link">← OC-01 Safety &amp; Emergency</a></div>
 <div class="req-text">L4-800-R-03 · ISO 45001 §8.1.4 / ISO 9001 §8.4 — Contractor Master Register (who's on site, scope of work, contract window). TPDD screening (Sheet 29) and SCoC acknowledgement (Sheet 31) are tracked separately and not duplicated here — see those registers for that evidence.</div>
-<div class="flag-text">⚠ The master register below was extended with Contract/Supervisor/Workforce fields rather than rebuilt, so the 11 contractors already in the live sheet are kept; add the new columns to the existing "35 – Contractor Register" tab (see the reference workbook) before the extra fields will save.</div>
+<div class="flag-text">⚠ Rev.161 (Issam, voice, 2026-12-06) — the register only tracks fields SAGCO actually has data for: Supplier No., Name, Department, Designation/Scope, Status, Remarks. Contract Start/End Date, Supervisor Name/Phone and No. of Workers were removed (no such data exists to maintain), and with them the "Contracts Ending ≤30 Days" card.</div>
 
 <div class="sec-banner">CONTRACTOR QUICK STATUS</div>
-<div class="kpi-grid" style="grid-template-columns:repeat(2,1fr);margin-bottom:18px">
+<div class="kpi-grid" style="grid-template-columns:repeat(1,1fr);margin-bottom:18px">
   <div class="kpi-card kc-nvy ctw-clickable" onclick="CTR.conCardClick('total')" title="Click to view the contractor register"><div class="kpi-lbl">Active Contractors</div><div class="kpi-val" id="ct-kpi-con-total">—</div><div class="kpi-sub">Contractor Master Register</div></div>
-  <div class="kpi-card kc-amb ctw-clickable" onclick="CTR.conCardClick('ending')" title="Click to view contracts ending within 30 days"><div class="kpi-lbl">Contracts Ending ≤30 Days</div><div class="kpi-val" id="ct-kpi-ending">—</div><div class="kpi-sub">Contract End Date approaching</div></div>
 </div>
 
 <div class="sec-banner">CONTRACTOR MASTER REGISTER</div>
@@ -156,8 +155,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   var STATUS_COL = 'Record Status';
 
   var _conCache = null;
+  var _conCacheRaw = null; // unfiltered (incl. Removed rows) — used only for Sr.no./Supplier No. generation & uniqueness, mirroring the oh-surveillance.html Rev.158 fix
   var _conSelected = null;
-  var _conFilters = { search:'', special:null };
+  var _conFilters = { search:'' };
 
   function can(perm){ return (typeof IMS_AUTH !== 'undefined') && IMS_AUTH.can(perm); }
   function colIdx(headers, name){
@@ -185,24 +185,25 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     return fetch(SHEETS_URL + '?tab=' + tabKey + '&action=read').then(function(r){ return r.json(); });
   }
 
-  function daysUntil(dateStr){
-    if (!dateStr) return null;
-    var d = new Date(dateStr);
-    if (isNaN(d.getTime())) return null;
-    var today = new Date(); today.setHours(0,0,0,0); d.setHours(0,0,0,0);
-    return Math.round((d - today) / 86400000);
-  }
-
   /* ── Load the Contractor master tab ──────────────────────────── */
   function loadAll(){
     return Promise.all([
       loadTab(CON.tabKey).then(function(data){
         if (data && data.headers && data.rows){
+          // Rev.161 fix: keep an UNFILTERED raw copy (including Removed
+          // rows) before filtering the display cache. Sr.no./Supplier No.
+          // generation and uniqueness must scan every row that ever
+          // existed, or a removed row's number gets handed out again to
+          // a new one — the exact Rev.158 bug, here on the Contractor
+          // Register's Sr.no. and (since it's free-typed) Supplier No.
+          _conCacheRaw = { headers: data.headers, rows: data.rows.slice() };
           var si = colIdx(data.headers, STATUS_COL);
           if (si >= 0) data.rows = data.rows.filter(function(r){ return String(r[si]||'').trim().toLowerCase() !== 'removed'; });
+        } else {
+          _conCacheRaw = data;
         }
         _conCache = data;
-      }).catch(function(){ _conCache = null; })
+      }).catch(function(){ _conCache = null; _conCacheRaw = null; })
     ]).then(render);
   }
 
@@ -213,11 +214,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   /* ── KPIs ─────────────────────────────────────────────────────── */
   function render(){
     var conRecs = getConRecs();
-
-    var endingSoon = conRecs.filter(function(rc){ var d = daysUntil(rc['Contract End Date']); return d !== null && d >= 0 && d <= 30; }).length;
     setTxt('ct-kpi-con-total', conRecs.length);
-    setTxt('ct-kpi-ending', endingSoon);
-
     renderConTable(conRecs);
   }
 
@@ -229,7 +226,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         var hay = ((rc['Name']||'')+' '+(rc['Supplier No.']||rc['Supplier no.']||'')).toLowerCase();
         if (hay.indexOf(f.search.toLowerCase()) < 0) return false;
       }
-      if (f.special === 'ending'){ var d = daysUntil(rc['Contract End Date']); if (!(d !== null && d >= 0 && d <= 30)) return false; }
       return true;
     });
   }
@@ -253,21 +249,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var rows = list.map(function(rc){
       var sid = conField(rc,'Supplier No.');
       var sel = _conSelected === sid;
-      var d = daysUntil(rc['Contract End Date']);
-      var endBadge = d === null ? '—' : (d < 0 ? '<span class="badge kc-red">Ended ' + Math.abs(d) + 'd ago</span>'
-        : (d <= 30 ? '<span class="badge kc-amb">Ends in ' + d + 'd</span>' : '<span class="badge kc-grn">OK</span>'));
       var statusBadge = (rc['Status']||'Active') === 'Active' ? '<span class="badge kc-grn">Active</span>'
         : (rc['Status'] === 'Inactive' ? '<span class="badge kc-amb">Inactive</span>' : '<span class="badge kc-red">Blacklisted</span>');
       return '<tr class="ctw-row' + (sel?' ctw-sel':'') + '" onclick="CTR.selectCon(\'' + ctEsc(sid) + '\')">'
         + '<td>' + ctEsc(sid) + '</td>'
         + '<td>' + ctEsc(rc['Name']) + '</td>'
+        + '<td>' + ctEsc(rc['Department']) + '</td>'
         + '<td>' + ctEsc(rc['Designation']) + '</td>'
-        + '<td>' + ctEsc(rc['Contract End Date']) + ' ' + endBadge + '</td>'
-        + '<td>' + ctEsc(rc['Supervisor Name']) + '</td>'
         + '<td>' + statusBadge + '</td>'
+        + '<td>' + ctEsc(rc['Remarks']) + '</td>'
       + '</tr>';
     }).join('');
-    el.innerHTML = '<table class="ctw-tbl"><thead><tr><th>Supplier No.</th><th>Name</th><th>Designation</th><th>Contract End Date</th><th>Supervisor</th><th>Status</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    el.innerHTML = '<table class="ctw-tbl"><thead><tr><th>Supplier No.</th><th>Name</th><th>Department</th><th>Designation / Scope</th><th>Status</th><th>Remarks</th></tr></thead><tbody>' + rows + '</tbody></table>';
     updateConButtons();
   }
   function updateConButtons(){
@@ -299,11 +292,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + '<div><label>Name</label><input type="text" id="ctm-con-name" value="' + ctEsc(existingRec?existingRec['Name']:'') + '"></div>'
         + '<div><label>Department</label><input type="text" id="ctm-con-dept" value="' + ctEsc(existingRec?(existingRec['Department']||'Contractor'):'Contractor') + '"></div>'
         + '<div><label>Designation / Scope</label><input type="text" id="ctm-con-desig" value="' + ctEsc(existingRec?existingRec['Designation']:'') + '"></div>'
-        + '<div><label>Contract Start Date</label><input type="date" id="ctm-con-start" value="' + ctEsc(existingRec?existingRec['Contract Start Date']:'') + '"></div>'
-        + '<div><label>Contract End Date</label><input type="date" id="ctm-con-end" value="' + ctEsc(existingRec?existingRec['Contract End Date']:'') + '"></div>'
-        + '<div><label>Supervisor Name</label><input type="text" id="ctm-con-sup-name" value="' + ctEsc(existingRec?existingRec['Supervisor Name']:'') + '"></div>'
-        + '<div><label>Supervisor Phone</label><input type="text" id="ctm-con-sup-phone" value="' + ctEsc(existingRec?existingRec['Supervisor Phone']:'') + '"></div>'
-        + '<div><label>No. of Workers</label><input type="number" min="0" id="ctm-con-workers" value="' + ctEsc(existingRec?existingRec['No. of Workers']:'') + '"></div>'
         + '<div><label>Status</label><select id="ctm-con-status">' + statusOpts + '</select></div>'
       + '</div>'
       + '<div class="ctw-field" style="margin-bottom:14px"><label>Remarks</label><textarea id="ctm-con-remarks" rows="2" style="width:100%;background:var(--ctw-bg3);border:1px solid var(--ctw-border);color:var(--ctw-text);border-radius:7px;padding:7px 9px;font-size:12px">' + ctEsc(existingRec?existingRec['Remarks']:'') + '</textarea></div>'
@@ -320,17 +308,24 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var reenable = function(){ if (btn) btn.disabled = false; };
     var supplierNo = document.getElementById('ctm-con-supplier').value.trim();
     if (!supplierNo){ alert('Supplier No. is required.'); reenable(); return; }
+    if (!isEdit){
+      // Rev.161 guard: Supplier No. is free-typed, not auto-generated, so
+      // nothing stopped a duplicate business key from being created
+      // before this fix — which is exactly what produced the two
+      // "C1587" rows (one Removed, one Active) that made Edit silently
+      // patch the wrong row. Check the UNFILTERED cache (Removed rows
+      // included) so a number already used by a removed contractor can't
+      // be reused either.
+      var sIdx = colIdx((_conCacheRaw && _conCacheRaw.headers) || [], 'Supplier No.');
+      var isDup = sIdx >= 0 && _conCacheRaw && _conCacheRaw.rows.some(function(r){ return String(r[sIdx]||'').trim().toLowerCase() === supplierNo.toLowerCase(); });
+      if (isDup){ alert('Supplier No. "' + supplierNo + '" already exists in the register (active or removed). Use Open / Edit to change that contractor, or confirm the correct number with Procurement.'); reenable(); return; }
+    }
     var values = {
-      'Sr.no.': isEdit ? undefined : nextSrNo(_conCache),
+      'Sr.no.': isEdit ? undefined : nextSrNo(_conCacheRaw),
       'Supplier No.': supplierNo,
       'Name': document.getElementById('ctm-con-name').value.trim(),
       'Department': document.getElementById('ctm-con-dept').value.trim() || 'Contractor',
       'Designation': document.getElementById('ctm-con-desig').value.trim(),
-      'Contract Start Date': document.getElementById('ctm-con-start').value,
-      'Contract End Date': document.getElementById('ctm-con-end').value,
-      'Supervisor Name': document.getElementById('ctm-con-sup-name').value.trim(),
-      'Supervisor Phone': document.getElementById('ctm-con-sup-phone').value.trim(),
-      'No. of Workers': document.getElementById('ctm-con-workers').value,
       'Status': document.getElementById('ctm-con-status').value,
       'Remarks': document.getElementById('ctm-con-remarks').value.trim()
     };
@@ -352,10 +347,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   /* ── Public API ───────────────────────────────────────────────── */
   window.CTR = {
     onConSearch: function(v){ _conFilters.search = v; render(); },
-    conCardClick: function(name){
-      _conFilters.special = (name==='total') ? null : name;
-      render();
-    },
+    conCardClick: function(name){ render(); },
     selectCon: function(id){ _conSelected = (_conSelected!==null && String(_conSelected)===String(id)) ? null : id; render(); },
     openConAdd: function(){ if (can('add')) buildConModal(null); },
     openConEditSelected: function(){ var rc=getSelectedCon(); if(!rc) return alert('Select a row first.'); buildConModal(rc); },
