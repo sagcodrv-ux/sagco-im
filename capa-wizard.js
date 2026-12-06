@@ -479,7 +479,7 @@
     if (state.lane === 'ACT') {
       mount.innerHTML = wrapShell(actionFormHtml() + actionFooterHTML());
       bindShellEvents();
-      bindStepEvents(); /* owner-select/manual-toggle bindings — score/evidence listeners no-op, those elements aren't in this form */
+      bindStepEvents(); /* owner-select/manual-toggle AND (Rev.157) evidence-add/remove bindings — only the #cw-score listener is a no-op here, that element isn't in this form */
       wireActionRating_(); /* Rev.121 — live Risk Score/Severity recompute as Likelihood/Consequence are picked */
       var saveBtn = document.getElementById('cw-act-save');
       if (saveBtn) saveBtn.addEventListener('click', onSaveAction);
@@ -611,10 +611,25 @@
       ? '<div class="cw-field" style="margin-top:6px"><label>Progress updates</label></div>'
         + '<div id="cw-act-progress-area"><div class="cw-hint">Loading progress log…</div></div>'
       : '';
+    // Rev.157 (Issam, voice, 2026-12-06 — "the evidence field should
+    // appear from the time of the starting form of the action... the
+    // photo which is existing on the evidence is the photo which is
+    // loaded on the checklist"): this lightweight ACT lane never showed
+    // an Evidence field at all until the Action already had an ID (see
+    // progressHtml above, and renderActionProgressArea's own separate
+    // "Add progress update" evidence file) — so a checklist's forwarded
+    // photo links (applyForwardedEvidence_()) had nowhere to appear on
+    // first raise. Reuses the exact same evidenceFieldHTML() the full
+    // CAPA lane's Step 1 already uses (same 📎 preview links, same "Add
+    // Evidence" upload button for attaching more by hand) rather than
+    // building a second, parallel evidence UI — never locked here, since
+    // an Action's evidence isn't gated behind any approval step the way
+    // a CAPA's Step 1 can be.
     return fromHint
       + ratingFieldHTML()
       + '<div class="cw-field"><label>Action description</label>'
       + '<textarea id="cw-act-desc" placeholder="What needs to be done">' + esc(state.caAction || state.description) + '</textarea></div>'
+      + evidenceFieldHTML(false)
       + ownerFieldHTML(false)
       + '<div class="cw-field"><label>Due date</label>'
       + '<input type="date" id="cw-act-due" value="' + esc(state.caDueDate) + '"></div>'
@@ -2307,9 +2322,21 @@
             notifyAreaInspectionActionCompleted();
             notifyEmergencyReadinessActionCompleted();
             carryOverObservationPhoto(state.capaId, state.sourceObservationCaseId);
-            alert(state.capaId + ' saved.');
-            closeWizard();
-            if (global.reloadLive) reloadLive();
+            /* Rev.157 (Issam, voice, 2026-12-06) — persistAction() (this
+               lightweight ACT lane) never called uploadInitialEvidence()
+               at all before, so a checklist's forwarded photo links
+               (applyForwardedEvidence_(), above) would show in the
+               Evidence field while the form was open but vanish on
+               save, never actually written to the 'Initial Evidence'
+               column. Mirrors the full CAPA lane's own first-save call
+               just above exactly. */
+            function finishActSave_() {
+              alert(state.capaId + ' saved.');
+              closeWizard();
+              if (global.reloadLive) reloadLive();
+            }
+            if (state.initialEvidenceFiles.length || state.initialEvidenceUrls.length) uploadInitialEvidence(finishActSave_);
+            else finishActSave_();
           } else {
             alert('Save did not confirm success: ' + JSON.stringify(result));
             render();
@@ -2359,9 +2386,15 @@
             notifyPpeIssuanceActionCompleted();
             notifyAreaInspectionActionCompleted();
             notifyEmergencyReadinessActionCompleted();
-            alert(state.capaId + ' saved.');
-            closeWizard();
-            if (global.reloadLive) reloadLive();
+            // Rev.157 — same evidence-persist call as the first-save
+            // branch above, for a later update to an existing Action.
+            function finishActSaveUpdate_() {
+              alert(state.capaId + ' saved.');
+              closeWizard();
+              if (global.reloadLive) reloadLive();
+            }
+            if (state.initialEvidenceFiles.length || state.initialEvidenceUrls.length) uploadInitialEvidence(finishActSaveUpdate_);
+            else finishActSaveUpdate_();
           } else {
             alert('Save did not confirm success: ' + JSON.stringify(result));
             render();
@@ -2430,9 +2463,9 @@
           /* Wait for evidence to finish uploading (if any) BEFORE
              notifying the owner, so the email can include real links
              rather than firing before the links even exist. */
-          if (state.initialEvidenceFiles.length) uploadInitialEvidence(notifyNewCapaOwner);
+          if (state.initialEvidenceFiles.length || state.initialEvidenceUrls.length) uploadInitialEvidence(notifyNewCapaOwner);
           else notifyNewCapaOwner();
-        } else if (state.initialEvidenceFiles.length) {
+        } else if (state.initialEvidenceFiles.length || state.initialEvidenceUrls.length) {
           uploadInitialEvidence(); /* not the first save — no owner-notification tied to this one */
         }
         if (finishing) {
@@ -2484,47 +2517,66 @@
         });
     }
 
-    /* Uploads every pending Step 1 evidence file (there can be several)
-       using the same mechanism already built for ML-01 evidence, one
-       at a time — sequential, not parallel, to avoid hammering the
-       Drive-upload endpoint with a burst of simultaneous requests.
-       Once all succeed, writes the FULL combined list (whatever was
-       already attached, plus the newly uploaded ones) to the sheet in
-       a single update — never overwrites earlier evidence, only adds
-       to it. Needs a real CAPA ID first, which doesn't exist until
-       after the first successful save, so this always runs AFTER
-       doWrite() succeeds, never before or during it. Takes an optional
-       callback, run once the sheet update completes (or immediately,
-       if nothing actually uploaded) — used to sequence the owner
-       notification after evidence, not before. */
-    function uploadInitialEvidence(cb) {
-      var pending = state.initialEvidenceFiles.slice();
-      var newUrls = [];
-
-      function next() {
-        if (!pending.length) {
-          if (newUrls.length) {
-            state.initialEvidenceUrls = state.initialEvidenceUrls.concat(newUrls);
-            state.initialEvidenceFiles = [];
-            fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
-              method: 'POST', body: JSON.stringify({ 'Initial Evidence': state.initialEvidenceUrls.join('\n') }),
-            })
-              .then(function () { if (global.reloadLive) reloadLive(); if (cb) cb(); })
-              .catch(function (err) { console.warn('Could not attach evidence links to ' + state.capaId + ': ' + err); if (cb) cb(); });
-          } else if (cb) cb();
-          return;
-        }
-        var file = pending.shift();
-        uploadEvidence(file, state.capaId, function (url) {
-          if (url) newUrls.push(url);
-          else console.warn('Evidence upload failed for ' + file.name + ' on ' + state.capaId + ' — CAPA itself was still saved successfully.');
-          next();
-        });
-      }
-      next();
-    }
-
     doWrite();
+  }
+
+  /* Uploads every pending Step 1/Action evidence file (there can be
+     several) using the same mechanism already built for ML-01
+     evidence, one at a time — sequential, not parallel, to avoid
+     hammering the Drive-upload endpoint with a burst of simultaneous
+     requests. Once all succeed, writes the FULL combined list
+     (whatever was already attached, plus the newly uploaded ones) to
+     the sheet in a single update — never overwrites earlier evidence,
+     only adds to it. Needs a real CAPA ID first, which doesn't exist
+     until after the first successful save, so this always runs AFTER
+     a save succeeds, never before or during it. Takes an optional
+     callback, run once the sheet update completes (or immediately, if
+     nothing actually uploaded) — used to sequence the owner
+     notification after evidence, not before.
+     Rev.157 (Issam, voice, 2026-12-06) — hoisted out of persist()'s
+     own closure (where it lived alone, full-CAPA-lane only) to this
+     module scope, so persistAction() (the lightweight ACT lane) can
+     call it too — needed once ACT-lane Actions could also carry
+     forwarded checklist evidence via applyForwardedEvidence_(). */
+  function uploadInitialEvidence(cb) {
+    var pending = state.initialEvidenceFiles.slice();
+    var newUrls = [];
+
+    function next() {
+      if (!pending.length) {
+        if (newUrls.length) state.initialEvidenceUrls = state.initialEvidenceUrls.concat(newUrls);
+        state.initialEvidenceFiles = [];
+        /* This used to only ever write the 'Initial Evidence' column
+           when newUrls.length (i.e. a NEW file was actually uploaded
+           just now). That left a silent gap: links that arrive
+           already-known — openFromIncident's own async incident-photo
+           carry-over, and now the mobile checklists' forwarded
+           ctx.attachmentLinks via applyForwardedEvidence_() — show up
+           fine in the Evidence field while the form is open (straight
+           from state.initialEvidenceUrls), but were NEVER actually
+           saved to the sheet unless the person also happened to attach
+           one more file by hand. Checked here on
+           state.initialEvidenceUrls.length instead (which already
+           includes any carried-over links), so those persist on the
+           very first save, not only when something new is added on
+           top. */
+        if (state.initialEvidenceUrls.length) {
+          fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
+            method: 'POST', body: JSON.stringify({ 'Initial Evidence': state.initialEvidenceUrls.join('\n') }),
+          })
+            .then(function () { if (global.reloadLive) reloadLive(); if (cb) cb(); })
+            .catch(function (err) { console.warn('Could not attach evidence links to ' + state.capaId + ': ' + err); if (cb) cb(); });
+        } else if (cb) cb();
+        return;
+      }
+      var file = pending.shift();
+      uploadEvidence(file, state.capaId, function (url) {
+        if (url) newUrls.push(url);
+        else console.warn('Evidence upload failed for ' + file.name + ' on ' + state.capaId + ' — CAPA itself was still saved successfully.');
+        next();
+      });
+    }
+    next();
   }
 
   function setButtonsSaving(isSaving) {
@@ -3286,6 +3338,35 @@
   /* ── Public entry points ──────────────────────────────────── */
   function openNew() { injectStyles(); resetState(); currentStep = 1; loadUserDirectory(render); }
 
+  /* Rev.157 (Issam, voice, 2026-12-06 — "the evidence field should
+     appear from the time of the starting form of the action... the
+     photo which is existing on the evidence is the photo which is
+     loaded on the checklist"): the mobile checklist hand-off (Rev.156)
+     only ever put the attachment links as plain text inside
+     ctx.description — useful to read, but not an actual Evidence
+     entry, so the Evidence field itself stayed empty until someone
+     manually attached something. checklist-mobile.html/
+     vehicle-preuse-mobile.html/area-inspection-mobile.html's escalate
+     hand-offs now ALSO send the raw list of already-uploaded Drive
+     links as ctx.attachmentLinks (the exact same links, no re-upload —
+     this only ever reads them, never writes). Folding them straight
+     into state.initialEvidenceUrls (BEFORE the first render(), not via
+     an async fetch like openFromIncident's own incident-photo
+     carry-over above) means evidenceFieldHTML() shows them, each as a
+     clickable 📎 preview link, the instant the new Action form opens —
+     exactly the "visible from the start of the form" behavior asked
+     for, reusing the SAME Evidence field/column every other evidence
+     attachment (manual or incident-carried) already goes through, so
+     nothing downstream (save, CAPA completion email, etc.) needed to
+     change. Called right after resetState() (which already zeroes
+     initialEvidenceUrls) in every checklist-type escalate handler
+     below, so it only ever appends onto a fresh array. */
+  function applyForwardedEvidence_(ctx) {
+    if (ctx.attachmentLinks && ctx.attachmentLinks.length) {
+      state.initialEvidenceUrls = (state.initialEvidenceUrls || []).concat(ctx.attachmentLinks);
+    }
+  }
+
   /* Raised from the Incident Register's "Decide" panel — never a
      freestanding user choice. lane is 'CAPA' or 'ACT', already decided
      over there from the incident's RA Level (isCapaEligible); this
@@ -3466,6 +3547,7 @@
     state.description = ctx.description || '';
     state.source = 'Confined Space Entry';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3501,6 +3583,7 @@
     state.description = ctx.description || '';
     state.source = 'Scaffold Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3557,6 +3640,7 @@
     state.description = ctx.description || '';
     state.source = 'Fire Protection System Testing';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3575,6 +3659,7 @@
     state.description = ctx.description || '';
     state.source = 'Eyewash and Shower Testing';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3591,6 +3676,7 @@
     state.description = ctx.description || '';
     state.source = 'Compressed Gas Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3607,6 +3693,7 @@
     state.description = ctx.description || '';
     state.source = 'Machine Safeguarding Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3623,6 +3710,7 @@
     state.description = ctx.description || '';
     state.source = 'Vehicle Pre-Use Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3695,6 +3783,7 @@
     state.description = ctx.description || '';
     state.source = 'Area Shift Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3714,6 +3803,7 @@
     state.description = ctx.description || '';
     state.source = 'Emergency Preparedness Monthly Readiness Check';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3751,6 +3841,7 @@
     state.description = ctx.description || '';
     state.source = 'Crane Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3768,6 +3859,7 @@
     state.description = ctx.description || '';
     state.source = 'First Aid Kit Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3883,6 +3975,7 @@
     state.description = ctx.description || '';
     state.source = 'Forklift Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3903,6 +3996,7 @@
     state.description = ctx.description || '';
     state.source = 'LOTO Job';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
   function openFromHarness(ctx) {
@@ -3914,6 +4008,7 @@
     state.description = ctx.description || '';
     state.source = 'Harness & Fall Protection Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
   function openFromHotWork(ctx) {
@@ -3925,6 +4020,7 @@
     state.description = ctx.description || '';
     state.source = 'Hot Work Checklist';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
   function openFromPainting(ctx) {
@@ -3936,6 +4032,7 @@
     state.description = ctx.description || '';
     state.source = 'Painting Checklist';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
   function openFromCivilWork(ctx) {
@@ -3947,6 +4044,7 @@
     state.description = ctx.description || '';
     state.source = 'Civil Work Checklist';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
   function openFromPipeline(ctx) {
@@ -3958,6 +4056,7 @@
     state.description = ctx.description || '';
     state.source = 'Pipeline (LPG / Oil) Checklist';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
   function openFromElectrical(ctx) {
@@ -3969,6 +4068,7 @@
     state.description = ctx.description || '';
     state.source = 'Electrical Work Checklist';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 

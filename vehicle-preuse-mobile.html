@@ -676,6 +676,19 @@
       if (res && res.status === 'error'){ errEl.textContent = t_('err_save_failed_prefix') + (res.message||t_('err_save_failed_unknown')); errEl.style.display='block'; btn.disabled=false; btn.textContent=t_('btn_save'); return; }
       _pendingAttachments = [];
       _savedMsg = rid + t_('saved_suffix') + _form.vehicleId.trim() + '.';
+      // Rev.157 (Issam, voice, 2026-12-06) — the real Drive links ALSO
+      // go out as attachmentLinks (plain array, no re-upload), which
+      // capa-wizard.js's openFromVehiclePreuse(ctx) now folds straight
+      // into the new Action's Evidence field before its first render,
+      // same mechanism added to checklist-mobile.html's own hand-off.
+      var vpiAttachLinks_ = [];
+      if (values['Attachments']){
+        String(values['Attachments']).split('\n').forEach(function(line){
+          if (!line.trim()) return;
+          var ap = line.split('|');
+          if (ap[1] && ap[1].trim()) vpiAttachLinks_.push(ap[1].trim());
+        });
+      }
       _savedCtx = overallResult === 'Unsatisfactory' ? {
         inspectionId: rid,
         // Kept in English regardless of LANG — this feeds the Action
@@ -697,6 +710,7 @@
           }
           return parts.join('\n');
         })(),
+        attachmentLinks: vpiAttachLinks_,
         date: _form.date || todayStr()
       } : null;
       _view = 'saved';
@@ -837,14 +851,18 @@
     var r = recFromRow(_cache.headers, row);
     var parts = ['Vehicle Pre-Use Inspection: ' + r[TABLE.idCol], 'Vehicle: ' + (r['Vehicle / Equipment ID / Plate No.']||''), 'Driver: ' + (r['Driver / Operator Name']||''), 'Overall Result: ' + (r['Overall Result']||'')];
     if (r['Remarks']) parts.push('Remarks: ' + r['Remarks']);
+    // Rev.157 — same Evidence-field forwarding as the save-time path
+    // above (_savedCtx), for a record escalated later from the list.
+    var escAttachLinks_ = [];
     if (r['Attachments']){
       String(r['Attachments']).split('\n').forEach(function(line){
         if (!line.trim()) return;
         var ap = line.split('|');
         parts.push('Photo/Document: ' + (ap[0]||'Attachment') + ' — ' + (ap[1]||''));
+        if (ap[1] && ap[1].trim()) escAttachLinks_.push(ap[1].trim());
       });
     }
-    var ctx = { inspectionId: r[TABLE.idCol], description: parts.join('\n'), date: r['Date'] || todayStr() };
+    var ctx = { inspectionId: r[TABLE.idCol], description: parts.join('\n'), attachmentLinks: escAttachLinks_, date: r['Date'] || todayStr() };
     try { sessionStorage.setItem('incomingVehiclePreuseContext', JSON.stringify(ctx)); } catch(e){}
     window.open('action-register.html?fromVehiclePreuse=' + encodeURIComponent(ctx.inspectionId) + '&lane=ACT', '_blank');
   }
