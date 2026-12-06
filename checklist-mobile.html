@@ -791,7 +791,15 @@
       // checklist's person field (cfg.personField).
       steps: [
         { title:'Kit Information', fields:['Date','Kit ID','Inspected By'] },
-        { title:'Supply Check', quantityGrid:true, fields:[] }
+        // Rev.145 (Issam, voice, 2026-12-06) — "where is the comment,
+        // what is the remark... same as what we have in the other
+        // checklist": a Remarks field was entirely missing here, so
+        // there was nowhere to describe a shortage — the existing
+        // generic "Remarks required once something fails" validation
+        // (line ~2466) already covers cfg.quantityItems, it was just
+        // never reachable with no Remarks field in this config to
+        // satisfy it.
+        { title:'Supply Check', quantityGrid:true, fields:['Remarks'] }
       ],
       personField: 'Inspected By',
       quantityItems: [
@@ -816,8 +824,8 @@
         statusField:'Status', statusOpen:'Open', statusClosed:'Closed'
       },
       segFields: {},
-      textareaFields: [],
-      optionalFields: ['Approved By'],
+      textareaFields: ['Remarks'],
+      optionalFields: ['Approved By','Remarks'],
       statusDefault: null,
       note: null
     },
@@ -1457,6 +1465,9 @@
   function buildSlipHtml_(rec){
     var resultField = (cfg.autoResult && cfg.autoResult.field) || (cfg.quantityResult && cfg.quantityResult.resultField) || null;
     var personVal = cfg.personField ? rec[cfg.personField] : '';
+    // Rev.145 — signature types already show a real date+time in their
+    // own Signature block below; don't show it twice.
+    var recordedAt = (!cfg.requireSignature && rec['Recorded At']) ? rec['Recorded At'] : '';
     // cfg.items (and cfg.quantityItems' field ids) get spliced into the
     // 'Checklist' step's own fields array at config-build time (see the
     // c.steps.forEach(...) init loop) purely so the live form can
@@ -1487,12 +1498,32 @@
         return '<div class="pm-slip-row"><span class="q">' + esc(it) + '</span><span class="a ' + cls + '">' + esc(v) + '</span></div>';
       }).join('');
     } else if (cfg.quantityItems && cfg.quantityItems.length){
+      // Rev.145 (Issam, voice, 2026-12-06 — "I just only see the
+      // inspected quantity without the expected quantity"): this used
+      // to read `rec['qty_'+def.id]` directly, but First Aid Kit never
+      // saves a separate column per item — every count is packed into
+      // one JSON column (cfg.quantityResult.itemsField, 'Items Data
+      // (JSON)'), so that lookup was always undefined and the whole
+      // Checklist section silently rendered nothing at all. It also
+      // referenced `def.label`, which these item definitions don't
+      // have (they're {id, name, form, minQty, minNum}) — undefined
+      // either way. Parse the saved JSON and build each item's real
+      // name + its minimum required, same numbers quantityGridHtml()
+      // already shows while filling the form in.
+      var qtyById_ = {};
+      var qrItemsRaw_ = cfg.quantityResult ? rec[cfg.quantityResult.itemsField] : null;
+      if (qrItemsRaw_){
+        try {
+          (JSON.parse(qrItemsRaw_).items||[]).forEach(function(it){ qtyById_[it.id] = it.qty; });
+        } catch(e){}
+      }
       itemsHtml = cfg.quantityItems.map(function(def){
-        var v = rec['qty_'+def.id];
+        var v = qtyById_[def.id];
         if (v === undefined || v === null || v === '') return '';
         var qty = Number(v);
         var cls = (!isNaN(qty) && qty < def.minNum) ? 'no' : 'ok';
-        return '<div class="pm-slip-row"><span class="q">' + esc(def.label) + ' (min. ' + esc(def.minNum) + ')</span><span class="a ' + cls + '">' + esc(v) + '</span></div>';
+        var label = def.name + (def.form ? ' (' + def.form + ')' : '');
+        return '<div class="pm-slip-row"><span class="q">' + esc(label) + ' (min. ' + esc(def.minQty||def.minNum) + ')</span><span class="a ' + cls + '">' + esc(v) + '</span></div>';
       }).join('');
     }
     var remarksVal = rec['Remarks'];
@@ -1524,7 +1555,7 @@
       + (itemsHtml ? '<div class="pm-slip-sec"><div class="pm-slip-sec-title">Checklist</div>' + itemsHtml + '</div>' : '')
       + remarksHtml
       + resultHtml
-      + (personVal || actionHtml ? '<div class="pm-slip-sec">' + (personVal ? '<div class="pm-slip-meta-row"><span class="l">' + esc(cfg.personField||'Inspected By') + '</span><span class="v">' + esc(personVal) + '</span></div>' : '') + actionHtml + '</div>' : '')
+      + (personVal || actionHtml ? '<div class="pm-slip-sec">' + (personVal ? '<div class="pm-slip-meta-row"><span class="l">' + esc(cfg.personField||'Inspected By') + '</span><span class="v">' + esc(personVal) + (recordedAt ? ' — ' + esc(recordedAt) : '') + '</span></div>' : '') + actionHtml + '</div>' : '')
       + sigHtml
       + '</div>';
   }
@@ -1602,10 +1633,22 @@
       // (quantityGridHtml's "Min. required" line) — a deficiency here
       // is any item counted below that minimum, the same comparison
       // applyComputedFields()'s cfg.quantityResult branch already does.
+      // Rev.145 (Issam, voice, 2026-12-06) — "even I didn't specify any
+      // quantity directly, it's by default already stuck [highlighted]":
+      // this used to count a BLANK (not-yet-typed) item as a failure,
+      // same as a genuinely-too-low one, so Save & Escalate showed as
+      // live/highlighted the instant the Supply Check step opened,
+      // before anything was entered. A blank item means "not answered
+      // yet", not "below minimum" — only a quantity someone actually
+      // typed, that's below its minimum, counts here. (The final save
+      // itself still requires every item to be filled in first, via the
+      // separate missingQty check below, so this never reaches Save
+      // with a real blank left in it.)
       return (cfg.quantityItems||[]).some(function(def){
         var raw = _values['qty_'+def.id];
-        var qty = raw !== '' && raw != null ? Number(raw) : null;
-        return qty === null || isNaN(qty) || qty < def.minNum;
+        if (raw === '' || raw == null) return false;
+        var qty = Number(raw);
+        return isNaN(qty) || qty < def.minNum;
       });
     }
     return (cfg.items||[]).some(function(f){ return _values[f] === 'No'; });
@@ -2092,7 +2135,19 @@
       el.addEventListener('input', function(){ _values[el.getAttribute('data-field')] = el.value; });
     });
     container.querySelectorAll('[data-qty]').forEach(function(el){
-      el.addEventListener('input', function(){ _values['qty_' + el.getAttribute('data-qty')] = el.value; });
+      el.addEventListener('input', function(){
+        _values['qty_' + el.getAttribute('data-qty')] = el.value;
+        // Rev.145 (Issam, live phone test, 2026-12-06) — the Save &
+        // Escalate button must react to quantities as they're typed
+        // (it used to be stuck, then — after the hasFailedItem_() fix
+        // below — never appear at all, since nothing re-checked it).
+        // A full renderStep() would reintroduce the earlier
+        // keyboard-jump bug (re-rendering mid-keystroke steals focus
+        // and scrolls to top), so only the button's own slot is
+        // touched here, leaving the quantity input and its focus
+        // alone.
+        updateEscalateSlot_();
+      });
     });
     container.querySelectorAll('[data-segfield]').forEach(function(segEl){
       var f = segEl.getAttribute('data-segfield');
@@ -2255,10 +2310,31 @@
     for (var i=0;i<cfg.steps.length;i++) html += '<div class="pm-dot' + (i===_stepIdx?' pm-active':'') + '"></div>';
     return html + '</div>';
   }
+  // Rev.145 — split out of renderStep() so a quantity keystroke can
+  // recompute just this button (via updateEscalateSlot_()) without
+  // touching the rest of the step/DOM focus.
+  function escalateSlotHtml_(){
+    var isLast = isLastStep();
+    return ((isLast && TYPE_ESCALATE_MAP_[TYPE] && ((cfg.items||[]).length || cfg.quantityItems) && hasFailedItem_())
+        || (isLast && TYPE === 'hotwork_continue' && _values['Closure Result'] === 'Issues Noted')
+      ? '<button type="button" class="pm-btn-back" style="margin-top:10px;width:100%;border-color:var(--pdw-red)!important;color:var(--pdw-red)" onclick="CHKM.escalateAndSave()">⚡ Save &amp; Escalate to Action</button>'
+      : '');
+  }
+  function updateEscalateSlot_(){
+    var slot = root.querySelector('#pm-escalate-slot');
+    if (slot) slot.innerHTML = escalateSlotHtml_();
+  }
   function renderStep(){
     var step = cfg.steps[_stepIdx];
     var isLast = isLastStep();
-    var bodyHtml = step.isolationGrid ? isolationGridHtml() : step.quantityGrid ? quantityGridHtml() : step.fields.map(fieldHtml).join('');
+    // Rev.145 (Issam, voice, 2026-12-06) — a quantityGrid step's own
+    // `fields` (e.g. First Aid Kit's new Remarks) used to be silently
+    // ignored: quantityGridHtml() replaced the whole body, so nothing
+    // in `fields` ever rendered. Now any such fields render right after
+    // the grid, via the same fieldHtml() every other step uses (and so
+    // wireFieldEvents() wires them up exactly the same way, with no
+    // special-casing needed there).
+    var bodyHtml = step.isolationGrid ? isolationGridHtml() : step.quantityGrid ? (quantityGridHtml() + (step.fields||[]).map(fieldHtml).join('')) : step.fields.map(fieldHtml).join('');
     var noteHtml = (_stepIdx===0 && cfg.note) ? '<div style="font-size:11px;color:var(--pdw-text-muted);margin-bottom:14px">' + esc(cfg.note) + '</div>' : '';
     root.innerHTML = header()
       + '<button type="button" class="pm-back" onclick="CHKM.backStep()">← ' + (_stepIdx===0 ? 'Cancel' : 'Back') + '</button>'
@@ -2277,10 +2353,10 @@
       // checklist, and never typed-remark alone) — Issam's own rule:
       // "once the result of the questionnaire showed failed... you can
       // show the button of raising to action mode."
-      + ((isLast && TYPE_ESCALATE_MAP_[TYPE] && ((cfg.items||[]).length || cfg.quantityItems) && hasFailedItem_())
-          || (isLast && TYPE === 'hotwork_continue' && _values['Closure Result'] === 'Issues Noted')
-        ? '<button type="button" class="pm-btn-back" style="margin-top:10px;width:100%;border-color:var(--pdw-red)!important;color:var(--pdw-red)" onclick="CHKM.escalateAndSave()">⚡ Save &amp; Escalate to Action</button>'
-        : '');
+      // Rev.145 — always render the wrapping slot (even empty) so a
+      // quantity keystroke can toggle the button in place via
+      // updateEscalateSlot_() below, without a full re-render.
+      + '<div id="pm-escalate-slot">' + escalateSlotHtml_() + '</div>';
     wireFieldEvents(root);
     // Rev.112 — only run the fire-watch ticker while its own step and
     // field are actually on screen; leaving the step (Back, or saving)
@@ -2659,6 +2735,19 @@
     (cfg.autoCurrentUserFields||[]).forEach(function(f){ values[f] = _me || ''; });
     values['Record Status'] = 'Active';
     if (cfg.statusDefault) values[cfg.statusDefault.col] = cfg.statusDefault.value;
+    // Rev.145 (Issam, voice, 2026-12-06) — "even for the non-signed
+    // slips, I want the inspected-by date and time, if it's needed":
+    // the signature-required types already show a real date+time (the
+    // signature's own signedAt); every other routine checklist type
+    // only had the plain date-only 'Date' field, no time at all. New
+    // hidden 'Recorded At' column needed on each of these 5 tabs:
+    // Eyewash Shower Flush Testing, Machine Safeguarding, Forklift
+    // Inspection, First Aid Kit, HSE Violation Report — harmless if not
+    // added yet (the Apps Script just drops an unknown column), simply
+    // won't show up on the slip until it is.
+    if (isRoutineListType_() && !cfg.requireSignature){
+      values['Recorded At'] = riyadhNowString_();
+    }
     function saveCreate(){
       var action = _existingChecklistRecordId_ ? 'update' : 'write';
       var payload = _existingChecklistRecordId_
