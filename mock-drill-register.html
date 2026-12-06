@@ -139,6 +139,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 .md-dark-wrap .md-photo-entry-move{display:flex;gap:4px}
 .md-dark-wrap .md-photo-entry-move .md-btn{padding:2px 8px;font-size:10px}
 .md-dark-wrap .md-photo-entry-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:0 10px}
+/* Rev.6 (Issam, voice, 2026-12-07) — "where could I upload the photo?"
+   Each Step block now has its own upload control, instead of the one
+   separate 📷 Photos toolbar button being the only way in. */
+.md-dark-wrap .md-photo-upload-row{display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap}
+.md-dark-wrap .md-photo-upload-row input[type=file]{font-size:10px;color:var(--mdw-text-muted);max-width:100%}
+.md-dark-wrap .md-photo-thumb{width:40px;height:40px;object-fit:cover;border-radius:5px;border:1px solid var(--mdw-border-gold)}
+.md-dark-wrap .md-photo-upload-status{font-size:10px;color:var(--mdw-text-muted)}
+.md-dark-wrap .md-photo-upload-status.md-photo-pending{color:var(--mdw-gold-lt)}
+.md-dark-wrap .md-photo-rm-file{font-size:10px;color:var(--mdw-red);cursor:pointer;background:none;border:none;padding:0;font-family:inherit}
+.md-dark-wrap .md-btn-escalate{background:var(--mdw-blue);color:#07152a;border-color:var(--mdw-blue);font-weight:700}
+.md-dark-wrap .md-btn-escalate:hover{filter:brightness(1.08)}
 .md-dark-wrap .md-modal h3{margin:0 0 12px;font-size:14px;color:var(--mdw-gold-lt)}
 .md-dark-wrap .md-modal-sec{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;
   color:var(--mdw-gold-lt);margin:14px 0 6px;padding-top:10px;border-top:1px solid var(--mdw-border)}
@@ -256,6 +267,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // last — Status has no place on the paper form at all, so it's
       // kept with the sign-off block as the one field that closes the
       // record out digitally.
+      // Rev.6 (Issam, voice, 2026-12-07) — "Action Recommended for
+      // Improvement" (the Corrective Actions field) moved to be the
+      // VERY LAST section of the form: "it should be the last step.
+      // After feeding all data, then you will find the action
+      // recommended for improvement. And then you can find save and
+      // escalate as action." It now sits after Photos, immediately
+      // before the modal's own Save / Save & Escalate buttons.
       modalSections: [
         { title: 'Drill Information', layout: 'grid2', fields: ['Drill ID','Area & Location','Number of Participants','Date','Time'] },
         { title: 'Emergency Situation', fields: ['Emergency Situation'] },
@@ -263,10 +281,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         { title: 'Response Timeline', layout: 'grid2', fields: ['Time of Declaration','First Responder Response Time','Alarm Sounded','Assembled at Point','Ambulance/Medical Called','Finish Time','Total Time Elapsed','Previous Total Time'] },
         { title: 'Production Lines and Finish Goods Pallets Situation', fields: ['Production Lines Affected'] },
         { title: 'Deficiency Observed During the Exercise', fields: ['Deficiency Observed'] },
-        { title: 'Action Recommended for Improvement', fields: ['Corrective Actions'] },
         { title: 'Attachments & Remarks', fields: ['Attachments','Remarks'] },
         { title: 'Sign-off', fields: ['Observer(s)','HSE In Charge','Status'] },
         { title: 'Photos', fields: ['Photos'] },
+        { title: 'Action Recommended for Improvement', fields: ['Corrective Actions'] },
       ]
     }
   };
@@ -615,7 +633,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         return '<div class="md-field"><label>Photos — per-photo log</label>' +
           '<div id="md-photo-entries"></div>' +
           '<button type="button" class="md-btn" id="md-photo-add-entry">+ Add Photo Entry</button>' +
-          '<span class="md-hint">One entry per photo you will upload via the 📷 Photos button, in the order they happened — Step 1, Step 2, and so on. Date and time are prefilled with now; change them if the photo was taken earlier.</span>' +
+          '<span class="md-hint">One entry per photo, in the order they happened — Step 1, Step 2, and so on. Date and time are prefilled with now; change them if the photo was taken earlier. Use each step\'s own Choose Photo button to attach its image — it uploads when you Save.</span>' +
         '</div>';
       }
       if (taFields.indexOf(f) > -1){
@@ -646,14 +664,47 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       fieldsHtml = fields.map(renderField).join('');
     }
 
+    // Rev.6 (Issam, voice, 2026-12-07) — "Save and Escalate to Action"
+    // button, same idea as the PPE Issuance escalate pattern: it only
+    // ever shows/enables once the "Action Recommended for Improvement"
+    // field (Corrective Actions) actually has text in it — "if the
+    // action recommended for improvement is not empty, in that case
+    // let's say the escalate... button will appear". Normal Save
+    // always works regardless. A drill already escalated (Action
+    // Reference already on the record) keeps the button permanently
+    // disabled — the same double-escalation guard every other
+    // register's Escalate button already relies on.
+    var hasCorrectiveField = fields.indexOf('Corrective Actions') > -1;
+    var alreadyEscalatedInitial = !!(initialValues && initialValues['Action Reference'] && String(initialValues['Action Reference']).trim());
+    var escalateBtnHtml = hasCorrectiveField
+      ? '<button type="button" class="md-btn md-btn-escalate" id="md-modal-save-escalate" disabled title="'+
+        (alreadyEscalatedInitial
+          ? ('Already escalated — see ' + String(initialValues['Action Reference']).replace(/"/g,'&quot;'))
+          : 'Fill in Action Recommended for Improvement to enable') +
+        '">Save &amp; Escalate to Action</button>'
+      : '';
+
     root.innerHTML = '<div class="md-modal-bg" id="md-modal-bg"><div class="md-modal">' +
       '<h3>'+title+'</h3>' + fieldsHtml +
       '<div id="md-modal-save-status" style="font-size:10px;min-height:14px;margin-top:2px"></div>' +
       '<div class="md-modal-actions"><button class="md-btn md-btn-cancel" id="md-modal-cancel">Cancel</button>' +
-      '<button class="md-btn md-btn-add" id="md-modal-save">Save</button></div></div></div>';
+      '<button class="md-btn md-btn-add" id="md-modal-save">Save</button>' + escalateBtnHtml + '</div></div></div>';
 
     document.getElementById('md-modal-cancel').onclick = function(){ root.innerHTML=''; };
     document.getElementById('md-modal-bg').onclick = function(e){ if(e.target.id==='md-modal-bg') root.innerHTML=''; };
+
+    var escBtn = document.getElementById('md-modal-save-escalate');
+    function refreshEscalateBtn(){
+      if (!escBtn) return;
+      if (alreadyEscalatedInitial){ escBtn.disabled = true; return; }
+      var ta = root.querySelector('textarea[data-field="Corrective Actions"]');
+      escBtn.disabled = !(ta && ta.value.trim());
+    }
+    if (escBtn){
+      refreshEscalateBtn();
+      var caTa = root.querySelector('textarea[data-field="Corrective Actions"]');
+      if (caTa) caTa.addEventListener('input', refreshEscalateBtn);
+    }
 
     // ── Per-photo entry editor (Rev.5) — replaces hand-typing
     // "Date|Time|Location|Description" lines into a bare textarea with
@@ -675,6 +726,26 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var locOpts = getPhotoLocationSuggestions();
       var dlHtml = locOpts.length ? ('<datalist id="md-photo-loc-dl">' + locOpts.map(function(o){ return '<option value="'+String(o).replace(/"/g,'&quot;')+'">'; }).join('') + '</datalist>') : '';
       el.innerHTML = dlHtml + photoEntries.map(function(p, i){
+        // Rev.6 (Issam, voice, 2026-12-07) — "where could I upload the
+        // photo?" Each step now gets its own Choose Photo control,
+        // right in the block, instead of only the separate 📷 Photos
+        // toolbar button. Three states: a photo already uploaded for
+        // this step (shows a thumbnail + Replace/Remove), a photo
+        // picked just now but not yet uploaded (shows the filename —
+        // it uploads when the form is Saved), or nothing yet.
+        var uploadHtml;
+        if (p.pendingFile){
+          uploadHtml = '<span class="md-photo-upload-status md-photo-pending">📎 '+String(p.pendingFile.name||'photo').replace(/</g,'&lt;')+' (uploads on Save)</span>' +
+            '<button type="button" class="md-photo-rm-file" data-idx="'+i+'">✕ remove</button>';
+        } else if (p.fileId){
+          uploadHtml = '<img class="md-photo-thumb" src="'+photoThumbUrl(p.fileId)+'" alt="">' +
+            '<span class="md-photo-upload-status">Photo attached</span>' +
+            '<label class="md-btn" style="padding:3px 8px;font-size:10px">Replace<input type="file" accept="image/*" class="md-photo-file-input" data-idx="'+i+'" style="display:none"></label>' +
+            '<button type="button" class="md-photo-rm-file" data-idx="'+i+'">✕ remove</button>';
+        } else {
+          uploadHtml = '<input type="file" accept="image/*" class="md-photo-file-input" data-idx="'+i+'">' +
+            '<span class="md-photo-upload-status">No photo chosen yet</span>';
+        }
         return '<div class="md-photo-entry">' +
           '<div class="md-photo-entry-hdr"><span>Step '+(i+1)+'</span><span class="md-photo-entry-move">' +
             (i>0 ? '<button type="button" class="md-btn md-photo-mv" data-dir="up" data-idx="'+i+'" title="Move up">↑</button>' : '') +
@@ -687,6 +758,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
             '<div class="md-field"><label>Location</label><input type="text" class="md-photo-f" data-idx="'+i+'" data-k="loc" list="md-photo-loc-dl" value="'+String(p.loc||'').replace(/"/g,'&quot;')+'"></div>' +
           '</div>' +
           '<div class="md-field"><label>Event Description</label><textarea class="md-photo-f" data-idx="'+i+'" data-k="desc" style="min-height:36px">'+String(p.desc||'').replace(/</g,'&lt;')+'</textarea></div>' +
+          '<div class="md-field md-photo-upload-row">' + uploadHtml + '</div>' +
         '</div>';
       }).join('');
       el.querySelectorAll('.md-photo-f').forEach(function(inp){
@@ -710,17 +782,79 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           renderPhotoEntries();
         });
       });
+      el.querySelectorAll('.md-photo-file-input').forEach(function(inp){
+        inp.addEventListener('change', function(){
+          var idx = parseInt(inp.getAttribute('data-idx'),10);
+          var file = inp.files && inp.files[0];
+          if (!file || !photoEntries[idx]) return;
+          photoEntries[idx].pendingFile = file;
+          renderPhotoEntries();
+        });
+      });
+      el.querySelectorAll('.md-photo-rm-file').forEach(function(btn){
+        btn.addEventListener('click', function(){
+          var idx = parseInt(btn.getAttribute('data-idx'),10);
+          if (!photoEntries[idx]) return;
+          photoEntries[idx].pendingFile = null;
+          photoEntries[idx].fileId = '';
+          renderPhotoEntries();
+        });
+      });
     }
     if (hasPhotosField){
       renderPhotoEntries();
       var addBtn = root.querySelector('#md-photo-add-entry');
       if (addBtn) addBtn.addEventListener('click', function(){
-        photoEntries.push({ date: nowDateStr(), time: nowTimeStr(), loc:'', desc:'' });
+        photoEntries.push({ date: nowDateStr(), time: nowTimeStr(), loc:'', desc:'', fileId:'', pendingFile:null });
         renderPhotoEntries();
       });
     }
 
-    document.getElementById('md-modal-save').onclick = function(){
+    // Rev.6 (Issam, voice, 2026-12-07) — uploads any just-picked,
+    // not-yet-uploaded step photos (one FileReader+fetch per file,
+    // chained so they go up ONE AT A TIME in step order — this is what
+    // keeps a fresh per-step fileId correctly paired with its own step
+    // even when some steps already had a photo and others didn't),
+    // using the exact same uploadFilePicker backend call as the
+    // existing 📷 Photos modal. Resolves once every pending file has
+    // either uploaded (fileId recorded on that entry) or failed
+    // (left as pendingFile so the person can see it didn't go up and
+    // retry — Save is not blocked on a failed photo upload).
+    function uploadPendingStepPhotos(docId){
+      var statusEl = document.getElementById('md-modal-save-status');
+      var toUpload = photoEntries.filter(function(p){ return p.pendingFile; });
+      if (!toUpload.length) return Promise.resolve();
+      var done = 0;
+      if (statusEl) statusEl.textContent = 'Uploading photo 1 of ' + toUpload.length + '…';
+      var chain = Promise.resolve();
+      toUpload.forEach(function(entry){
+        chain = chain.then(function(){
+          return new Promise(function(resolve){
+            var reader = new FileReader();
+            reader.onerror = function(){ done++; resolve(); };
+            reader.onload = function(ev){
+              var b64 = ev.target.result.split(',')[1];
+              fetch(SHEETS_URL, { method:'POST', body: JSON.stringify({
+                action:'uploadFilePicker', docId: docId, username: currentUsername(),
+                fileName: entry.pendingFile.name, mimeType: entry.pendingFile.type || 'image/jpeg', b64: b64
+              }) }).then(function(r){ return r.json(); })
+                .then(function(res){
+                  if (res && res.ok) entry.fileId = res.fileId;
+                  entry.pendingFile = null;
+                  done++;
+                  if (statusEl && done < toUpload.length) statusEl.textContent = 'Uploading photo ' + (done+1) + ' of ' + toUpload.length + '…';
+                  resolve();
+                })
+                .catch(function(){ done++; resolve(); });
+            };
+            reader.readAsDataURL(entry.pendingFile);
+          });
+        });
+      });
+      return chain.then(function(){ if (statusEl) statusEl.textContent = ''; });
+    }
+
+    function doSave(escalate){
       var values = {};
       root.querySelectorAll('[data-field]').forEach(function(inp){
         // Rev.5 fix: Emergency Situation and the Yes/No fields are now
@@ -731,12 +865,27 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         if ((inp.type === 'radio' || inp.type === 'checkbox') && !inp.checked) return;
         values[inp.getAttribute('data-field')] = (inp.value||'').trim();
       });
-      if (hasPhotosField) values['Photos'] = serializePhotoEntries(photoEntries);
       var saveBtn = document.getElementById('md-modal-save');
       saveBtn.disabled = true;
-      window._mdReenableModalSave = function(){ if (saveBtn) saveBtn.disabled = false; };
-      onSubmit(values, function(){ root.innerHTML = ''; });
-    };
+      if (escBtn) escBtn.disabled = true;
+      window._mdReenableModalSave = function(){
+        if (saveBtn) saveBtn.disabled = false;
+        if (escBtn) refreshEscalateBtn();
+      };
+      function finish(){
+        if (hasPhotosField) values['Photos'] = serializePhotoEntries(photoEntries);
+        onSubmit(values, function(){ root.innerHTML = ''; }, escalate);
+      }
+      if (hasPhotosField && photoEntries.some(function(p){ return p.pendingFile; })){
+        var docId = values[cfg.idCol] || (initialValues && initialValues[cfg.idCol]) || '';
+        uploadPendingStepPhotos(docId).then(finish);
+      } else {
+        finish();
+      }
+    }
+
+    document.getElementById('md-modal-save').onclick = function(){ doSave(false); };
+    if (escBtn) escBtn.onclick = function(){ doSave(true); };
   }
 
   /* ── Photo evidence — reuses the EXACT SAME Google Drive attachment
@@ -866,26 +1015,33 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   // full per-photo log, used by the Rev.5 entry editor (which needs
   // all of them, not just the first 4) and by the print template
   // below (which still only shows the physical form's first 4 boxes).
+  // Rev.6 (Issam, voice, 2026-12-07) — "where could I upload the
+  // photo?" added a 5th, OPTIONAL pipe segment holding the uploaded
+  // Drive fileId for that step, so each log entry can be paired with
+  // its own uploaded photo directly instead of only by upload order.
+  // Fully backward-compatible: a pre-Rev.6 line simply has no 5th
+  // segment, parts[4] is undefined, and fileId reads as ''.
   function parseAllPhotoLines(text){
     var lines = String(text||'').split('\n').map(function(l){ return l.trim(); }).filter(Boolean);
     return lines.map(function(l){
       var parts = l.split('|').map(function(p){ return p.trim(); });
-      return { date: parts[0]||'', time: parts[1]||'', loc: parts[2]||'', desc: parts[3]||'' };
+      return { date: parts[0]||'', time: parts[1]||'', loc: parts[2]||'', desc: parts[3]||'', fileId: parts[4]||'' };
     });
   }
-  // Parses "Date | Time | Location | Description" lines into up to 4
-  // photo blocks matching the form's own Photo #1–#4 layout.
+  // Parses "Date | Time | Location | Description | FileId" lines into up
+  // to 4 photo blocks matching the form's own Photo #1–#4 layout.
   function parsePhotoLines(text){
     return parseAllPhotoLines(text).slice(0,4);
   }
-  // Serializes the Rev.5 entry editor's rows back to the exact same
-  // pipe-delimited storage format parseAllPhotoLines reads — so the
-  // Photos column, the print template and any pre-existing data all
-  // keep working unchanged. A row left completely empty (added, then
-  // not filled in) is dropped rather than saved as a blank line.
+  // Serializes the Rev.5 entry editor's rows back to the same
+  // pipe-delimited storage format parseAllPhotoLines reads (now with
+  // the Rev.6 5th fileId segment appended) — so the Photos column, the
+  // print template and any pre-existing data all keep working. A row
+  // left completely empty (added, then not filled in, no photo chosen
+  // either) is dropped rather than saved as a blank line.
   function serializePhotoEntries(entries){
     return (entries||[]).map(function(p){
-      return [p.date||'', p.time||'', p.loc||'', p.desc||''].join('|');
+      return [p.date||'', p.time||'', p.loc||'', p.desc||'', p.fileId||''].join('|');
     }).filter(function(line){ return line.replace(/\|/g,'').trim() !== ''; }).join('\n');
   }
   // Rev.5 — location suggestions for the per-photo entry editor, built
@@ -921,23 +1077,34 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }).join('');
 
     var photoBlocks = parsePhotoLines(rec['Photos']);
-    // Rev.4 (Issam, voice, 2026-11-11) — each printed photo box now
-    // holds BOTH the uploaded image and its own date/time/location/
-    // description together, matched by order: the first uploaded
-    // file pairs with the first typed log line, the second with the
-    // second, and so on — same pairing rule Issam asked for, by
-    // position rather than file name. Entries and files are entered
-    // in the same order, so this needs no extra data. An uploaded
-    // file with no matching log line still prints with just its
-    // upload date; a log line with no matching file still prints as
-    // text only, same as before this fix.
     uploadedFiles = uploadedFiles || [];
-    var pairCount = Math.max(photoBlocks.length, uploadedFiles.length);
-    var photoHtml = pairCount ? (function(){
+    // Rev.6 (Issam, voice, 2026-12-07) — each Step entry can now carry
+    // its OWN uploaded photo's fileId (set when it's uploaded through
+    // that step's own "Choose Photo" control), so pairing is exact
+    // instead of guessed by order. A block with a fileId is paired
+    // directly with that uploaded file. Any block with NO fileId
+    // (pre-Rev.6 data, or an entry whose photo hasn't been set) still
+    // falls back to the Rev.4 by-order pairing against whatever
+    // uploaded files are left over — so existing data and existing
+    // behavior are both fully preserved.
+    var filesById = {};
+    uploadedFiles.forEach(function(f){ if (f.fileId) filesById[f.fileId] = f; });
+    var usedIds = {};
+    var pairs = photoBlocks.map(function(p){
+      var f = (p.fileId && filesById[p.fileId]) ? filesById[p.fileId] : null;
+      if (f) usedIds[p.fileId] = true;
+      return { p: p, f: f };
+    });
+    var leftoverFiles = uploadedFiles.filter(function(f){ return !(f.fileId && usedIds[f.fileId]); });
+    var li = 0;
+    pairs.forEach(function(pr){
+      if (!pr.f){ pr.f = leftoverFiles[li] || null; if (pr.f) li++; }
+    });
+    for (; li < leftoverFiles.length; li++){ pairs.push({ p: null, f: leftoverFiles[li] }); }
+    var photoHtml = pairs.length ? (function(){
       var out = '';
-      for (var i = 0; i < pairCount; i++){
-        var p = photoBlocks[i];
-        var f = uploadedFiles[i];
+      pairs.forEach(function(pr, i){
+        var p = pr.p, f = pr.f;
         var imgHtml = f
           ? '<a href="'+String(f.webViewLink||'#').replace(/"/g,'&quot;')+'" target="_blank">'
             + '<img class="pf-photo-combo-img" src="'+photoThumbUrl(f.fileId)+'" alt=""></a>'
@@ -948,7 +1115,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           : '<div class="pf-note">'+(f ? 'No log entry typed for this photo — uploaded '+pfEsc(f.date||f.uploadedDate||'')+(f.uploadedBy?' by '+pfEsc(f.uploadedBy):'') : '')+'</div>';
         out += '<div class="pf-photo-combo"><div class="pf-photo-hdr">Photo #'+(i+1)+'</div>'
           + '<div class="pf-photo-combo-row">' + imgHtml + '<div class="pf-photo-combo-details">' + detailsHtml + '</div></div></div>';
-      }
+      });
       return out;
     })() : '<div class="pf-note">No photo log entered digitally — see the register\'s 📷 Photos button for uploaded image files.</div>';
 
@@ -1127,10 +1294,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var initial = {};
       var suggestedId = nextSequentialId(tKeyName);
       if (suggestedId) initial[cfg.idCol] = suggestedId;
-      showModal(tKeyName, 'Add ' + cfg.label, cfg.fields, initial, function(values, close){
+      showModal(tKeyName, 'Add ' + cfg.label, cfg.fields, initial, function(values, close, escalate){
         values[STATUS_COL] = 'Active';
         postJSON('write', {tab: cfg.tabKey}, [values]).then(function(res){
           close(); reloadAll();
+          // Rev.6 — a brand-new drill can't already be escalated, so
+          // escalate straight from the just-saved values.
+          if (escalate) MD.escalateToAction(values[cfg.idCol], values);
         }).catch(function(){ alert('Could not save — check your connection.'); if (window._mdReenableModalSave) window._mdReenableModalSave(); });
       });
     },
@@ -1144,7 +1314,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       if (!row) return alert('Record not found — try refreshing.');
       var initial = {};
       data.headers.forEach(function(h,i){ initial[h] = row[i]; });
-      showModal(tKeyName, 'Edit ' + cfg.label + ' — ' + idVal, cfg.fields, initial, function(values, close){
+      showModal(tKeyName, 'Edit ' + cfg.label + ' — ' + idVal, cfg.fields, initial, function(values, close, escalate){
         postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: idVal}, values).then(function(res){
           if (res && res.status === 'error'){
             alert('Save failed: ' + (res.message || 'unknown error') + '\n\nYour changes were NOT saved — please try again.');
@@ -1152,6 +1322,16 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
             return;
           }
           close(); reloadAll();
+          if (escalate){
+            // Rev.6 — merge the freshly-saved field values onto the
+            // original row so fields the modal doesn't edit directly
+            // (like 'Action Reference') are still correctly carried
+            // over for the double-escalation guard.
+            var mergedRec = {};
+            Object.keys(initial).forEach(function(k){ mergedRec[k] = initial[k]; });
+            Object.keys(values).forEach(function(k){ mergedRec[k] = values[k]; });
+            MD.escalateToAction(idVal, mergedRec);
+          }
         }).catch(function(){ alert('Could not save — check your connection.'); if (window._mdReenableModalSave) window._mdReenableModalSave(); });
       });
     },
@@ -1203,21 +1383,31 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // openFromDrill/notifySourceDrill handler (tab 'mock_drill', idCol
     // 'Drill ID') has existed since Rev.04 and was ready for this —
     // only this register's own escalate button was missing.
-    escalateToAction: function(idVal){
+    // Rev.6 (Issam, voice, 2026-12-07) — recOverride lets the modal's
+    // new "Save & Escalate to Action" button hand over the just-saved
+    // values directly, instead of this reading back from _cache (which
+    // isn't refreshed yet at the moment Save completes). The toolbar's
+    // own "⚡ Escalate to Action" button still calls this with only
+    // idVal, exactly as before, and falls back to the cache lookup.
+    escalateToAction: function(idVal, recOverride){
       if (idVal === null || idVal === undefined || idVal === '') return alert('Select a row first.');
-      var data = _cache['register'];
-      if (!data || !data.headers || !data.rows) return alert('Data not loaded yet — try again in a moment.');
-      var idIdx = colIdx(data.headers, 'Drill ID');
-      var row = data.rows.find(function(r){ return String(r[idIdx]) === String(idVal); });
-      if (!row) return alert('Record not found — try refreshing.');
-      var rec = {};
-      data.headers.forEach(function(h,i){ rec[h] = row[i]; });
+      var rec = recOverride;
+      if (!rec){
+        var data = _cache['register'];
+        if (!data || !data.headers || !data.rows) return alert('Data not loaded yet — try again in a moment.');
+        var idIdx = colIdx(data.headers, 'Drill ID');
+        var row = data.rows.find(function(r){ return String(r[idIdx]) === String(idVal); });
+        if (!row) return alert('Record not found — try refreshing.');
+        rec = {};
+        data.headers.forEach(function(h,i){ rec[h] = row[i]; });
+      }
       if (rec['Action Reference'] && String(rec['Action Reference']).trim()){
         return alert('This drill was already escalated — see Action Register record ' + rec['Action Reference'] + '.');
       }
       var descParts = ['Mock Drill: ' + idVal];
       if (rec['Emergency Situation']) descParts.push('Scenario: ' + rec['Emergency Situation']);
       if (rec['Area & Location']) descParts.push('Area: ' + rec['Area & Location']);
+      if (rec['Corrective Actions']) descParts.push('Action Recommended for Improvement: ' + rec['Corrective Actions']);
       var ctx = { drillId: idVal, description: descParts.join('\n'), date: new Date().toISOString().slice(0,10) };
       try { sessionStorage.setItem('incomingDrillContext', JSON.stringify(ctx)); } catch(e){ /* not fatal */ }
       window.open('action-register.html?fromDrill=' + encodeURIComponent(idVal) + '&lane=ACT', '_blank');
