@@ -181,6 +181,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   var STATUS_COL = 'Record Status';
 
   var _progCache = null, _logCache = null;
+  var _progCacheRaw = null, _logCacheRaw = null; /* Rev.158 — unfiltered (Removed rows included), for ID generation only */
   var _progSelected = null, _logSelected = null;
   var _progFilters = { search:'', special:null };
   var _logFilters = { search:'', special:null };
@@ -254,18 +255,27 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     return Promise.all([
       loadTab(PROG.tabKey).then(function(data){
         if (data && data.headers && data.rows){
+          /* Rev.158 (Issam, voice, 2026-12-06 — duplicate Prog Ref /
+             Round ID bug) — _progCacheRaw/_logCacheRaw below keep the
+             UNFILTERED row set (including Removed rows) specifically
+             for nextProgRef()/nextRoundId() to scan, so a removed
+             row's ID can never be handed out again to a new entry.
+             _progCache/_logCache stay filtered (Removed hidden) for
+             everything else: display, KPIs, dashboard, dropdowns. */
+          _progCacheRaw = { headers: data.headers, rows: data.rows.slice() };
           var si = colIdx(data.headers, STATUS_COL);
           if (si >= 0) data.rows = data.rows.filter(function(r){ return String(r[si]||'').trim().toLowerCase() !== 'removed'; });
         }
         _progCache = data;
-      }).catch(function(){ _progCache = null; }),
+      }).catch(function(){ _progCache = null; _progCacheRaw = null; }),
       loadTab(LOG.tabKey).then(function(data){
         if (data && data.headers && data.rows){
+          _logCacheRaw = { headers: data.headers, rows: data.rows.slice() };
           var si = colIdx(data.headers, STATUS_COL);
           if (si >= 0) data.rows = data.rows.filter(function(r){ return String(r[si]||'').trim().toLowerCase() !== 'removed'; });
         }
         _logCache = data;
-      }).catch(function(){ _logCache = null; })
+      }).catch(function(){ _logCache = null; _logCacheRaw = null; })
     ]).then(render);
   }
 
@@ -405,7 +415,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function buildProgModal(existingRec){
     var root = document.getElementById('oh-modal-root');
     var isEdit = !!existingRec;
-    var ref = isEdit ? existingRec['Prog Ref'] : nextProgRef(_progCache);
+    var ref = isEdit ? existingRec['Prog Ref'] : nextProgRef(_progCacheRaw);
     var covOpts = COVERAGE_OPTS.map(function(c){ return '<option value="'+c+'"'+((existingRec&&existingRec['Coverage Status']===c)?' selected':(!existingRec&&c==='Not Covered'?' selected':''))+'>'+c+'</option>'; }).join('');
     var ynOpts = function(val){ return ['Yes','No'].map(function(y){ return '<option value="'+y+'"'+(y===val?' selected':'')+'>'+y+'</option>'; }).join(''); };
     root.innerHTML = '<div class="ohw-modal-bg" id="ohm-bg"><div class="ohw-modal">'
@@ -519,7 +529,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function buildLogModal(existingRec){
     var root = document.getElementById('oh-modal-root');
     var isEdit = !!existingRec;
-    var roundId = isEdit ? existingRec['Round ID'] : nextRoundId(_logCache);
+    var roundId = isEdit ? existingRec['Round ID'] : nextRoundId(_logCacheRaw);
     var progOpts = getProgOptions();
     var selectedRef = existingRec ? existingRec['Prog Ref'] : '';
     var progSelectOpts = '<option value="">-- select programme line --</option>' + progOpts.map(function(o){
