@@ -227,7 +227,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   var V2_SECTIONS = [["SG", "Signage & Markings", "اللوحات الإرشادية والعلامات الأرضية"], ["PF", "Passive Fire Protection", "الحماية السلبية من الحريق"], ["EE", "Emergency Equipment", "معدات الطوارئ"], ["WF", "Welfare Facilities", "مرافق الرعاية"], ["WS", "Waste & Discharge", "النفايات ونقاط التصريف"], ["SC", "Perimeter Security", "أمن المحيط"]];
 
 
-  var _cache = null, _selected = null;
+  var _cache = null, _cacheRaw = null, _selected = null;
   var _filters = { search:'', loc:'', shift:'', dateFrom:'', dateTo:'', nonCompliantOnly:false };
   var _me = '';
   var _safetyStaff = [];
@@ -290,7 +290,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     return fetch(SHEETS_URL + '?tab=' + tabKey + '&action=read').then(function(r){ return r.json(); });
   }
   function loadAll(){
-    return loadTab(AREA.tabKey).then(function(data){ _cache = filterActive(data); }).catch(function(){ _cache = null; }).then(render);
+    return loadTab(AREA.tabKey).then(function(data){
+      // Rev.165 (ID-reuse audit fix): keep a RAW, unfiltered copy of the
+      // rows for ID generation BEFORE filterActive() strips Removed rows —
+      // same root cause and fix pattern as Rev.158 (OH Surveillance) and
+      // Rev.161 (Contractor Register): an ID generator that only sees the
+      // Removed-filtered cache can hand out an ID a removed row already used.
+      _cacheRaw = data ? { headers: data.headers, rows: (data.rows||[]).slice() } : null;
+      _cache = filterActive(data);
+    }).catch(function(){ _cache = null; _cacheRaw = null; }).then(render);
   }
   function filterActive(data){
     if (data && data.headers && data.rows){
@@ -503,7 +511,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function buildModal(existingRec){
     var root = document.getElementById('aiw-modal-root');
     var isEdit = !!existingRec;
-    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_cache, 'ASI', AREA.idCol);
+    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_cacheRaw, 'ASI', AREA.idCol);
     var attendantDefault = isEdit ? (existingRec['Safety Attendant']||'') : (_me || '');
     var attendantOptions = _safetyStaff.concat(attendantDefault && _safetyStaff.indexOf(attendantDefault)<0 ? [attendantDefault] : []);
 

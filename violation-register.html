@@ -283,7 +283,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   ];
   var SIGNED_OPTS = ['Yes', 'No', 'Refused to Sign', 'Employee Left Company'];
 
-  var _cache = null, _selected = null, _users = [];
+  var _cache = null, _cacheRaw = null, _selected = null, _users = [];
   var _filters = { search:'', category:'', severity:'', dateFrom:'', dateTo:'' };
   // Rev.30 (Issam, voice, 2026-11-12) — Supervisor and Manager are now
   // picked from the real User Register, not typed free text, so the
@@ -329,6 +329,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function loadAll(){
     return Promise.all([ loadTab(VIOLATION.tabKey), loadTab('users') ]).then(function(results){
       var data = results[0];
+      // Rev.165 (ID-reuse audit fix): capture a RAW, unfiltered copy for
+      // ID generation BEFORE stripping Removed rows — same pattern as
+      // Rev.158/161, so nextRef() can no longer hand out a Violation Ref
+      // a removed row already used.
+      _cacheRaw = data ? { headers: data.headers, rows: (data.rows||[]).slice() } : null;
       if (data && data.headers && data.rows){
         var si = colIdx(data.headers, STATUS_COL);
         if (si >= 0) data.rows = data.rows.filter(function(r){ return String(r[si]||'').trim().toLowerCase() !== 'removed'; });
@@ -338,7 +343,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       _users = (usersData && usersData.headers && usersData.rows)
         ? usersData.rows.map(function(r){ return recFromRow(usersData.headers, r); }).filter(userActive)
         : [];
-    }).catch(function(){ _cache = null; }).then(render);
+    }).catch(function(){ _cache = null; _cacheRaw = null; }).then(render);
   }
   // Rev.31 (Issam, voice, 2026-11-12) — replaces the earlier
   // Supervisor-then-Manager chain with a single Safety approver,
@@ -597,7 +602,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // using every other field in that object as the starting values —
     // instead of being mistaken for editing an existing violation.
     var isEdit = !!(existingRec && existingRec['Violation Ref']);
-    var ref = isEdit ? existingRec['Violation Ref'] : nextRef(_cache);
+    var ref = isEdit ? existingRec['Violation Ref'] : nextRef(_cacheRaw);
     var r = existingRec || {};
     var catOpts = Object.keys(CATEGORY_REASONS).map(function(c){
       return '<option value="'+vEsc(c)+'"'+(r['Violation Category']===c?' selected':'')+'>'+vEsc(c)+'</option>';

@@ -262,6 +262,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   var STATUS_COL = 'Record Status';
 
   var _stockCache = null, _deptCache = null, _indivCache = null, _receivedCache = null;
+  var _stockCacheRaw = null, _deptCacheRaw = null, _indivCacheRaw = null, _receivedCacheRaw = null;
   var _stockSelected = null, _deptSelected = null, _indivSelected = null, _recvSelected = null;
   var _deptFilters = { search:'' };
   var _indivFilters = { search:'', type:'' };
@@ -338,15 +339,24 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   }
 
   function loadAll(){
+    // Rev.165 (ID-reuse audit fix): capture a RAW, unfiltered copy of each
+    // tab's rows for ID generation BEFORE filterActive() strips Removed
+    // rows — same root cause and fix pattern as Rev.158 (OH Surveillance)
+    // and Rev.161 (Contractor Register): an ID generator that only sees
+    // the Removed-filtered cache can hand out an ID a removed row already
+    // used. The filtered cache is kept too, for the visible tables.
     return Promise.all([
-      loadTab(STOCK.tabKey).then(function(data){ _stockCache = filterActive(data); }).catch(function(){ _stockCache = null; }),
-      loadTab(DEPT.tabKey).then(function(data){ _deptCache = filterActive(data); }).catch(function(){ _deptCache = null; }),
-      loadTab(INDIV.tabKey).then(function(data){ _indivCache = filterActive(data); }).catch(function(){ _indivCache = null; }),
+      loadTab(STOCK.tabKey).then(function(data){ _stockCacheRaw = rawCopy(data); _stockCache = filterActive(data); }).catch(function(){ _stockCache = null; _stockCacheRaw = null; }),
+      loadTab(DEPT.tabKey).then(function(data){ _deptCacheRaw = rawCopy(data); _deptCache = filterActive(data); }).catch(function(){ _deptCache = null; _deptCacheRaw = null; }),
+      loadTab(INDIV.tabKey).then(function(data){ _indivCacheRaw = rawCopy(data); _indivCache = filterActive(data); }).catch(function(){ _indivCache = null; _indivCacheRaw = null; }),
       // A brand-new sheet tab may not exist yet on an older spreadsheet
       // copy — treat a failed/empty read as "no receptions logged yet"
       // rather than breaking the rest of the page.
-      loadTab(RECEIVED.tabKey).then(function(data){ _receivedCache = filterActive(data); }).catch(function(){ _receivedCache = null; })
+      loadTab(RECEIVED.tabKey).then(function(data){ _receivedCacheRaw = rawCopy(data); _receivedCache = filterActive(data); }).catch(function(){ _receivedCache = null; _receivedCacheRaw = null; })
     ]).then(render);
+  }
+  function rawCopy(data){
+    return data ? { headers: data.headers, rows: (data.rows||[]).slice() } : null;
   }
   function filterActive(data){
     if (data && data.headers && data.rows){
@@ -614,7 +624,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   function buildDeptModal(existingRec){
     var root = document.getElementById('ppw-modal-root');
     var isEdit = !!existingRec;
-    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_deptCache, 'PPD', DEPT.idCol);
+    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_deptCacheRaw, 'PPD', DEPT.idCol);
     root.innerHTML = '<div class="ppw-modal-bg" id="ppw-bg"><div class="ppw-modal">'
       + '<h3>' + (isEdit?'Edit':'New') + ' Department Distribution' + (isEdit?' — '+ppEsc(rid):'') + '</h3>'
       + '<div class="ppw-modal-hdr-grid">'
@@ -820,7 +830,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   function buildIndivModal(existingRec){
     var root = document.getElementById('ppw-modal-root');
     var isEdit = !!existingRec;
-    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_indivCache, 'PPI', INDIV.idCol);
+    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_indivCacheRaw, 'PPI', INDIV.idCol);
     var ppeType = existingRec ? existingRec['PPE Type'] : 'Safety Shoes';
     var typeOpts = INDIV_TYPE_OPTS.map(function(t){ return '<option value="'+t+'"'+(t===ppeType?' selected':'')+'>'+t+'</option>'; }).join('');
     var catOpts = '<option value="">—</option>' + INDIV_CAT_OPTS.map(function(c){ return '<option value="'+c+'"'+((existingRec&&existingRec['Category']===c)?' selected':'')+'>'+c+'</option>'; }).join('');
@@ -934,7 +944,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   function buildRecvModal(existingRec){
     var root = document.getElementById('ppw-modal-root');
     var isEdit = !!existingRec;
-    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_receivedCache, 'PPR', RECEIVED.idCol);
+    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_receivedCacheRaw, 'PPR', RECEIVED.idCol);
     var shoeOpts = '<option value="">-- select SKU --</option>' + getStockOptions().map(function(o){
       return '<option value="'+ppEsc(o.code)+'"'+((existingRec&&existingRec['Item Code']===o.code)?' selected':'')+'>'+ppEsc(o.label)+'</option>';
     }).join('');
