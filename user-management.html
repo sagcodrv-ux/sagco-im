@@ -229,6 +229,19 @@ function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;')
    silently create a passwordless local duplicate rather than
    actually update the real account. */
 var remoteUsers = [];
+/* Rev.166: tracks whether the live sheet has been fetched at least
+   once in THIS page load. nextUserIdSafe()/findByUsernameSafe() are
+   only as safe as remoteUsers is complete, so "+ Add User" stays
+   disabled (see markRemoteLoaded()) until the first fetch settles —
+   otherwise a click in that brief window would compute an ID/username
+   against an empty remoteUsers array, the exact blind spot this
+   revision closes. */
+var _remoteLoaded = false;
+function markRemoteLoaded(){
+  _remoteLoaded = true;
+  var btn = document.getElementById('btn-add-user');
+  if (btn && btn.style.display !== 'none') { btn.disabled = false; btn.title = ''; }
+}
 function loadRemoteUsers(cb) {
   fetch(SHEETS_URL + '?tab=users&action=read')
     .then(function (r) { return r.json(); })
@@ -248,9 +261,10 @@ function loadRemoteUsers(cb) {
           _remoteOnly: true,
         };
       });
+      markRemoteLoaded();
       cb();
     })
-    .catch(function () { remoteUsers = []; cb(); }); /* sheet unreachable — just show the local list, same as before this feature existed */
+    .catch(function () { remoteUsers = []; markRemoteLoaded(); cb(); }); /* sheet unreachable — just show the local list, same as before this feature existed */
 }
 
 /* The Sheet is now authoritative for display, for EVERY user —
@@ -265,6 +279,33 @@ function getMergedUsers() {
   var remoteIds = remoteUsers.map(function (r) { return r.id; });
   var localOnly = local.filter(function (u) { return remoteIds.indexOf(u.id) < 0; });
   return remoteUsers.concat(localOnly);
+}
+
+/* Rev.166 fix (Issam, voice, 2026-12-07): IMS_AUTH.nextUserId() and
+   IMS_AUTH.getUserByUsername() only ever look at this BROWSER's own
+   local cache (the 15 hardcoded seed accounts + whatever this browser
+   itself has created before) — never at remoteUsers, the actual live
+   'User Register' sheet that this page's own table reads to display
+   EVERYONE. On a different computer, a private window, or after this
+   browser's storage is cleared, that blind spot can hand out a User
+   ID or username that's already taken in the live sheet. Because
+   serverSetUser() on the backend matches purely by User ID and
+   overwrites the whole row, an ID collision silently replaces an
+   existing, working account's name/role/password with whatever was
+   just typed for a "new" user — exactly the "created but not
+   recognized" symptom Issam reported. A username collision is the
+   same shape of bug already fixed once this session for the
+   Contractor Register's duplicate Supplier No.: a second row sharing
+   one key, with the earlier row's login unreachable from then on.
+   Fix: generate the next ID, and check username uniqueness, against
+   getMergedUsers() (local + the live sheet) instead. */
+function nextUserIdSafe(){
+  var nums = getMergedUsers().map(function(u){ return parseInt((u.id||'USR-000').split('-')[1])||0; });
+  return 'USR-' + String(Math.max.apply(null,[0].concat(nums))+1).padStart(3,'0');
+}
+function findByUsernameSafe(un){
+  var needle = String(un||'').toLowerCase();
+  return getMergedUsers().find(function(u){ return String(u.username||'').toLowerCase()===needle; }) || null;
 }
 
 /* ── KPI update ────────────────────────────────────────────── */
@@ -376,7 +417,7 @@ function closeOverlay(){ document.getElementById('um-overlay').classList.remove(
 /* ── View / Edit user modal ────────────────────────────────── */
 function openUserModal(user, readOnly){
   var isNew=!user;
-  var u=user||{ id:IMS_AUTH.nextUserId(), status:'Active', role:'viewer', created:new Date().toISOString().split('T')[0] };
+  var u=user||{ id:nextUserIdSafe(), status:'Active', role:'viewer', created:new Date().toISOString().split('T')[0] };
   var session=IMS_AUTH.getUser();
   var isSelf=session&&session.userId===u.id;
   var canSA=IMS_AUTH.getRole()==='superadmin';
@@ -439,8 +480,9 @@ function openUserModal(user, readOnly){
     if(!nameVal||!unVal){ toast('Name and username are required.','err'); return; }
     if(isNew&&!pwVal){ toast('Password is required for new users.','err'); return; }
 
-    /* Check username uniqueness */
-    var existing=IMS_AUTH.getUserByUsername(unVal);
+    /* Check username uniqueness — against the live sheet too, not just
+       this browser's own local cache (Rev.166, see note above). */
+    var existing=findByUsernameSafe(unVal);
     if(existing&&existing.id!==u.id){ toast('Username "'+unVal+'" is already taken.','err'); return; }
 
     var users=IMS_AUTH.getUsers();
@@ -614,6 +656,14 @@ function applyRoleGate(){
   var alertEl=document.getElementById('alert-access');
 
   document.getElementById('btn-add-user').style.display=canManage?'':'none';
+  /* Rev.166: keep it visible-but-disabled until the live sheet has
+     loaded at least once this page load, so nextUserIdSafe() and
+     findByUsernameSafe() are never computed against an empty
+     remoteUsers — see loadRemoteUsers()/markRemoteLoaded() above. */
+  if(canManage && !_remoteLoaded){
+    document.getElementById('btn-add-user').disabled=true;
+    document.getElementById('btn-add-user').title='Loading the current user list from the sheet…';
+  }
 
   if(!canManage){
     alertEl.style.display='';
