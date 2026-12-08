@@ -1838,6 +1838,29 @@
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
   }
 
+  /* Rev.176 (Issam, voice, 2026-12-09) — Cooling & Process Water Treatment
+     Log hand-off: writes "Action Reference" back to the
+     cooling_process_water tab, keyed by 'Record ID'. Built once spec
+     limits existed for this log (see water-quality.html's WQSpecLimits). */
+  function notifySourceCoolingProcessWater() {
+    if (!state.sourceCoolingProcessWaterId) return;
+    fetch(SHEETS_URL + '?action=update&tab=cooling_process_water&idCol=' + encodeURIComponent('Record ID') + '&id=' + encodeURIComponent(state.sourceCoolingProcessWaterId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+
+  /* Rev.176 (Issam, voice, 2026-12-09) — Drinking Water — REDA/ALS
+     hand-off: writes "Action Reference" back to the drinking_water_reda
+     tab, keyed by 'Record ID'. */
+  function notifySourceDrinkingWaterReda() {
+    if (!state.sourceDrinkingWaterRedaId) return;
+    fetch(SHEETS_URL + '?action=update&tab=drinking_water_reda&idCol=' + encodeURIComponent('Record ID') + '&id=' + encodeURIComponent(state.sourceDrinkingWaterRedaId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+
   /* Rev.132 — new hand-off for Group C's Area Shift Inspection
      (area-inspection.html / area-inspection-mobile.html): writes
      "Action Reference" back to the area_inspection tab, keyed by
@@ -2333,6 +2356,8 @@
             notifySourceChemicalStorage();
             notifySourceChemicalSpill();
             notifySourceWaterQuality();
+            notifySourceCoolingProcessWater();
+            notifySourceDrinkingWaterReda();
             notifySourceAreaInspection();
             notifySourceEmergencyReadiness();
             notifyIncidentActionCompleted();
@@ -3859,6 +3884,38 @@
     loadUserDirectory(render);
   }
 
+  /* Rev.176 (Issam, voice, 2026-12-09) — Cooling & Process Water
+     Treatment Log hand-off — action-register.html?fromCoolingProcessWater=<id>&lane=ACT,
+     opened by water-quality.html's CPW.escalateToAction(), storing
+     incomingCoolingProcessWaterContext. */
+  function openFromCoolingProcessWater(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceCoolingProcessWaterId = ctx.recordId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Cooling & Process Water Treatment Log';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+
+  /* Rev.176 (Issam, voice, 2026-12-09) — Drinking Water — REDA/ALS
+     hand-off — action-register.html?fromDrinkingWaterReda=<id>&lane=ACT,
+     opened by water-quality.html's DWR.escalateToAction(), storing
+     incomingDrinkingWaterRedaContext. */
+  function openFromDrinkingWaterReda(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceDrinkingWaterRedaId = ctx.recordId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Drinking Water — REDA/ALS';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+
   /* Rev.132 — Area Shift Inspection hand-off —
      action-register.html?fromAreaInspection=<id>&lane=ACT, opened by
      the new escalateToAction()/escalateSaved() buttons just added to
@@ -4522,6 +4579,34 @@
         loadUserDirectory(function () { openFromWaterQuality(wqCtx); });
       } else {
         loadUserDirectory(function () { openFromWaterQuality({ recordId: fromWaterQuality }); });
+      }
+    }
+
+    /* Rev.176 (Issam, voice, 2026-12-09) — Cooling & Process Water hand-off —
+       action-register.html?fromCoolingProcessWater=<id>&lane=ACT. */
+    var fromCoolingProcessWater = params.get('fromCoolingProcessWater');
+    if (fromCoolingProcessWater) {
+      showLoadingWizard();
+      var cpwCtx = null;
+      try { cpwCtx = JSON.parse(sessionStorage.getItem('incomingCoolingProcessWaterContext') || 'null'); } catch (e) { cpwCtx = null; }
+      if (cpwCtx && String(cpwCtx.recordId) === String(fromCoolingProcessWater)) {
+        loadUserDirectory(function () { openFromCoolingProcessWater(cpwCtx); });
+      } else {
+        loadUserDirectory(function () { openFromCoolingProcessWater({ recordId: fromCoolingProcessWater }); });
+      }
+    }
+
+    /* Rev.176 (Issam, voice, 2026-12-09) — Drinking Water — REDA/ALS hand-off —
+       action-register.html?fromDrinkingWaterReda=<id>&lane=ACT. */
+    var fromDrinkingWaterReda = params.get('fromDrinkingWaterReda');
+    if (fromDrinkingWaterReda) {
+      showLoadingWizard();
+      var dwrCtx = null;
+      try { dwrCtx = JSON.parse(sessionStorage.getItem('incomingDrinkingWaterRedaContext') || 'null'); } catch (e) { dwrCtx = null; }
+      if (dwrCtx && String(dwrCtx.recordId) === String(fromDrinkingWaterReda)) {
+        loadUserDirectory(function () { openFromDrinkingWaterReda(dwrCtx); });
+      } else {
+        loadUserDirectory(function () { openFromDrinkingWaterReda({ recordId: fromDrinkingWaterReda }); });
       }
     }
 
