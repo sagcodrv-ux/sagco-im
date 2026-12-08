@@ -1827,6 +1827,17 @@
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
   }
 
+  /* Water Quality Lab Register hand-off (Issam, voice, 2026-12-08):
+     writes "Action Reference" back to the water_quality tab, keyed by
+     'Record ID'. */
+  function notifySourceWaterQuality() {
+    if (!state.sourceWaterQualityId) return;
+    fetch(SHEETS_URL + '?action=update&tab=water_quality&idCol=' + encodeURIComponent('Record ID') + '&id=' + encodeURIComponent(state.sourceWaterQualityId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+
   /* Rev.132 — new hand-off for Group C's Area Shift Inspection
      (area-inspection.html / area-inspection-mobile.html): writes
      "Action Reference" back to the area_inspection tab, keyed by
@@ -2321,6 +2332,7 @@
             notifySourcePpeIssuance();
             notifySourceChemicalStorage();
             notifySourceChemicalSpill();
+            notifySourceWaterQuality();
             notifySourceAreaInspection();
             notifySourceEmergencyReadiness();
             notifyIncidentActionCompleted();
@@ -3828,6 +3840,25 @@
     loadUserDirectory(render);
   }
 
+  /* Water Quality Lab Register hand-off (Issam, voice, 2026-12-08) —
+     action-register.html?fromWaterQuality=<id>&lane=ACT, opened by
+     water-quality.html's escalateToAction(), storing
+     incomingWaterQualityContext. One action per record (not per
+     out-of-spec parameter), covering every parameter the record has
+     out of spec together — including a stronger note when a
+     microbiological detection is among them. */
+  function openFromWaterQuality(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceWaterQualityId = ctx.recordId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Water Quality Lab Register';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+
   /* Rev.132 — Area Shift Inspection hand-off —
      action-register.html?fromAreaInspection=<id>&lane=ACT, opened by
      the new escalateToAction()/escalateSaved() buttons just added to
@@ -4477,6 +4508,20 @@
         loadUserDirectory(function () { openFromChemicalSpill(chmSplCtx); });
       } else {
         loadUserDirectory(function () { openFromChemicalSpill({ inspectionId: fromChemicalSpill }); });
+      }
+    }
+
+    /* Water Quality Lab Register hand-off —
+       action-register.html?fromWaterQuality=<id>&lane=ACT. */
+    var fromWaterQuality = params.get('fromWaterQuality');
+    if (fromWaterQuality) {
+      showLoadingWizard();
+      var wqCtx = null;
+      try { wqCtx = JSON.parse(sessionStorage.getItem('incomingWaterQualityContext') || 'null'); } catch (e) { wqCtx = null; }
+      if (wqCtx && String(wqCtx.recordId) === String(fromWaterQuality)) {
+        loadUserDirectory(function () { openFromWaterQuality(wqCtx); });
+      } else {
+        loadUserDirectory(function () { openFromWaterQuality({ recordId: fromWaterQuality }); });
       }
     }
 
