@@ -1801,6 +1801,32 @@
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
   }
 
+  /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Storage Conditions
+     hand-off (chemical-inventory.html, Storage Conditions table, build
+     item 4): writes "Action Reference" back to the
+     chemical_storage_conditions tab, keyed by 'Inspection Ref'. */
+  function notifySourceChemicalStorage() {
+    if (!state.sourceChemicalStorageId) return;
+    fetch(SHEETS_URL + '?action=update&tab=chemical_storage_conditions&idCol=' + encodeURIComponent('Inspection Ref') + '&id=' + encodeURIComponent(state.sourceChemicalStorageId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+
+  /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Spill Records hand-off
+     (chemical-inventory.html, Spill Records table, build item 15): writes
+     "CAPA Ref" back to the chemical_spill_records tab, keyed by
+     'Spill Ref'. (The Incident Register's own, separate, fromChemicalSpill
+     hand-off writes "Incident Ref" back to the same row — see
+     incident-register.html.) */
+  function notifySourceChemicalSpill() {
+    if (!state.sourceChemicalSpillId) return;
+    fetch(SHEETS_URL + '?action=update&tab=chemical_spill_records&idCol=' + encodeURIComponent('Spill Ref') + '&id=' + encodeURIComponent(state.sourceChemicalSpillId), {
+      method: 'POST',
+      body: JSON.stringify({ 'CAPA Ref': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+
   /* Rev.132 — new hand-off for Group C's Area Shift Inspection
      (area-inspection.html / area-inspection-mobile.html): writes
      "Action Reference" back to the area_inspection tab, keyed by
@@ -2293,6 +2319,8 @@
             notifySourceFireExtinguisherInspection();
             notifySourceSecurityPatrol();
             notifySourcePpeIssuance();
+            notifySourceChemicalStorage();
+            notifySourceChemicalSpill();
             notifySourceAreaInspection();
             notifySourceEmergencyReadiness();
             notifyIncidentActionCompleted();
@@ -3768,6 +3796,38 @@
     loadUserDirectory(render);
   }
 
+  /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Storage Conditions
+     hand-off — action-register.html?fromChemicalStorage=<id>&lane=ACT,
+     opened by chemical-inventory.html's new escalateStoSelected()
+     button (build item 4), storing incomingChemicalStorageContext. */
+  function openFromChemicalStorage(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceChemicalStorageId = ctx.inspectionId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Chemical Storage Inspection';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+
+  /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Spill Records hand-off
+     — action-register.html?fromChemicalSpill=<id>&lane=ACT, opened by
+     chemical-inventory.html's new escalateSplToAction() button (build
+     item 15), storing incomingChemicalSpillContext. */
+  function openFromChemicalSpill(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceChemicalSpillId = ctx.inspectionId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Chemical Spill Record';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+
   /* Rev.132 — Area Shift Inspection hand-off —
      action-register.html?fromAreaInspection=<id>&lane=ACT, opened by
      the new escalateToAction()/escalateSaved() buttons just added to
@@ -4389,6 +4449,34 @@
         loadUserDirectory(function () { openFromPpeIssuance(ppeCtx); });
       } else {
         loadUserDirectory(function () { openFromPpeIssuance({ recordId: fromPpeIssuance }); });
+      }
+    }
+
+    /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Storage Conditions
+       hand-off — action-register.html?fromChemicalStorage=<id>&lane=ACT. */
+    var fromChemicalStorage = params.get('fromChemicalStorage');
+    if (fromChemicalStorage) {
+      showLoadingWizard();
+      var chmStoCtx = null;
+      try { chmStoCtx = JSON.parse(sessionStorage.getItem('incomingChemicalStorageContext') || 'null'); } catch (e) { chmStoCtx = null; }
+      if (chmStoCtx && String(chmStoCtx.inspectionId) === String(fromChemicalStorage)) {
+        loadUserDirectory(function () { openFromChemicalStorage(chmStoCtx); });
+      } else {
+        loadUserDirectory(function () { openFromChemicalStorage({ inspectionId: fromChemicalStorage }); });
+      }
+    }
+
+    /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Spill Records
+       hand-off — action-register.html?fromChemicalSpill=<id>&lane=ACT. */
+    var fromChemicalSpill = params.get('fromChemicalSpill');
+    if (fromChemicalSpill) {
+      showLoadingWizard();
+      var chmSplCtx = null;
+      try { chmSplCtx = JSON.parse(sessionStorage.getItem('incomingChemicalSpillContext') || 'null'); } catch (e) { chmSplCtx = null; }
+      if (chmSplCtx && String(chmSplCtx.inspectionId) === String(fromChemicalSpill)) {
+        loadUserDirectory(function () { openFromChemicalSpill(chmSplCtx); });
+      } else {
+        loadUserDirectory(function () { openFromChemicalSpill({ inspectionId: fromChemicalSpill }); });
       }
     }
 

@@ -1678,6 +1678,53 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }, {obsPhotoSourceCaseId: caseId});
   }
 
+  /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Spill Records hand-off
+     (incident-register.html?fromChemicalSpill=CHM-SPL-...), opened by
+     chemical-inventory.html's new escalateSplToIncident() button (build
+     item 15) for a serious spill (Major severity, or reached a drain/
+     soil/water). Same sessionStorage-plus-URL-verification pattern as
+     openAddFromObservation() above, and the same direct back-reference
+     write as capa-wizard.js's notifySourceChemicalSpill() — except this
+     writes 'Incident Ref' (not 'CAPA Ref') straight onto the
+     chemical_spill_records row, since there's no intermediate
+     escalations-tracking table for this hand-off (unlike Observation's
+     obs_escalations). */
+  function openAddFromChemicalSpill(spillId){
+    var cfg = TABLES['register'];
+    if (!can('add')) return;
+    var ctx = null;
+    try { ctx = JSON.parse(sessionStorage.getItem('incomingChemicalSpillIncidentContext') || 'null'); } catch(e){ ctx = null; }
+    var matched = ctx && String(ctx.caseId) === String(spillId);
+
+    var initial = {};
+    var suggestedId = nextSequentialId('register');
+    if (suggestedId) initial[cfg.idCol] = suggestedId;
+    initial['Status'] = 'OPEN';
+    if (matched){
+      initial['Description'] = ctx.description || '';
+      initial['Location'] = ctx.location || '';
+      initial['Date'] = ctx.date || '';
+      initial['Classification'] = ctx.category || '';
+    }
+    var formFields = effectiveFields('register', {hideInjury: true});
+    showModal('register', 'New Incident — from Chemical Spill' + (matched ? ' ' + spillId : ''), formFields, initial, function(values, close){
+      values[STATUS_COL] = 'Active';
+      postJSON('write', {tab: cfg.tabKey}, [values]).then(function(res){
+        close();
+        var savedIncidentId = values[cfg.idCol];
+        if (savedIncidentId){
+          postJSON('update', {tab: 'chemical_spill_records', idCol: 'Spill Ref', id: spillId}, {
+            'Incident Ref': savedIncidentId
+          }).catch(function(){ /* silent — the incident itself already saved; a missed back-reference isn't worth alarming over */ });
+        }
+        reloadTabAndDashboard('register');
+      }).catch(function(){
+        alert('Could not save — check your connection.');
+        if (window._incReenableModalSave) window._incReenableModalSave();
+      });
+    });
+  }
+
   /* Deep link — incident-register.html?incident=INC-2026-0XX, used by
      the hyperlinked CAPA/ACT Reference and Source Observation Case ID
      cells elsewhere in this app (and by anything else that wants to
@@ -1711,6 +1758,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         try { renderDashboard(); } catch(e){ /* dashboard rendering is cosmetic; never block on it */ }
         var fromObservation = new URLSearchParams(window.location.search).get('fromObservation');
         if (fromObservation) { openAddFromObservation(fromObservation); return; }
+        var fromChemicalSpill = new URLSearchParams(window.location.search).get('fromChemicalSpill');
+        if (fromChemicalSpill) { openAddFromChemicalSpill(fromChemicalSpill); return; }
         var deepLinkIncident = new URLSearchParams(window.location.search).get('incident');
         if (deepLinkIncident) jumpToIncident(deepLinkIncident);
       });
