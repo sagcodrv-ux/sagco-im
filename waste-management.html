@@ -172,10 +172,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
 <div class="back-row"><a href="oc02-environment.html" class="back-link">← OC-02 Environment &amp; Energy</a></div>
 
 <div class="sec-banner">WASTE MANAGEMENT — QUICK STATUS</div>
-<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px">
+<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">
   <div class="kpi-card kc-nvy"><div class="kpi-lbl">Records Logged</div><div class="kpi-val" id="wmw-kpi-total">—</div><div class="kpi-sub" id="wmw-kpi-total-sub">All time</div></div>
   <div class="kpi-card kc-blue"><div class="kpi-lbl">Food Waste Trips (YTD)</div><div class="kpi-val" id="wmw-kpi-trips">—</div><div class="kpi-sub">2 × 2-yard containers, Jan–Aug 2026</div></div>
   <div class="kpi-card kc-grn"><div class="kpi-lbl">Waste Streams</div><div class="kpi-val">3</div><div class="kpi-sub">General Waste · Food Waste · Hazardous/Chemical</div></div>
+  <div class="kpi-card kc-amb"><div class="kpi-lbl">Hazardous Doc Compliance</div><div class="kpi-val" id="wmw-kpi-compliance">—</div><div class="kpi-sub" id="wmw-kpi-compliance-sub">Manifest + attachment · since 1 Jan 2027 · target 100% — <a href="#" onclick="WMW.openComplianceList();return false" style="color:var(--wmw-gold-lt)">view list</a></div></div>
 </div>
 
 <div class="sec-banner">WASTE STREAMS AT SAGCO <span style="font-weight:400;color:var(--wmw-text-dim);text-transform:none;letter-spacing:0">— click a card to filter the register below</span></div>
@@ -403,6 +404,75 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
       }
     });
     setTxt('wmw-kpi-trips', trips || 0);
+    renderComplianceKPI(all);
+  }
+
+  /* ── Hazardous Doc Compliance KPI (Issam, voice, 2026-12-09) ─────
+     Target: 100% of hazardous waste records have both a Manifest No.
+     and an enclosed document. Issam's own concern on the call: turning
+     this on today, counting every old hazardous record, would show a
+     weak number on day one (most are missing documents — the same gap
+     found on WM-2026-0015). Agreed fix: count only records dated on or
+     after 1 Jan 2027 against the target. Older records are NOT hidden
+     — they still show up in the "view list" above as missing, so the
+     team can still fix them when they have time — they just don't
+     pull today's percentage down. Nothing about how a record is saved
+     changes; this is a read-only check layered on top. ── */
+  var DOC_BASELINE_DATE = '2027-01-01';
+  function isHazardousRecord(r){ return r['Waste Stream'] === STREAM_HZ; }
+  function isCountedForBaseline(r){ return String(r['Date'] || '') >= DOC_BASELINE_DATE; }
+  function hasDocCompliance(r){
+    var hasManifest = !!String(r['Manifest No.'] || '').trim();
+    var hasDoc = parseJSONArr(r['Attachments (JSON)']).length > 0;
+    return hasManifest && hasDoc;
+  }
+  function renderComplianceKPI(all){
+    var el = document.getElementById('wmw-kpi-compliance');
+    var subEl = document.getElementById('wmw-kpi-compliance-sub');
+    if (!el) return;
+    var counted = all.filter(function(r){ return isHazardousRecord(r) && isCountedForBaseline(r); });
+    if (!counted.length){
+      el.textContent = '—';
+      el.style.color = '';
+      if (subEl) subEl.innerHTML = 'No hazardous records yet since 1 Jan 2027 · target 100% — <a href="#" onclick="WMW.openComplianceList();return false" style="color:var(--wmw-gold-lt)">view list</a>';
+      return;
+    }
+    var compliant = counted.filter(hasDocCompliance);
+    var pct = Math.round((compliant.length / counted.length) * 100);
+    el.textContent = pct + '%';
+    el.style.color = pct === 100 ? 'var(--wmw-grn)' : (pct < 50 ? 'var(--wmw-red)' : 'var(--wmw-amb)');
+    if (subEl) subEl.innerHTML = compliant.length + ' of ' + counted.length + ' hazardous records since 1 Jan 2027 ✓ manifest + attachment · target 100% — <a href="#" onclick="WMW.openComplianceList();return false" style="color:var(--wmw-gold-lt)">view list</a>';
+  }
+  function openComplianceList(){
+    var missing = getRecs().filter(function(r){ return isHazardousRecord(r) && !hasDocCompliance(r); });
+    missing.sort(function(a, b){ return String(b['Date'] || '').localeCompare(String(a['Date'] || '')); });
+    var rows = missing.map(function(r){
+      var hasManifest = !!String(r['Manifest No.'] || '').trim();
+      var hasDoc = parseJSONArr(r['Attachments (JSON)']).length > 0;
+      var bits = [];
+      if (!hasManifest) bits.push('Manifest No.');
+      if (!hasDoc) bits.push('Attachment');
+      var counted = isCountedForBaseline(r);
+      return '<tr class="aiw-row" onclick="WMW.closeModal();WMW.editById(\'' + wEsc(r['Record ID']) + '\')">'
+        + '<td style="font-weight:700;color:var(--wmw-gold-lt)">' + wCell(r['Record ID']) + '</td>'
+        + '<td>' + wCell(r['Date']) + '</td>'
+        + '<td>' + wCell(r['Waste Material']) + '</td>'
+        + '<td style="color:var(--wmw-amb)">' + wEsc(bits.join(' + ')) + '</td>'
+        + '<td>' + (counted ? '<span style="color:var(--wmw-red)">counts against target</span>' : '<span style="color:var(--wmw-text-dim)">legacy — before 1 Jan 2027, not counted</span>') + '</td>'
+        + '</tr>';
+    }).join('');
+    var body = rows || '<tr><td colspan="5" class="empty-state">No missing hazardous documents found</td></tr>';
+    var html = ''
+      + '<div class="wmw-overlay" onclick="if(event.target===this) WMW.closeModal()">'
+      + '<div class="wmw-modal" style="max-width:780px">'
+      + '<div class="wmw-modal-hd"><span>Hazardous Waste — Missing Manifest / Attachment</span><button onclick="WMW.closeModal()">✕</button></div>'
+      + '<div class="wmw-modal-bd" style="display:block">'
+      + '<div style="font-size:10.5px;color:var(--wmw-text-dim);margin-bottom:10px">Click a row to open and fix that record. Records dated before 1 Jan 2027 are listed for cleanup but do not count against the compliance target.</div>'
+      + '<div class="wmw-table-wrap"><table><thead><tr><th>Record ID</th><th>Date</th><th>Waste Material</th><th>Missing</th><th>Target status</th></tr></thead><tbody>' + body + '</tbody></table></div>'
+      + '</div>'
+      + '<div class="wmw-modal-ft"><button class="aiw-btn" onclick="WMW.closeModal()">Close</button></div>'
+      + '</div></div>';
+    document.getElementById('wmw-modal-root').innerHTML = html;
   }
 
   /* ── Register table ───────────────────────────────────────────── */
@@ -592,24 +662,35 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
 
   function buildHazardousTable(hzRecords){
     if (!hzRecords.length){
-      return '<table><thead><tr><th>Month</th><th>Hazardous / Chemical Waste (kg)</th><th>Trend (by weight)</th></tr></thead>'
-        + '<tbody><tr><td colspan="3" class="empty-state">No records in this filter</td></tr></tbody></table>';
+      return '<table><thead><tr><th>Month</th><th>Hazardous / Chemical Waste (kg)</th><th>Trend (by weight)</th><th>Doc Compliance (manifest + attachment)</th></tr></thead>'
+        + '<tbody><tr><td colspan="4" class="empty-state">No records in this filter</td></tr></tbody></table>';
     }
     var months = {};
     hzRecords.forEach(function(r){
       var mk = monthKey(r['Date']); if (!mk) return;
       var qty = parseFloat(r['Quantity']); if (isNaN(qty)) return;
       var unit = String(r['Unit'] || '').trim();
-      if (!months[mk]) months[mk] = { kg: 0, hasKg: false, other: {} };
+      if (!months[mk]) months[mk] = { kg: 0, hasKg: false, other: {}, docTotal: 0, docCompliant: 0, anyCounted: false };
       var b = months[mk];
       if (unit === 'kg'){ b.kg += qty; b.hasKg = true; }
       else if (unit === 'Tonnes'){ b.kg += qty * 1000; b.hasKg = true; }
       else if (unit) b.other[unit] = (b.other[unit] || 0) + qty;
+      if (isCountedForBaseline(r)){
+        b.anyCounted = true;
+        b.docTotal++;
+        if (hasDocCompliance(r)) b.docCompliant++;
+      }
     });
     var keys = Object.keys(months).sort().reverse();
     function sideNote(b){
       var bits = Object.keys(b.other).map(function(u){ return fmtNum(b.other[u]) + ' ' + u; });
       return bits.length ? ('<div style="font-size:9.5px;color:var(--wmw-text-dim);margin-top:2px">also ' + wEsc(bits.join(' · ')) + '</div>') : '';
+    }
+    function complianceCell(b){
+      if (!b.anyCounted) return '<span style="color:var(--wmw-text-dim)">(before baseline)</span>';
+      var pct = Math.round((b.docCompliant / b.docTotal) * 100);
+      var color = pct === 100 ? 'var(--wmw-grn)' : (pct < 50 ? 'var(--wmw-red)' : 'var(--wmw-amb)');
+      return '<span style="color:' + color + '">' + b.docCompliant + '/' + b.docTotal + ' (' + pct + '%)</span>';
     }
     var rows = keys.map(function(mk, i){
       var m = months[mk];
@@ -619,9 +700,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
         + '<td style="font-weight:700;color:var(--wmw-gold-lt)">' + wEsc(monthLabel(mk)) + '</td>'
         + '<td style="font-weight:700">' + (m.hasKg ? fmtNum(m.kg) + ' kg' : DIM_DASH) + sideNote(m) + '</td>'
         + '<td>' + (pm ? trendHtmlFor(m.kg, pm.kg, m.hasKg, pm.hasKg) : DIM_DASH) + '</td>'
+        + '<td>' + complianceCell(m) + '</td>'
         + '</tr>';
     }).join('');
-    return '<table><thead><tr><th>Month</th><th>Hazardous / Chemical Waste (kg)</th><th>Trend (by weight)</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    return '<table><thead><tr><th>Month</th><th>Hazardous / Chemical Waste (kg)</th><th>Trend (by weight)</th><th>Doc Compliance (manifest + attachment)</th></tr></thead><tbody>' + rows + '</tbody></table>';
   }
 
   function reportParts(year){
@@ -967,6 +1049,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
     openSummaryReport: openSummaryReport,
     renderSummaryReport: renderSummaryReport,
     printSummaryReport: printSummaryReport,
+    openComplianceList: openComplianceList,
+    editById: function(id){
+      var r = getRecs().filter(function(x){ return x['Record ID'] === id; })[0];
+      if (r) openForm(r);
+    },
     save: save,
     onFilesSelected: onFilesSelected,
     removeAttachment: removeAttachment,
