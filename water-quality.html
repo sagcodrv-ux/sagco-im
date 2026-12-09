@@ -417,7 +417,21 @@ window.WQSpecLimits = (function(){
     });
     var who = currentUserName(), when = new Date().toISOString().slice(0,10);
     var defSrc = DEFAULTS[register] || {};
-    var ops = Object.keys(byParam).map(function(p){
+    /* Rev.178 (2026-12-09) — batched instead of one fetch() per
+       parameter. The old code fired one concurrent request PER
+       PARAMETER (14 for CPW) via Promise.all, which — even with the
+       Apps Script side now locked (see writeRows()/updateRowById()) —
+       is still 14 separate round trips queuing up behind that lock.
+       New rows (first-time save into a freshly created spec-limits
+       tab, exactly what happened with Issam's CPW save) are now sent
+       as ONE 'create' call with every new row at once, since writeRows()
+       already accepts an array; existing rows still go one 'update'
+       call each, since updateRowById() only patches a single row by
+       id, but that is now a small, safe remainder rather than the
+       whole batch. */
+    var newRecs = [];
+    var updateOps = [];
+    Object.keys(byParam).forEach(function(p){
       var v = byParam[p];
       var recId = register + '::' + p;
       var existing = _rows.filter(function(r){ return r['Register']===register && r['Parameter']===p; })[0];
@@ -426,10 +440,14 @@ window.WQSpecLimits = (function(){
         'Min': v.min, 'Max': v.max, 'Source': (defSrc[p] && defSrc[p].source) || '',
         'Updated By': who, 'Updated Date': when, 'Record Status': 'Active'
       };
-      return existing
-        ? postJSON('update', { tab: TAB, idCol: 'Record ID', id: recId }, rec)
-        : postJSON('create', { tab: TAB }, rec);
+      if (existing) {
+        updateOps.push(postJSON('update', { tab: TAB, idCol: 'Record ID', id: recId }, rec));
+      } else {
+        newRecs.push(rec);
+      }
     });
+    var ops = updateOps.slice();
+    if (newRecs.length) ops.push(postJSON('create', { tab: TAB }, newRecs));
     Promise.all(ops).then(function(){
       loadAll(function(){
         closeEditor();
