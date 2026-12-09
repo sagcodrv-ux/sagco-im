@@ -153,6 +153,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
   .wmw-print-wrap thead th{color:#333 !important;font-weight:700}
   .wmw-print-wrap .sig-row{display:flex;justify-content:space-between;margin-top:34px}
   .wmw-print-wrap .sig-box{width:30%;text-align:center;border-top:1px solid #000;padding-top:4px;font-size:10.5px}
+  /* Waste Summary Report print — same hidden-until-print pattern as the
+     slip above, its own body-class toggle so printing a slip and
+     printing the report never fight over which one is "the" printed
+     content (Issam, voice, 2026-12-09: report should be its own thing,
+     not a permanent part of the page body). */
+  body.wmw-printing-report .wmw-table-wrap{display:none !important}
+  body.wmw-printing-report .wmw-print-wrap{display:block !important;visibility:visible !important;position:absolute;left:0;top:0;width:100%;color:#000;background:#fff;padding:20px}
+  body.wmw-printing-report .wmw-print-wrap *{visibility:visible !important}
+  .wmw-print-wrap .waste-report{max-width:900px;margin:0 auto}
+  .wmw-print-wrap .waste-report h2{text-align:center;margin:0 0 4px;font-size:16px}
+  .wmw-print-wrap .waste-report .sub{text-align:center;font-size:12px;margin-bottom:6px;color:#333}
+  .wmw-print-wrap .waste-report .filter-note{font-size:10.5px;color:#555;margin-bottom:14px;text-align:center}
+  .wmw-print-wrap .waste-report h3{font-size:13px;margin:16px 0 6px}
 }
 </style>
 </head><body><div class="wmw-dark-wrap">
@@ -163,24 +176,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
   <div class="kpi-card kc-nvy"><div class="kpi-lbl">Records Logged</div><div class="kpi-val" id="wmw-kpi-total">—</div><div class="kpi-sub" id="wmw-kpi-total-sub">All time</div></div>
   <div class="kpi-card kc-blue"><div class="kpi-lbl">Food Waste Trips (YTD)</div><div class="kpi-val" id="wmw-kpi-trips">—</div><div class="kpi-sub">2 × 2-yard containers, Jan–Aug 2026</div></div>
   <div class="kpi-card kc-grn"><div class="kpi-lbl">Waste Streams</div><div class="kpi-val">3</div><div class="kpi-sub">General Waste · Food Waste · Hazardous/Chemical</div></div>
-</div>
-
-<div class="sec-banner">MONTHLY WASTE SUMMARY <span style="font-weight:400;color:var(--wmw-text-dim);text-transform:none;letter-spacing:0">— weight in kilograms (tonnes converted); trips/drums/other units counted separately below, never mixed into the weight total</span></div>
-<div class="wmw-table-wrap" style="margin-bottom:0">
-  <table>
-    <thead><tr>
-      <th>Month</th><th>General (kg)</th><th>Food (kg)</th><th>Hazardous (kg)</th><th>Total (kg)</th><th>Trend vs prior month</th>
-    </tr></thead>
-    <tbody id="wmw-summary-kg-tbody"><tr><td colspan="6" class="empty-state"><strong>Loading…</strong></td></tr></tbody>
-  </table>
-</div>
-<div class="wmw-table-wrap" style="margin-top:0;margin-bottom:14px;border-top:none">
-  <table>
-    <thead><tr>
-      <th>Month</th><th>General — other units</th><th>Food — other units</th><th>Hazardous — other units</th>
-    </tr></thead>
-    <tbody id="wmw-summary-count-tbody"><tr><td colspan="4" class="empty-state"><strong>Loading…</strong></td></tr></tbody>
-  </table>
 </div>
 
 <div class="sec-banner">WASTE STREAMS AT SAGCO <span style="font-weight:400;color:var(--wmw-text-dim);text-transform:none;letter-spacing:0">— click a card to filter the register below</span></div>
@@ -209,6 +204,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
   <button class="aiw-btn" id="wmw-btn-remove" disabled onclick="WMW.removeSelected()">Remove</button>
   <button class="aiw-btn" onclick="WMW.printRegister()">🖨 Print Register</button>
   <button class="aiw-btn" id="wmw-btn-slip" disabled onclick="WMW.printSlipSelected()">🖨 Print Slip</button>
+  <button class="aiw-btn" onclick="WMW.openSummaryReport()">📊 Waste Summary Report</button>
   <span style="margin-left:auto;font-size:10px;color:var(--wmw-text-dim)" id="wmw-count-sub"></span>
 </div>
 <div style="font-size:9.5px;color:var(--wmw-text-dim);padding:4px 14px;background:var(--wmw-bg2);border:1px solid var(--wmw-border-gold);border-top:none;border-bottom:none" id="wmw-diag-sub">
@@ -473,25 +469,43 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
     });
   }
 
-  /* ── Monthly Waste Summary (Issam, voice, 2026-12-09) ────────────
+  function render(){ renderKPIs(); renderTable(); renderStreamCards(); }
+
+  /* ── Waste Summary Report (Issam, voice, 2026-12-09) ─────────────
      ISO 14001 scope-check raised a gap: no waste KPI exists yet (the
      core 10-KPI set has none, and the sustainability baseline — ~704
-     m³/month solid waste — has no classified-by-stream target). This
-     is the simple option agreed on the call: one box, by month, split
-     by the three streams, weight in kilograms only (tonnes converted,
-     1 t = 1000 kg) since that's what an auditor and a future KPI would
-     actually track. Units that aren't a weight (Trips, Drums, m³, Bags,
-     Box, PCS, EACH, L) are never added into the kg figure — mixing a
-     trip count into a kilogram total would be meaningless — so they're
-     summed separately per unit and shown in their own table underneath.
-     Deliberately shows "—" rather than "0" for a stream/month that has
-     no weight-unit records at all, so an empty cell reads as "nothing
-     recorded in kg yet" rather than "zero kilograms collected" — Food
-     and General Waste are mostly logged in Trips today, so most of
-     their kg cells are expected to read "—" until that changes. ── */
+     m³/month solid waste — has no classified-by-stream target). First
+     cut of this was two always-visible tables on the page body; Issam
+     asked instead for a separate report (opened by its own button, not
+     living permanently on the page), filtered by year and by whatever
+     search/stream/date filter is already active on the register below
+     — and split the two tables by what each stream actually measures:
+       - General & Food Waste: main figure is TRIPS (that's what these
+         two streams are actually logged in), with Total/Trend also by
+         trips. A weight figure, when one happens to be recorded, shows
+         as a small "also NN kg" side-note — informational, never added
+         into the trips total, since mixing a trip count with a weight
+         would be meaningless.
+       - Hazardous / Chemical Waste: main figure is KILOGRAMS (tonnes
+         converted, 1 t = 1000 kg) — hazardous waste should be tracked
+         by weight, per Issam — with its own Total/Trend by weight, and
+         drums/bags/other non-weight units shown the same way, as a
+         side-note beside the kg figure.
+     If the active filter removes an entire group (e.g. filtered to
+     "General Waste" only), that group's table shows "No records in
+     this filter" instead of an all-dash table — the empty table body
+     IS the "zeros" case elsewhere on this page, but here it would be
+     misread as "zero waste that month" rather than "filtered out", so
+     it gets its own explicit message. ── */
+  var STREAM_GF = ['General Waste', 'Food Waste'];
+  var STREAM_HZ = 'Hazardous / Chemical Waste';
   function monthKey(dateStr){
-    var m = String(dateStr||'').match(/^(\d{4})-(\d{2})/);
+    var m = String(dateStr || '').match(/^(\d{4})-(\d{2})/);
     return m ? (m[1] + '-' + m[2]) : null;
+  }
+  function yearOf(dateStr){
+    var m = String(dateStr || '').match(/^(\d{4})/);
+    return m ? m[1] : null;
   }
   var MONTH_NAMES_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   function monthLabel(key){
@@ -505,87 +519,180 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
     return String(r);
   }
   var DIM_DASH = '<span style="color:var(--wmw-text-dim)">—</span>';
-  function kgCell(bucket){ return bucket.hasKg ? fmtNum(bucket.kg) : DIM_DASH; }
-  function unitsCell(bucket){
-    var keys = Object.keys(bucket.units);
-    if (!keys.length) return DIM_DASH;
-    return wEsc(keys.map(function(u){ return fmtNum(bucket.units[u]) + ' ' + u; }).join(' · '));
+  function trendHtmlFor(cur, prev, hasCur, hasPrev){
+    if (!hasCur && !hasPrev) return DIM_DASH;
+    if (prev > 0){
+      var pct = Math.round(((cur - prev) / prev) * 100);
+      if (cur > prev) return '<span style="color:var(--wmw-red)">▲ ' + pct + '%</span>';
+      if (cur < prev) return '<span style="color:var(--wmw-grn)">▼ ' + Math.abs(pct) + '%</span>';
+      return '<span style="color:var(--wmw-text-dim)">no change</span>';
+    }
+    if (cur > 0) return '<span style="color:var(--wmw-red)">▲ new</span>';
+    return DIM_DASH;
   }
-  function renderMonthlySummary(){
-    var kgBody = document.getElementById('wmw-summary-kg-tbody');
-    var cntBody = document.getElementById('wmw-summary-count-tbody');
-    if (!kgBody && !cntBody) return;
-    var months = {};
-    getRecs().forEach(function(r){
-      var mk = monthKey(r['Date']);
-      var stream = r['Waste Stream'];
-      if (!mk || STREAMS.indexOf(stream) < 0) return;
-      var qty = parseFloat(r['Quantity']);
-      if (isNaN(qty)) return;
-      var unit = String(r['Unit'] || '').trim();
-      if (!months[mk]){
-        months[mk] = {};
-        STREAMS.forEach(function(s){ months[mk][s] = { kg: 0, hasKg: false, units: {} }; });
-      }
-      var bucket = months[mk][stream];
-      if (unit === 'kg'){ bucket.kg += qty; bucket.hasKg = true; }
-      else if (unit === 'Tonnes'){ bucket.kg += qty * 1000; bucket.hasKg = true; }
-      else if (unit){ bucket.units[unit] = (bucket.units[unit] || 0) + qty; }
-    });
-    var keys = Object.keys(months).sort().reverse(); // most recent month first
-    if (!keys.length){
-      if (kgBody) kgBody.innerHTML = '<tr><td colspan="6" class="empty-state">No dated records yet</td></tr>';
-      if (cntBody) cntBody.innerHTML = '<tr><td colspan="4" class="empty-state">No dated records yet</td></tr>';
-      return;
-    }
-    function monthTotal(mk){
-      var m = months[mk], hasAny = false, sum = 0;
-      STREAMS.forEach(function(s){ if (m[s].hasKg){ hasAny = true; sum += m[s].kg; } });
-      return { sum: sum, hasAny: hasAny };
-    }
-    if (kgBody){
-      kgBody.innerHTML = keys.map(function(mk, i){
-        var m = months[mk];
-        var tot = monthTotal(mk);
-        var trendHtml = DIM_DASH;
-        var prevKey = keys[i + 1]; // next entry in descending order = the chronologically previous month
-        if (prevKey){
-          var prevTot = monthTotal(prevKey);
-          if (tot.hasAny || prevTot.hasAny){
-            if (prevTot.sum > 0){
-              var pct = Math.round(((tot.sum - prevTot.sum) / prevTot.sum) * 100);
-              if (tot.sum > prevTot.sum) trendHtml = '<span style="color:var(--wmw-red)">▲ ' + pct + '%</span>';
-              else if (tot.sum < prevTot.sum) trendHtml = '<span style="color:var(--wmw-grn)">▼ ' + Math.abs(pct) + '%</span>';
-              else trendHtml = '<span style="color:var(--wmw-text-dim)">no change</span>';
-            } else if (tot.sum > 0){
-              trendHtml = '<span style="color:var(--wmw-red)">▲ new</span>';
-            }
-          }
-        }
-        return '<tr>'
-          + '<td style="font-weight:700;color:var(--wmw-gold-lt)">' + wEsc(monthLabel(mk)) + '</td>'
-          + '<td>' + kgCell(m['General Waste']) + '</td>'
-          + '<td>' + kgCell(m['Food Waste']) + '</td>'
-          + '<td>' + kgCell(m['Hazardous / Chemical Waste']) + '</td>'
-          + '<td style="font-weight:700">' + (tot.hasAny ? fmtNum(tot.sum) : DIM_DASH) + '</td>'
-          + '<td>' + trendHtml + '</td>'
-          + '</tr>';
-      }).join('');
-    }
-    if (cntBody){
-      cntBody.innerHTML = keys.map(function(mk){
-        var m = months[mk];
-        return '<tr>'
-          + '<td style="font-weight:700;color:var(--wmw-gold-lt)">' + wEsc(monthLabel(mk)) + '</td>'
-          + '<td>' + unitsCell(m['General Waste']) + '</td>'
-          + '<td>' + unitsCell(m['Food Waste']) + '</td>'
-          + '<td>' + unitsCell(m['Hazardous / Chemical Waste']) + '</td>'
-          + '</tr>';
-      }).join('');
-    }
+  function availableYears(){
+    var set = {};
+    getRecs().forEach(function(r){ var y = yearOf(r['Date']); if (y) set[y] = true; });
+    return Object.keys(set).sort().reverse();
+  }
+  function reportBaseRecords(year){
+    return filteredRecs().filter(function(r){ return yearOf(r['Date']) === year; });
+  }
+  function filterSummaryText(){
+    var f = _filters, parts = [];
+    if (f.stream) parts.push('stream = "' + f.stream + '"');
+    if (f.search) parts.push('search "' + f.search + '"');
+    if (f.dateFrom) parts.push('from ' + f.dateFrom);
+    if (f.dateTo) parts.push('to ' + f.dateTo);
+    return parts.length ? ('Filtered by ' + parts.join(' · ') + '.') : 'No filter active — showing every record for this year.';
   }
 
-  function render(){ renderKPIs(); renderTable(); renderStreamCards(); renderMonthlySummary(); }
+  function buildTripsTable(gfRecords){
+    if (!gfRecords.length){
+      return '<table><thead><tr><th>Month</th><th>General Waste</th><th>Food Waste</th><th>Total (Trips)</th><th>Trend (Trips)</th></tr></thead>'
+        + '<tbody><tr><td colspan="5" class="empty-state">No records in this filter</td></tr></tbody></table>';
+    }
+    var months = {};
+    gfRecords.forEach(function(r){
+      var mk = monthKey(r['Date']);
+      var stream = r['Waste Stream'];
+      if (!mk || STREAM_GF.indexOf(stream) < 0) return;
+      var qty = parseFloat(r['Quantity']); if (isNaN(qty)) return;
+      var unit = String(r['Unit'] || '').trim();
+      if (!months[mk]){ months[mk] = {}; STREAM_GF.forEach(function(s){ months[mk][s] = { trips: 0, kg: 0, hasKg: false, other: {} }; }); }
+      var b = months[mk][stream];
+      if (unit === 'Trips') b.trips += qty;
+      else if (unit === 'kg'){ b.kg += qty; b.hasKg = true; }
+      else if (unit === 'Tonnes'){ b.kg += qty * 1000; b.hasKg = true; }
+      else if (unit) b.other[unit] = (b.other[unit] || 0) + qty;
+    });
+    var keys = Object.keys(months).sort().reverse();
+    function monthTrips(mk){ var m = months[mk]; return STREAM_GF.reduce(function(s, st){ return s + m[st].trips; }, 0); }
+    function sideNote(b){
+      var bits = [];
+      if (b.hasKg) bits.push(fmtNum(b.kg) + ' kg');
+      Object.keys(b.other).forEach(function(u){ bits.push(fmtNum(b.other[u]) + ' ' + u); });
+      return bits.length ? ('<div style="font-size:9.5px;color:var(--wmw-text-dim);margin-top:2px">also ' + wEsc(bits.join(' · ')) + '</div>') : '';
+    }
+    var rows = keys.map(function(mk, i){
+      var m = months[mk];
+      var tot = monthTrips(mk);
+      var prevKey = keys[i + 1];
+      var prevTot = prevKey ? monthTrips(prevKey) : 0;
+      return '<tr>'
+        + '<td style="font-weight:700;color:var(--wmw-gold-lt)">' + wEsc(monthLabel(mk)) + '</td>'
+        + '<td>' + fmtNum(m['General Waste'].trips) + ' trips' + sideNote(m['General Waste']) + '</td>'
+        + '<td>' + fmtNum(m['Food Waste'].trips) + ' trips' + sideNote(m['Food Waste']) + '</td>'
+        + '<td style="font-weight:700">' + fmtNum(tot) + ' trips</td>'
+        + '<td>' + (prevKey ? trendHtmlFor(tot, prevTot, true, true) : DIM_DASH) + '</td>'
+        + '</tr>';
+    }).join('');
+    return '<table><thead><tr><th>Month</th><th>General Waste</th><th>Food Waste</th><th>Total (Trips)</th><th>Trend (Trips)</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  }
+
+  function buildHazardousTable(hzRecords){
+    if (!hzRecords.length){
+      return '<table><thead><tr><th>Month</th><th>Hazardous / Chemical Waste (kg)</th><th>Trend (by weight)</th></tr></thead>'
+        + '<tbody><tr><td colspan="3" class="empty-state">No records in this filter</td></tr></tbody></table>';
+    }
+    var months = {};
+    hzRecords.forEach(function(r){
+      var mk = monthKey(r['Date']); if (!mk) return;
+      var qty = parseFloat(r['Quantity']); if (isNaN(qty)) return;
+      var unit = String(r['Unit'] || '').trim();
+      if (!months[mk]) months[mk] = { kg: 0, hasKg: false, other: {} };
+      var b = months[mk];
+      if (unit === 'kg'){ b.kg += qty; b.hasKg = true; }
+      else if (unit === 'Tonnes'){ b.kg += qty * 1000; b.hasKg = true; }
+      else if (unit) b.other[unit] = (b.other[unit] || 0) + qty;
+    });
+    var keys = Object.keys(months).sort().reverse();
+    function sideNote(b){
+      var bits = Object.keys(b.other).map(function(u){ return fmtNum(b.other[u]) + ' ' + u; });
+      return bits.length ? ('<div style="font-size:9.5px;color:var(--wmw-text-dim);margin-top:2px">also ' + wEsc(bits.join(' · ')) + '</div>') : '';
+    }
+    var rows = keys.map(function(mk, i){
+      var m = months[mk];
+      var prevKey = keys[i + 1];
+      var pm = prevKey ? months[prevKey] : null;
+      return '<tr>'
+        + '<td style="font-weight:700;color:var(--wmw-gold-lt)">' + wEsc(monthLabel(mk)) + '</td>'
+        + '<td style="font-weight:700">' + (m.hasKg ? fmtNum(m.kg) + ' kg' : DIM_DASH) + sideNote(m) + '</td>'
+        + '<td>' + (pm ? trendHtmlFor(m.kg, pm.kg, m.hasKg, pm.hasKg) : DIM_DASH) + '</td>'
+        + '</tr>';
+    }).join('');
+    return '<table><thead><tr><th>Month</th><th>Hazardous / Chemical Waste (kg)</th><th>Trend (by weight)</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  }
+
+  function reportParts(year){
+    var base = reportBaseRecords(year);
+    var gf = base.filter(function(r){ return STREAM_GF.indexOf(r['Waste Stream']) >= 0; });
+    var hz = base.filter(function(r){ return r['Waste Stream'] === STREAM_HZ; });
+    return { tripsHtml: buildTripsTable(gf), hzHtml: buildHazardousTable(hz) };
+  }
+
+  function openSummaryReport(){
+    var years = availableYears();
+    var filteredYears = {};
+    filteredRecs().forEach(function(r){ var y = yearOf(r['Date']); if (y) filteredYears[y] = true; });
+    var defaultYear = Object.keys(filteredYears).sort().reverse()[0] || years[0] || String(new Date().getFullYear());
+    if (years.indexOf(defaultYear) < 0) years.unshift(defaultYear);
+    var yearOpts = years.map(function(y){ return '<option value="' + y + '"' + (y === defaultYear ? ' selected' : '') + '>' + y + '</option>'; }).join('');
+    var html = ''
+      + '<div class="wmw-overlay" onclick="if(event.target===this) WMW.closeModal()">'
+      + '<div class="wmw-modal" style="max-width:860px">'
+      + '<div class="wmw-modal-hd"><span>Waste Summary Report</span><button onclick="WMW.closeModal()">✕</button></div>'
+      + '<div class="wmw-modal-bd" style="display:block">'
+      + '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">'
+      + '<label style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:var(--wmw-text-dim)">Year</label>'
+      + '<select id="wmw-report-year" onchange="WMW.renderSummaryReport()" style="width:auto;background:var(--wmw-bg3);border:1px solid var(--wmw-border);color:var(--wmw-text);border-radius:7px;padding:7px 10px;font-size:12px">' + yearOpts + '</select>'
+      + '</div>'
+      + '<div id="wmw-report-filter-note" style="font-size:10.5px;color:var(--wmw-text-dim);margin-bottom:12px"></div>'
+      + '<div style="font-size:11px;font-weight:700;color:var(--wmw-gold-lt);margin-bottom:4px">General &amp; Food Waste — by Trips</div>'
+      + '<div class="wmw-table-wrap" id="wmw-report-trips-wrap" style="margin-bottom:16px"></div>'
+      + '<div style="font-size:11px;font-weight:700;color:var(--wmw-gold-lt);margin-bottom:4px">Hazardous / Chemical Waste — by Kilograms</div>'
+      + '<div class="wmw-table-wrap" id="wmw-report-hz-wrap"></div>'
+      + '</div>'
+      + '<div class="wmw-modal-ft">'
+      + '<button class="aiw-btn" onclick="WMW.closeModal()">Close</button>'
+      + '<button class="aiw-btn aiw-btn-add" onclick="WMW.printSummaryReport()">🖨 Print Report</button>'
+      + '</div></div></div>';
+    document.getElementById('wmw-modal-root').innerHTML = html;
+    renderSummaryReport();
+  }
+
+  function renderSummaryReport(){
+    var yearSel = document.getElementById('wmw-report-year');
+    if (!yearSel) return;
+    var year = yearSel.value;
+    var parts = reportParts(year);
+    document.getElementById('wmw-report-filter-note').textContent = filterSummaryText() + ' Year ' + year + '.';
+    document.getElementById('wmw-report-trips-wrap').innerHTML = parts.tripsHtml;
+    document.getElementById('wmw-report-hz-wrap').innerHTML = parts.hzHtml;
+  }
+
+  function printSummaryReport(){
+    var yearSel = document.getElementById('wmw-report-year');
+    var year = yearSel ? yearSel.value : String(new Date().getFullYear());
+    var parts = reportParts(year);
+    var html = ''
+      + '<div class="waste-report">'
+      + '<h2>SAUDI ARABIAN GLASS COMPANY</h2>'
+      + '<div class="sub">Waste Summary Report — Year ' + wEsc(year) + '</div>'
+      + '<div class="filter-note">' + wEsc(filterSummaryText()) + '</div>'
+      + '<h3>General &amp; Food Waste — by Trips</h3>'
+      + parts.tripsHtml
+      + '<h3>Hazardous / Chemical Waste — by Kilograms</h3>'
+      + parts.hzHtml
+      + '</div>';
+    document.getElementById('wmw-print-root').innerHTML = html;
+    document.body.classList.add('wmw-printing-report');
+    window.print();
+    window.addEventListener('afterprint', function cleanup(){
+      document.body.classList.remove('wmw-printing-report');
+      window.removeEventListener('afterprint', cleanup);
+    });
+  }
 
   /* ── Modal ────────────────────────────────────────────────────── */
   function closeModal(){ document.getElementById('wmw-modal-root').innerHTML = ''; }
@@ -857,6 +964,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
     },
     closeModal: closeModal,
     printRegister: printRegister,
+    openSummaryReport: openSummaryReport,
+    renderSummaryReport: renderSummaryReport,
+    printSummaryReport: printSummaryReport,
     save: save,
     onFilesSelected: onFilesSelected,
     removeAttachment: removeAttachment,
