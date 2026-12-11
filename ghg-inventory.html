@@ -107,6 +107,20 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--ghg-border);color:var(--
 
 <div class="sec-banner">GHG EMISSION FACTORS — SETTINGS <span style="font-weight:400;opacity:.85">(the one place editing happens here — change a number, every total below updates)</span></div>
 <div class="req-text">Editable by Managers / IMS Coordinator only. Values are rough published defaults (general knowledge, not yet verified against a cited source for SAGCO specifically) — treat every row as <strong>⚠ to be confirmed</strong> until reviewed and the box below is unchecked. Good public references to check against: DEFRA conversion factors (fuels, travel), the Saudi grid emission factor (national energy authority / IEA), ecoinvent, and your soda ash supplier's own published product carbon footprint (soda ash is normally the largest single Scope 3 raw-material number).</div>
+<div class="aiw-toolbar" style="border-top:1px solid var(--ghg-border-gold)" id="ghg-seed-toolbar">
+  <!-- Rev (Issam, voice, 2026-12-11) — one-time helper, visible button
+       (Issam explicitly chose this over an automatic-on-first-save
+       approach). The GHG Factors sheet tab starts EMPTY: saving just
+       one edited factor would store only that one row, leaving the
+       other 14 missing — and a missing row reads as 0 in every total,
+       which would silently under-count the report. This button copies
+       all 15 defaults into the sheet in one go, so every row exists
+       before anyone edits a single one. It hides itself once the sheet
+       has rows (_usingDefaults === false), so it can't be clicked
+       twice / can't overwrite real confirmed values. -->
+  <button class="aiw-btn aiw-btn-add" id="ghg-seed-btn" onclick="GHG.seedDefaultFactors()">Save all default factors to sheet</button>
+  <span style="font-size:10px;color:var(--ghg-text-dim)">One-time — copies all 15 rows above into the GHG Factors sheet so none are missing. Disappears once the sheet has rows.</span>
+</div>
 <div class="ghg-table-wrap">
   <table>
     <thead><tr><th>Category</th><th>Factor</th><th>Value</th><th>Unit</th><th>Source</th><th>Year</th><th>To Be Confirmed</th><th></th></tr></thead>
@@ -245,8 +259,13 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--ghg-border);color:var(--
   function renderFactorsTable(){
     var tbody = document.getElementById('ghg-factors-tbody');
     var keys = Object.keys(_factors);
+    // Rev (Issam, voice, 2026-12-11) — the seed button only makes sense
+    // while the sheet is still empty; once it has rows, hide it so it
+    // can never be clicked again and overwrite confirmed values.
+    var seedToolbar = document.getElementById('ghg-seed-toolbar');
+    if (seedToolbar) seedToolbar.style.display = _usingDefaults ? '' : 'none';
     var warn = _usingDefaults
-      ? '<tr><td colspan="8" style="padding:10px 14px;background:rgba(232,179,57,.08);color:var(--ghg-amb);font-size:11px;white-space:normal">⚠ The "GHG Factors" sheet tab doesn\'t exist yet (or is empty) — showing built-in placeholder defaults below. Nothing here is saved until a Manager/IMS Coordinator edits and saves at least one row.</td></tr>'
+      ? '<tr><td colspan="8" style="padding:10px 14px;background:rgba(232,179,57,.08);color:var(--ghg-amb);font-size:11px;white-space:normal">⚠ The "GHG Factors" sheet tab doesn\'t exist yet (or is empty) — showing built-in placeholder defaults below. Click "Save all default factors to sheet" above (once) before editing any single row, or that edit would be the only row saved and every other factor would calculate as zero.</td></tr>'
       : '';
     var rows = keys.map(function(k){
       var f = _factors[k];
@@ -296,6 +315,42 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--ghg-border);color:var(--
     var params = { tab: FACTORS_TAB.tabKey };
     if (action === 'update') { params.idCol = FACTORS_TAB.idCol; params.id = key; }
     ghgPostJSON(action, params, rec).then(function(){ closeModal(); loadAndRenderAll(); });
+  }
+
+  /* Rev (Issam, voice, 2026-12-11) — one-time seed button, visible
+     (Issam explicitly chose this over an automatic first-save
+     approach). The GHG Factors sheet tab starts empty, so editing and
+     saving just one factor would create only that one row — the
+     other 14 would then be missing from the sheet, and a missing row
+     reads as 0 in every total, silently under-counting the report.
+     This copies all 15 FACTOR_DEFAULTS rows into the sheet in one go,
+     each exactly as shown in the table right now (still "to be
+     confirmed", same source/year placeholders), so every row exists
+     before anyone edits a single one. Guarded so it can't fire twice:
+     refuses if the sheet already has rows (renderFactorsTable also
+     hides the button itself once that's true, but this is the
+     authoritative check, not just the UI). */
+  function seedDefaultFactors(){
+    if (!_usingDefaults){
+      alert('The GHG Factors sheet already has rows — nothing to seed. Edit factors individually instead.');
+      return;
+    }
+    if (!confirm('This copies all ' + FACTOR_DEFAULTS.length + ' default factors into the GHG Factors sheet, once. Continue?')) return;
+    var btn = document.getElementById('ghg-seed-btn');
+    if (btn){ btn.disabled = true; btn.textContent = 'Saving all ' + FACTOR_DEFAULTS.length + ' rows…'; }
+    Promise.all(FACTOR_DEFAULTS.map(function(d){
+      var rec = {
+        'Factor Key': d.key, 'Category': d.category, 'Label': d.label,
+        'Value': d.value, 'Unit': d.unit, 'Source': d.source, 'Year': d.year,
+        'To Be Confirmed': 'Yes', 'Record Status': 'Active'
+      };
+      return ghgPostJSON('create', { tab: FACTORS_TAB.tabKey }, rec);
+    })).then(function(){
+      loadAndRenderAll();
+    }).catch(function(){
+      alert('Something went wrong saving the default factors — please try again.');
+      if (btn){ btn.disabled = false; btn.textContent = 'Save all default factors to sheet'; }
+    });
   }
 
   function monthKeyOf(dateOrMonth){
@@ -535,6 +590,7 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--ghg-border);color:var(--
     onYearChange: function(y){ _year = y; renderMonthly(); renderTravel(); },
     editFactor: editFactor,
     saveFactor: saveFactor,
+    seedDefaultFactors: seedDefaultFactors,
     openTravelAdd: openTravelAdd,
     saveTravel: saveTravel,
     removeTravel: removeTravel,
