@@ -268,6 +268,22 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
   function setTxt(id, v){ var el = document.getElementById(id); if (el) el.textContent = v; }
   function fmt(n, dp){ if (n==null || isNaN(n)) return '—'; return Number(n).toLocaleString(undefined,{minimumFractionDigits:dp||0, maximumFractionDigits:dp||0}); }
 
+  /* Rev (Issam, voice, 2026-12-11) — "pick a date between 2026-11-01-01
+     and 2026-11-01-30" bug. Root cause: the <input type="month"> writes
+     a clean 'YYYY-MM' (e.g. "2026-11"), but Google Sheets silently
+     reinterprets that string as a date cell and hands it back as a full
+     date ("2026-11-01") once read — the same class of bug seen earlier
+     on Waste Management attachments. monthDateBounds() then built
+     "2026-11-01" + "-01" = "2026-11-01-01". Fix: normalize every
+     record's Month to a clean 'YYYY-MM' the moment it's read back from
+     the sheet (below, in getRecs/bpcGetRecs), so every downstream use —
+     display, bounds, the furnace+month lookup — sees one canonical
+     shape regardless of what the sheet returns. */
+  function normalizeMonthStr(s){
+    var m = String(s||'').match(/^(\d{4})-(\d{2})/);
+    return m ? (m[1] + '-' + m[2]) : String(s||'');
+  }
+
   function daysInMonth(monthStr){ // monthStr 'YYYY-MM'
     var parts = String(monthStr||'').split('-');
     var y = parseInt(parts[0],10), m = parseInt(parts[1],10);
@@ -321,7 +337,14 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
       _cache = data;
     }).catch(function(){ _cache = null; }).then(render);
   }
-  function getRecs(){ if (!_cache || !_cache.headers || !_cache.rows) return []; return _cache.rows.map(function(r){ return recFromRow(_cache.headers, r); }); }
+  function getRecs(){
+    if (!_cache || !_cache.headers || !_cache.rows) return [];
+    return _cache.rows.map(function(r){
+      var rec = recFromRow(_cache.headers, r);
+      rec['Month'] = normalizeMonthStr(rec['Month']); // guard against Sheets' date auto-conversion — see note above daysInMonth()
+      return rec;
+    });
+  }
 
   function recordId(month, furnace){ return 'FEC-' + month + '-' + furnace; }
 
@@ -704,7 +727,21 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
       _bpcCache = data;
     }).catch(function(){ _bpcCache = null; }).then(bpcRender);
   }
-  function bpcGetRecs(){ if (!_bpcCache || !_bpcCache.headers || !_bpcCache.rows) return []; return _bpcCache.rows.map(function(r){ return recFromRow(_bpcCache.headers, r); }); }
+  // Same Sheets date-auto-conversion guard as the Furnace Energy module
+  // above (separate IIFE/closure, so duplicated rather than shared) —
+  // see the note above daysInMonth() there for the root cause.
+  function bpcNormalizeMonthStr(s){
+    var m = String(s||'').match(/^(\d{4})-(\d{2})/);
+    return m ? (m[1] + '-' + m[2]) : String(s||'');
+  }
+  function bpcGetRecs(){
+    if (!_bpcCache || !_bpcCache.headers || !_bpcCache.rows) return [];
+    return _bpcCache.rows.map(function(r){
+      var rec = recFromRow(_bpcCache.headers, r);
+      rec['Month'] = bpcNormalizeMonthStr(rec['Month']);
+      return rec;
+    });
+  }
 
   /* Cross-reference the Furnace Energy register above (same module
      scope, 'getRecs' from the FEC IIFE isn't reachable here — it's
@@ -718,7 +755,19 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
   function meltedTonsFor(furnace, month){
     return bpcLoadTab('furnace_energy').then(function(data){
       if (!data || !data.headers || !data.rows) return null;
-      var recs = data.rows.map(function(r){ return recFromRow(data.headers, r); });
+      // Same Sheets date-auto-conversion guard as bpcGetRecs() above:
+      // this reads furnace_energy's raw rows directly (not through the
+      // Furnace Energy module's own getRecs()), so without normalizing
+      // here too, a mangled "2026-11-01" from the sheet would never
+      // match the clean "2026-11" passed in as `month`, and this always
+      // returned null — the exact "no melted data" bug Issam reported
+      // (voice, 2026-12-11), separate from but related to the add-day
+      // date-range bug fixed in the other module.
+      var recs = data.rows.map(function(r){
+        var rec = recFromRow(data.headers, r);
+        rec['Month'] = bpcNormalizeMonthStr(rec['Month']);
+        return rec;
+      });
       var rec = recs.filter(function(r){ return r['Furnace']===furnace && r['Month']===month; })[0];
       if (!rec) return null;
       var t = parseFloat(rec['Total Melted Tons']);
