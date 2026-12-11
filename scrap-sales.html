@@ -227,6 +227,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
      this. Fails open with no active session, same reasoning as
      capa-wizard.js's canRaise() — this only restricts someone who IS
      logged in with a role below what's needed. */
+  /* Rev (Issam, 2026-12-10, voice) — diagnostic only, added after Issam
+     reported the Reopen button visible-but-disabled on his superadmin
+     account. canManage() already returns true for role==='superadmin',
+     so the logic should allow it; this renders the actually-detected
+     role next to the button so the real cause (wrong/stale session,
+     vs. a genuine code bug) can be read straight off the page instead
+     of guessed at over voice. */
+  function roleDiagHtml(){
+    var u = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
+    var txt = !u ? 'no session detected' : ('role: "' + sEsc(u.role||'(none)') + '", username: "' + sEsc(u.username||'(none)') + '" — reopen ' + (canManage() ? 'ALLOWED' : 'NOT allowed'));
+    return '<div style="width:100%;font-size:10px;color:var(--scw-text-dim);margin-top:6px">Role check — ' + txt + '</div>';
+  }
   function canManage(){
     if (typeof IMS_AUTH === 'undefined') return true;
     var u = IMS_AUTH.getUser ? IMS_AUTH.getUser() : null;
@@ -565,6 +577,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
           ? '<button class="aiw-btn aiw-btn-esc" onclick="SCW.reopenMonth()"' + (canManage() ? '' : ' disabled title="Managers / IMS Coordinator only"') + '>🔓 Reopen Month</button>'
           : '<button class="aiw-btn aiw-btn-add" onclick="SCW.submitMonth()">✅ Submit Month</button>')
       + '<button class="aiw-btn" onclick="SCW.closeModal()">Close</button>'
+      + (locked ? roleDiagHtml() : '')
       + '</div></div></div>';
     document.getElementById('scw-modal-root').innerHTML = html;
     renderMonthlyGrid();
@@ -621,12 +634,20 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
 
   /* Material picked → auto-fill Unit from the master list, same spot
      a hand-typed Unit used to live, then fall through to the normal
-     per-row save. */
+     per-row save.
+     Rev (Issam, 2026-12-10, voice) — the Unit cell is a plain text
+     display (sEsc(row.unit||'—')), not bound to the select, so setting
+     row.unit here alone left it showing "—" until some *other* action
+     (Add Row, change month, etc.) forced a full renderMonthlyGrid().
+     Issam saw this as "unit only fills in after I confirm/add a row" —
+     the saved data was always correct, only the on-screen cell was
+     stale. Re-rendering the grid immediately fixes the display. */
   function onMonthlyMaterialChange(idx, sel){
     var row = _monthlyState.rows[idx];
     row.material = sel.value;
     var opt = sel.options[sel.selectedIndex];
     row.unit = (opt && opt.getAttribute('data-unit')) || '';
+    renderMonthlyGrid();
     syncMonthlyRow(idx);
   }
 
