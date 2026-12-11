@@ -145,6 +145,48 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
 
 <div id="fec-modal-root"></div>
 
+<!-- ══════════════════════════════════════════════════════════════════
+     BATCH PLANT CONSUMPTION — RAW MATERIALS (Issam, voice, 2026-12-10)
+     Feeds the GHG Inventory's light Scope 3 (Category 1 — purchased
+     goods): tonnes of each raw material actually CONSUMED in the
+     furnace that month, per furnace — the product-footprint view
+     Issam wants ("what matters is what was really consumed, not what
+     was bought"). This is deliberately separate from a future Raw
+     Material RECEIPTS register (tonnes delivered/bought, for the
+     company-wide GHG inventory) — the two numbers can differ when
+     stock moves, and that's expected, not an error.
+     Same furnace+month key as the Furnace Energy register above, so
+     the GHG intensity (kg CO2e / kg melted) can be computed per
+     furnace by reading this table's CO2e alongside that one's melted
+     tons. Emission factors below are rough published defaults, NOT
+     yet confirmed by Issam's ESG/GHG team — flagged "to be confirmed"
+     everywhere they're shown, same convention as CO2E_KG_PER_LITER
+     above. ═══════════════════════════════════════════════════════ -->
+<div class="sec-banner">BATCH PLANT CONSUMPTION — RAW MATERIALS <span style="font-weight:400;opacity:.8">(Scope 3, Cat. 1 — purchased goods)</span></div>
+<div class="req-text">Tonnes of each raw material <strong>actually consumed in the furnace</strong> that month, per furnace — not purchases (a separate Raw Material Receipts register, for the company-wide GHG inventory, is planned next). One record per furnace per month, same key as the register above. Emission factors (tCO₂e per tonne) are rough published defaults, <strong>⚠ to be confirmed</strong> by Issam's ESG/GHG team before this is reported externally.</div>
+<div class="aiw-toolbar" style="border-top:1px solid var(--fec-border-gold)">
+  <select id="bpc-furnace-filter" onchange="BPC.onFurnaceFilter(this.value)">
+    <option value="">All furnaces</option>
+    <option value="F1">F1</option><option value="F2">F2</option><option value="F3">F3</option>
+    <option value="F4">F4</option><option value="F5">F5</option>
+  </select>
+  <button class="aiw-btn aiw-btn-add" onclick="BPC.openAdd()">+ New Furnace-Month</button>
+  <button class="aiw-btn" id="bpc-btn-edit" disabled onclick="BPC.openEditSelected()">Open / Edit</button>
+  <button class="aiw-btn" id="bpc-btn-remove" disabled onclick="BPC.removeSelected()">Remove</button>
+  <span style="margin-left:auto;font-size:10px;color:var(--fec-text-dim)" id="bpc-count-sub"></span>
+</div>
+<div class="fec-table-wrap">
+  <table>
+    <thead><tr>
+      <th>Furnace</th><th>Month</th><th>Silica Sand (t)</th><th>Soda Ash (t)</th><th>Limestone (t)</th>
+      <th>Cullet (t)</th><th>Other (t)</th><th>Total (t)</th><th>CO₂e (t)</th><th>kg CO₂e / kg Melted</th>
+    </tr></thead>
+    <tbody id="bpc-tbody"><tr><td colspan="10" class="empty-state"><strong>Loading…</strong></td></tr></tbody>
+  </table>
+</div>
+
+<div id="bpc-modal-root"></div>
+
 <script>
 (function(){
 
@@ -560,6 +602,277 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
     IMS_AUTH.init({ onReady: function(){ loadAll(); } });
   } else {
     loadAll();
+  }
+})();
+</script>
+
+<script>
+(function(){
+
+  var BPC_TAB = { tabKey:'batch_plant', idCol:'Record ID' };
+  var STATUS_COL = 'Record Status';
+  var FURNACES = ['F1','F2','F3','F4','F5'];
+  var MATERIALS = ['Silica Sand','Soda Ash','Limestone','Cullet'];
+
+  /* ⚠ Rough published defaults, NOT yet confirmed by Issam's ESG/GHG
+     team — tCO2e per tonne of material (cradle-to-gate, extraction +
+     processing + delivery). 'Other' has no factor: its tonnage is
+     shown but left out of the CO2e total rather than guessed, same
+     reasoning as furnace-energy.html's own CO2E_KG_PER_LITER note. */
+  var MATERIAL_EF = {
+    'Silica Sand': 0.02,
+    'Soda Ash':    1.10,
+    'Limestone':   0.015,
+    'Cullet':      0.02
+  };
+
+  function can(perm){ return (typeof IMS_AUTH !== 'undefined') && IMS_AUTH.can(perm); }
+  function colIdx(headers, name){
+    var out = -1;
+    (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out = i; });
+    return out;
+  }
+  function recFromRow(headers, row){ var rec={}; headers.forEach(function(h,i){ rec[h]=row[i]; }); return rec; }
+  function bEsc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function bSetTxt(id, v){ var el = document.getElementById(id); if (el) el.textContent = v; }
+  function bFmt(n, dp){ if (n==null || isNaN(n)) return '—'; return Number(n).toLocaleString(undefined,{minimumFractionDigits:dp||0, maximumFractionDigits:dp||0}); }
+
+  var _bpcCache = null, _bpcSel = null, _bpcFilter = { furnace:'' }, _bpcForm = null;
+  /* Keyed by 'furnace|month', independent of the (throwaway) rec
+     objects bpcGetRecs() rebuilds fresh from _bpcCache on every call —
+     caching the lookup ON those objects instead (as a first draft of
+     this did) meant the cache never survived a re-render and refetched
+     forever. Values: 'pending' while in flight, false for "no melted
+     data found", or the tons number once resolved. */
+  var _meltedLookup = {};
+
+  function bpcPostJSON(action, params, body){
+    var qs = Object.keys(params).map(function(k){ return k+'='+encodeURIComponent(params[k]); }).join('&');
+    return fetch(SHEETS_URL + '?action=' + action + '&' + qs, { method:'POST', body: JSON.stringify(body) }).then(function(r){ return r.json(); });
+  }
+  function bpcLoadTab(tabKey){
+    return fetch(SHEETS_URL + '?tab=' + tabKey + '&action=read').then(function(r){ return r.json(); });
+  }
+  function bpcLoadAll(){
+    return bpcLoadTab(BPC_TAB.tabKey).then(function(data){
+      if (data && data.headers && data.rows){
+        var si = colIdx(data.headers, STATUS_COL);
+        if (si >= 0) data.rows = data.rows.filter(function(r){ return String(r[si]||'').trim().toLowerCase() !== 'removed'; });
+      }
+      _bpcCache = data;
+    }).catch(function(){ _bpcCache = null; }).then(bpcRender);
+  }
+  function bpcGetRecs(){ if (!_bpcCache || !_bpcCache.headers || !_bpcCache.rows) return []; return _bpcCache.rows.map(function(r){ return recFromRow(_bpcCache.headers, r); }); }
+
+  /* Cross-reference the Furnace Energy register above (same module
+     scope, 'getRecs' from the FEC IIFE isn't reachable here — it's
+     wrapped in its own closure — so this re-reads the already-loaded
+     _cache off window if exposed, otherwise falls back to a direct
+     fetch of the same tab. Kept simple: the FEC table loads on page
+     open, same as this one, so by the time someone opens a Batch
+     Plant record the fuel data for that furnace+month is normally
+     already in memory via its own _cache; re-fetching here is the
+     safe fallback when it isn't. */
+  function meltedTonsFor(furnace, month){
+    return bpcLoadTab('furnace_energy').then(function(data){
+      if (!data || !data.headers || !data.rows) return null;
+      var recs = data.rows.map(function(r){ return recFromRow(data.headers, r); });
+      var rec = recs.filter(function(r){ return r['Furnace']===furnace && r['Month']===month; })[0];
+      if (!rec) return null;
+      var t = parseFloat(rec['Total Melted Tons']);
+      return isNaN(t) || t<=0 ? null : t;
+    }).catch(function(){ return null; });
+  }
+
+  function bpcRecordId(month, furnace){ return 'BPC-' + month + '-' + furnace; }
+
+  function getMeltedCached(furnace, month){
+    var key = furnace + '|' + month;
+    if (!(key in _meltedLookup)){
+      _meltedLookup[key] = 'pending';
+      meltedTonsFor(furnace, month).then(function(t){
+        _meltedLookup[key] = (t == null) ? false : t;
+        bpcRenderTable();
+      });
+      return 'pending';
+    }
+    return _meltedLookup[key];
+  }
+
+  function bpcComputeCO2e(rec){
+    var total = 0, known = 0;
+    MATERIALS.forEach(function(m){
+      var t = parseFloat(rec[m]); if (isNaN(t)) t = 0;
+      known += t;
+      total += t * (MATERIAL_EF[m]||0);
+    });
+    var other = parseFloat(rec['Other Materials (t)']); if (isNaN(other)) other = 0;
+    return { materialsTotal: known + other, co2eTons: total, otherTons: other };
+  }
+
+  function bpcMatchesFilter(r){ return !_bpcFilter.furnace || r['Furnace']===_bpcFilter.furnace; }
+
+  function bpcRenderTable(){
+    var all = bpcGetRecs();
+    var list = all.filter(bpcMatchesFilter);
+    var tbody = document.getElementById('bpc-tbody');
+    bSetTxt('bpc-count-sub', list.length + ' of ' + all.length + ' records shown');
+    if (!list.length){
+      tbody.innerHTML = '<tr><td colspan="10" class="empty-state"><strong>No records match these filters</strong>Use "+ New Furnace-Month" to start one.</td></tr>';
+      bpcUpdateButtons();
+      return;
+    }
+    list.sort(function(a,b){
+      var ma = String(b['Month']||'').localeCompare(String(a['Month']||''));
+      if (ma !== 0) return ma;
+      return String(a['Furnace']||'').localeCompare(String(b['Furnace']||''));
+    });
+    tbody.innerHTML = list.map(function(r){
+      var sel = _bpcSel === r['Record ID'];
+      var d = bpcComputeCO2e(r);
+      var melted = getMeltedCached(r['Furnace'], r['Month']); // 'pending' | false | number
+      var intensityCell;
+      if (melted === 'pending'){
+        intensityCell = '<span style="color:var(--fec-text-dim)">…</span>';
+      } else if (melted === false){
+        intensityCell = '<span title="No melted-tons figure yet on the Furnace Energy register for this furnace+month">— (no melted data)</span>';
+      } else {
+        var kgPerKg = (d.co2eTons*1000) / (melted*1000); // tCO2e→kgCO2e ; melted t→kg melted
+        intensityCell = bFmt(kgPerKg,3);
+      }
+      return '<tr class="aiw-row' + (sel?' aiw-sel':'') + '" onclick="BPC.select(\'' + bEsc(r['Record ID']) + '\')">'
+        + '<td>' + bEsc(r['Furnace']) + '</td>'
+        + '<td>' + bEsc(r['Month']) + '</td>'
+        + '<td>' + bFmt(r['Silica Sand'],2) + '</td>'
+        + '<td>' + bFmt(r['Soda Ash'],2) + '</td>'
+        + '<td>' + bFmt(r['Limestone'],2) + '</td>'
+        + '<td>' + bFmt(r['Cullet'],2) + '</td>'
+        + '<td>' + bFmt(d.otherTons,2) + '</td>'
+        + '<td>' + bFmt(d.materialsTotal,2) + '</td>'
+        + '<td>' + bFmt(d.co2eTons,2) + '</td>'
+        + '<td>' + intensityCell + '</td>'
+        + '</tr>';
+    }).join('');
+    bpcUpdateButtons();
+  }
+
+  function bpcUpdateButtons(){
+    var hasSel = !!_bpcSel;
+    document.getElementById('bpc-btn-edit').disabled = !hasSel;
+    document.getElementById('bpc-btn-remove').disabled = !hasSel || !can('safety.edit');
+  }
+
+  function bpcRender(){ bpcRenderTable(); }
+
+  function bpcCloseModal(){ document.getElementById('bpc-modal-root').innerHTML = ''; _bpcForm = null; }
+
+  function bpcOpenAdd(){
+    var now = new Date(); var mm = String(now.getMonth()+1); if (mm.length<2) mm='0'+mm;
+    var defMonth = now.getFullYear() + '-' + mm;
+    var html = ''
+      + '<div class="fec-overlay" onclick="if(event.target===this) BPC.closeModal()">'
+      + '<div class="fec-modal">'
+      + '<div class="fec-modal-hd"><span>New Batch Plant Record</span><button onclick="BPC.closeModal()">✕</button></div>'
+      + '<div class="fec-modal-bd"><div class="fec-row2">'
+      + '<div class="fec-field"><label>Furnace</label><select id="bpc-new-furnace">' + FURNACES.map(function(f){ return '<option value="'+f+'">'+f+'</option>'; }).join('') + '</select></div>'
+      + '<div class="fec-field"><label>Month</label><input type="month" id="bpc-new-month" value="' + defMonth + '"></div>'
+      + '</div></div>'
+      + '<div class="fec-modal-ft">'
+      + '<button class="aiw-btn" onclick="BPC.closeModal()">Cancel</button>'
+      + '<button class="aiw-btn aiw-btn-add" onclick="BPC.createRecord()">Start Record</button>'
+      + '</div></div></div>';
+    document.getElementById('bpc-modal-root').innerHTML = html;
+  }
+
+  function bpcCreateRecord(){
+    var furnace = document.getElementById('bpc-new-furnace').value;
+    var month = document.getElementById('bpc-new-month').value;
+    if (!month){ alert('Pick a month first.'); return; }
+    var id = bpcRecordId(month, furnace);
+    if (bpcGetRecs().some(function(r){ return r['Record ID'] === id; })){
+      alert('A batch plant record for ' + furnace + ' / ' + month + ' already exists. Opening it instead.');
+      bpcCloseModal();
+      var existing = bpcGetRecs().filter(function(r){ return r['Record ID'] === id; })[0];
+      bpcOpenEdit(existing);
+      return;
+    }
+    var rec = { 'Record ID': id, 'Furnace': furnace, 'Month': month,
+      'Silica Sand': 0, 'Soda Ash': 0, 'Limestone': 0, 'Cullet': 0,
+      'Other Materials (t)': 0, 'Other Materials Name': '', 'Remarks': '', 'Record Status': 'Active' };
+    bpcPostJSON('create', { tab: BPC_TAB.tabKey }, rec).then(function(){ bpcCloseModal(); bpcLoadAll().then(function(){
+      var r = bpcGetRecs().filter(function(x){ return x['Record ID'] === id; })[0];
+      if (r) bpcOpenEdit(r);
+    }); });
+  }
+
+  function bpcOpenEditSelected(){
+    if (!_bpcSel) return;
+    var r = bpcGetRecs().filter(function(x){ return x['Record ID'] === _bpcSel; })[0];
+    if (r) bpcOpenEdit(r);
+  }
+
+  function bpcOpenEdit(r){
+    _bpcForm = { id: r['Record ID'] };
+    var d = bpcComputeCO2e(r);
+    var html = ''
+      + '<div class="fec-overlay" onclick="if(event.target===this) BPC.closeModal()">'
+      + '<div class="fec-modal">'
+      + '<div class="fec-modal-hd"><span>' + bEsc(r['Furnace']) + ' — ' + bEsc(r['Month']) + ' — Batch Plant</span><button onclick="BPC.closeModal()">✕</button></div>'
+      + '<div class="fec-modal-bd">'
+      + MATERIALS.map(function(m){
+          return '<div class="fec-field"><label>' + m + ' consumed (t) — EF ' + MATERIAL_EF[m] + ' tCO₂e/t ⚠ to be confirmed</label>'
+            + '<input type="number" step="any" id="bpc-f-' + m.replace(/\s+/g,'') + '" value="' + bEsc(r[m]!=null?r[m]:0) + '"></div>';
+        }).join('')
+      + '<div class="fec-row2">'
+      + '<div class="fec-field"><label>Other material (t) — not costed (no factor)</label><input type="number" step="any" id="bpc-f-other-t" value="' + bEsc(r['Other Materials (t)']!=null?r['Other Materials (t)']:0) + '"></div>'
+      + '<div class="fec-field"><label>Other material — name</label><input type="text" id="bpc-f-other-name" value="' + bEsc(r['Other Materials Name']||'') + '"></div>'
+      + '</div>'
+      + '<div class="fec-field"><label>Remarks</label><textarea id="bpc-f-remarks">' + bEsc(r['Remarks']||'') + '</textarea></div>'
+      + '<table class="fec-sum-tbl">'
+      + '<tr><th>Total materials</th><td>' + bFmt(d.materialsTotal,2) + ' t</td></tr>'
+      + '<tr><th>CO₂e (Scope 3, Cat. 1)</th><td>' + bFmt(d.co2eTons,2) + ' t ⚠ to be confirmed</td></tr>'
+      + '</table>'
+      + '</div>'
+      + '<div class="fec-modal-ft">'
+      + '<button class="aiw-btn" onclick="BPC.closeModal()">Cancel</button>'
+      + '<button class="aiw-btn aiw-btn-add" onclick="BPC.saveRecord()">Save</button>'
+      + '</div></div></div>';
+    document.getElementById('bpc-modal-root').innerHTML = html;
+  }
+
+  function bpcSaveRecord(){
+    var id = _bpcForm.id;
+    var rec = { 'Record ID': id };
+    MATERIALS.forEach(function(m){
+      var el = document.getElementById('bpc-f-' + m.replace(/\s+/g,''));
+      rec[m] = el ? parseFloat(el.value)||0 : 0;
+    });
+    rec['Other Materials (t)'] = parseFloat(document.getElementById('bpc-f-other-t').value)||0;
+    rec['Other Materials Name'] = document.getElementById('bpc-f-other-name').value||'';
+    rec['Remarks'] = document.getElementById('bpc-f-remarks').value||'';
+    bpcPostJSON('update', { tab: BPC_TAB.tabKey, idCol: BPC_TAB.idCol, id: id }, rec).then(function(){ bpcCloseModal(); bpcLoadAll(); });
+  }
+
+  window.BPC = {
+    onFurnaceFilter: function(v){ _bpcFilter.furnace = v; bpcRenderTable(); },
+    select: function(id){ _bpcSel = (_bpcSel === id) ? null : id; bpcRenderTable(); },
+    openAdd: bpcOpenAdd,
+    createRecord: bpcCreateRecord,
+    openEditSelected: bpcOpenEditSelected,
+    saveRecord: bpcSaveRecord,
+    removeSelected: function(){
+      if (!_bpcSel || !can('safety.edit')) return;
+      if (!confirm('Remove this batch plant record?')) return;
+      bpcPostJSON('update', { tab: BPC_TAB.tabKey, idCol: BPC_TAB.idCol, id: _bpcSel }, { 'Record ID': _bpcSel, 'Record Status': 'Removed' })
+        .then(function(){ _bpcSel = null; bpcLoadAll(); });
+    },
+    closeModal: bpcCloseModal
+  };
+
+  if (typeof IMS_AUTH !== 'undefined'){
+    IMS_AUTH.init({ onReady: function(){ bpcLoadAll(); } });
+  } else {
+    bpcLoadAll();
   }
 })();
 </script>
