@@ -114,7 +114,13 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
   <div class="kpi-card kc-blue"><div class="kpi-lbl" id="fec-kpi-month-lbl">This Month Logged</div><div class="kpi-val" id="fec-kpi-month">—</div><div class="kpi-sub">of 5 furnaces have a record started</div></div>
 </div>
 
-<div class="sec-banner">FURNACE ENERGY CONSUMPTION REGISTER</div>
+<!-- Rev (Issam, voice, 2026-12-11) — the two registers below are now a
+     collapsible accordion (click a heading to open it, the other
+     closes) so the page stays short with two tables on it. Fuel
+     register opens by default, per Issam ("the fuel register for
+     sure, this is the first one"). -->
+<div class="sec-banner" id="fec-acc-hd" onclick="toggleAcc('fec')" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center">FURNACE ENERGY CONSUMPTION REGISTER <span id="fec-acc-chev">▾</span></div>
+<div id="fec-acc-body">
 <div class="aiw-toolbar" style="border-top:1px solid var(--fec-border-gold)">
   <select id="fec-furnace-filter" onchange="FEC.onFurnaceFilter(this.value)">
     <option value="">All furnaces</option>
@@ -143,7 +149,7 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
   </table>
 </div>
 
-<div id="fec-modal-root"></div>
+</div><!-- /fec-acc-body -->
 
 <!-- ══════════════════════════════════════════════════════════════════
      BATCH PLANT CONSUMPTION — RAW MATERIALS (Issam, voice, 2026-12-10)
@@ -162,8 +168,9 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
      yet confirmed by Issam's ESG/GHG team — flagged "to be confirmed"
      everywhere they're shown, same convention as CO2E_KG_PER_LITER
      above. ═══════════════════════════════════════════════════════ -->
-<div class="sec-banner">BATCH PLANT CONSUMPTION — RAW MATERIALS <span style="font-weight:400;opacity:.8">(Scope 3, Cat. 1 — purchased goods)</span></div>
-<div class="req-text">Tonnes of each raw material <strong>actually consumed in the furnace</strong> that month, per furnace — not purchases (a separate Raw Material Receipts register, for the company-wide GHG inventory, is planned next). One record per furnace per month, same key as the register above. Emission factors (tCO₂e per tonne) are rough published defaults, <strong>⚠ to be confirmed</strong> by Issam's ESG/GHG team before this is reported externally.</div>
+<div class="sec-banner" id="bpc-acc-hd" onclick="toggleAcc('bpc')" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center">BATCH PLANT CONSUMPTION — RAW MATERIALS <span style="font-weight:400;opacity:.8">(Scope 3, Cat. 1 — purchased goods)</span><span id="bpc-acc-chev">▾</span></div>
+<div id="bpc-acc-body" style="display:none">
+<div class="req-text">Tonnes of each raw material <strong>actually consumed in the furnace</strong> that month, per furnace — not purchases (a separate Raw Material Receipts register, for the company-wide GHG inventory, is planned next). One record per furnace per month, same key as the register above. Emission factors (tCO₂e per tonne) are rough published defaults, <strong>⚠ to be confirmed</strong> by Issam's ESG/GHG team before this is reported externally. "Other" materials each carry their own tonnage <em>and</em> their own factor, entered by you — add as many as you need.</div>
 <div class="aiw-toolbar" style="border-top:1px solid var(--fec-border-gold)">
   <select id="bpc-furnace-filter" onchange="BPC.onFurnaceFilter(this.value)">
     <option value="">All furnaces</option>
@@ -185,7 +192,26 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
   </table>
 </div>
 
+</div><!-- /bpc-acc-body -->
+
+<!-- Modal roots live OUTSIDE both collapsible bodies (not nested in
+     either #fec-acc-body or #bpc-acc-body): both modals are
+     position:fixed overlays, but a display:none ANCESTOR still hides
+     them regardless of their own position, so a modal opened while its
+     own section is collapsed (Batch Plant is collapsed by default)
+     would otherwise render invisibly. -->
+<div id="fec-modal-root"></div>
 <div id="bpc-modal-root"></div>
+
+<script>
+  function toggleAcc(which){
+    var open = which === 'fec';
+    document.getElementById('fec-acc-body').style.display = open ? '' : 'none';
+    document.getElementById('bpc-acc-body').style.display = open ? 'none' : '';
+    document.getElementById('fec-acc-chev').textContent = open ? '▾' : '▸';
+    document.getElementById('bpc-acc-chev').textContent = open ? '▸' : '▾';
+  }
+</script>
 
 <script>
 (function(){
@@ -637,7 +663,7 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
   function bSetTxt(id, v){ var el = document.getElementById(id); if (el) el.textContent = v; }
   function bFmt(n, dp){ if (n==null || isNaN(n)) return '—'; return Number(n).toLocaleString(undefined,{minimumFractionDigits:dp||0, maximumFractionDigits:dp||0}); }
 
-  var _bpcCache = null, _bpcSel = null, _bpcFilter = { furnace:'' }, _bpcForm = null;
+  var _bpcCache = null, _bpcSel = null, _bpcFilter = { furnace:'' }, _bpcForm = null, _bpcOtherRows = [];
   /* Keyed by 'furnace|month', independent of the (throwaway) rec
      objects bpcGetRecs() rebuilds fresh from _bpcCache on every call —
      caching the lookup ON those objects instead (as a first draft of
@@ -699,6 +725,20 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
     return _meltedLookup[key];
   }
 
+  /* Rev (Issam, voice, 2026-12-11) — "Other" is now a multi-line list,
+     not one box: each line carries its OWN name, tonnes AND emission
+     factor (kgCO2e/t), entered by whoever fills the form, since there's
+     no central factor for an arbitrary extra material. Stored as one
+     JSON array in 'Other Materials (JSON)'. Unlike the four named
+     materials (whose factor sits in MATERIAL_EF above and is "to be
+     confirmed" against a public source), an Other-line's factor is
+     whatever the user typed — always treated as estimated. */
+  function bpcParseOtherRows(rec){
+    var raw = rec['Other Materials (JSON)'];
+    if (!raw) return [];
+    try { var arr = JSON.parse(raw); return Array.isArray(arr) ? arr : []; } catch(e){ return []; }
+  }
+
   function bpcComputeCO2e(rec){
     var total = 0, known = 0;
     MATERIALS.forEach(function(m){
@@ -706,8 +746,20 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
       known += t;
       total += t * (MATERIAL_EF[m]||0);
     });
-    var other = parseFloat(rec['Other Materials (t)']); if (isNaN(other)) other = 0;
-    return { materialsTotal: known + other, co2eTons: total, otherTons: other };
+    var otherRows = bpcParseOtherRows(rec);
+    var otherTons = 0, otherNames = [];
+    otherRows.forEach(function(row){
+      var t = parseFloat(row.tonnes)||0, f = parseFloat(row.factor)||0;
+      otherTons += t;
+      // Named materials' MATERIAL_EF is tCO2e/t (so t*f lands directly in
+      // tonnes, matching 'total'). The user-entered Other-row factor is
+      // labelled kgCO2e/t instead (smaller, more natural numbers to type)
+      // so its t*f is kilograms — divide by 1000 before adding, or this
+      // silently inflates CO2e by 1000x.
+      total += (t * f) / 1000;
+      if (row.name) otherNames.push(row.name + ' (' + t + ' t)');
+    });
+    return { materialsTotal: known + otherTons, co2eTons: total, otherTons: otherTons, otherNames: otherNames };
   }
 
   function bpcMatchesFilter(r){ return !_bpcFilter.furnace || r['Furnace']===_bpcFilter.furnace; }
@@ -747,7 +799,7 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
         + '<td>' + bFmt(r['Soda Ash'],2) + '</td>'
         + '<td>' + bFmt(r['Limestone'],2) + '</td>'
         + '<td>' + bFmt(r['Cullet'],2) + '</td>'
-        + '<td>' + bFmt(d.otherTons,2) + '</td>'
+        + '<td' + (d.otherNames.length ? ' title="' + bEsc(d.otherNames.join(', ')) + '"' : '') + '>' + bFmt(d.otherTons,2) + '</td>'
         + '<td>' + bFmt(d.materialsTotal,2) + '</td>'
         + '<td>' + bFmt(d.co2eTons,2) + '</td>'
         + '<td>' + intensityCell + '</td>'
@@ -798,7 +850,7 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
     }
     var rec = { 'Record ID': id, 'Furnace': furnace, 'Month': month,
       'Silica Sand': 0, 'Soda Ash': 0, 'Limestone': 0, 'Cullet': 0,
-      'Other Materials (t)': 0, 'Other Materials Name': '', 'Remarks': '', 'Record Status': 'Active' };
+      'Other Materials (JSON)': '[]', 'Remarks': '', 'Record Status': 'Active' };
     bpcPostJSON('create', { tab: BPC_TAB.tabKey }, rec).then(function(){ bpcCloseModal(); bpcLoadAll().then(function(){
       var r = bpcGetRecs().filter(function(x){ return x['Record ID'] === id; })[0];
       if (r) bpcOpenEdit(r);
@@ -811,9 +863,40 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
     if (r) bpcOpenEdit(r);
   }
 
+  function bpcOtherRowHtml(row, i){
+    row = row || { name:'', tonnes:'', factor:'' };
+    return '<div class="fec-row2" data-other-idx="' + i + '" style="align-items:flex-end">'
+      + '<div class="fec-field"><label>Other material — name</label><input type="text" class="bpc-other-name" value="' + bEsc(row.name||'') + '" placeholder="e.g. Dolomite"></div>'
+      + '<div class="fec-field"><label>Tonnes consumed</label><input type="number" step="any" class="bpc-other-tonnes" value="' + bEsc(row.tonnes!=null?row.tonnes:'') + '"></div>'
+      + '<div class="fec-field"><label>Factor (kgCO₂e/t) ⚠</label><input type="number" step="any" class="bpc-other-factor" value="' + bEsc(row.factor!=null?row.factor:'') + '"></div>'
+      + '<button class="aiw-btn" onclick="BPC.removeOtherRow(' + i + ')" title="Remove this line">✕</button>'
+      + '</div>';
+  }
+
+  function bpcRenderOtherRows(){
+    document.getElementById('bpc-other-rows').innerHTML = _bpcOtherRows.map(bpcOtherRowHtml).join('');
+  }
+
+  function bpcCollectOtherRowsFromDom(){
+    var wrap = document.getElementById('bpc-other-rows');
+    if (!wrap) return _bpcOtherRows;
+    var blocks = wrap.querySelectorAll('[data-other-idx]');
+    var out = [];
+    blocks.forEach(function(b){
+      out.push({
+        name: b.querySelector('.bpc-other-name').value || '',
+        tonnes: b.querySelector('.bpc-other-tonnes').value || '',
+        factor: b.querySelector('.bpc-other-factor').value || ''
+      });
+    });
+    return out;
+  }
+
   function bpcOpenEdit(r){
     _bpcForm = { id: r['Record ID'] };
     var d = bpcComputeCO2e(r);
+    _bpcOtherRows = bpcParseOtherRows(r);
+    if (!_bpcOtherRows.length) _bpcOtherRows = [{ name:'', tonnes:'', factor:'' }];
     var html = ''
       + '<div class="fec-overlay" onclick="if(event.target===this) BPC.closeModal()">'
       + '<div class="fec-modal">'
@@ -823,9 +906,9 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
           return '<div class="fec-field"><label>' + m + ' consumed (t) — EF ' + MATERIAL_EF[m] + ' tCO₂e/t ⚠ to be confirmed</label>'
             + '<input type="number" step="any" id="bpc-f-' + m.replace(/\s+/g,'') + '" value="' + bEsc(r[m]!=null?r[m]:0) + '"></div>';
         }).join('')
-      + '<div class="fec-row2">'
-      + '<div class="fec-field"><label>Other material (t) — not costed (no factor)</label><input type="number" step="any" id="bpc-f-other-t" value="' + bEsc(r['Other Materials (t)']!=null?r['Other Materials (t)']:0) + '"></div>'
-      + '<div class="fec-field"><label>Other material — name</label><input type="text" id="bpc-f-other-name" value="' + bEsc(r['Other Materials Name']||'') + '"></div>'
+      + '<div class="fec-field"><label>Other materials <span style="font-weight:400;opacity:.8">— each line has its own name, tonnes consumed, and factor (you supply the factor; always treated as estimated)</span></label>'
+      + '<div id="bpc-other-rows"></div>'
+      + '<button class="aiw-btn" style="margin-top:6px" onclick="BPC.addOtherRow()">+ Add material</button>'
       + '</div>'
       + '<div class="fec-field"><label>Remarks</label><textarea id="bpc-f-remarks">' + bEsc(r['Remarks']||'') + '</textarea></div>'
       + '<table class="fec-sum-tbl">'
@@ -838,6 +921,20 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
       + '<button class="aiw-btn aiw-btn-add" onclick="BPC.saveRecord()">Save</button>'
       + '</div></div></div>';
     document.getElementById('bpc-modal-root').innerHTML = html;
+    bpcRenderOtherRows();
+  }
+
+  function bpcAddOtherRow(){
+    _bpcOtherRows = bpcCollectOtherRowsFromDom();
+    _bpcOtherRows.push({ name:'', tonnes:'', factor:'' });
+    bpcRenderOtherRows();
+  }
+
+  function bpcRemoveOtherRow(i){
+    _bpcOtherRows = bpcCollectOtherRowsFromDom();
+    _bpcOtherRows.splice(i, 1);
+    if (!_bpcOtherRows.length) _bpcOtherRows = [{ name:'', tonnes:'', factor:'' }];
+    bpcRenderOtherRows();
   }
 
   function bpcSaveRecord(){
@@ -847,8 +944,10 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
       var el = document.getElementById('bpc-f-' + m.replace(/\s+/g,''));
       rec[m] = el ? parseFloat(el.value)||0 : 0;
     });
-    rec['Other Materials (t)'] = parseFloat(document.getElementById('bpc-f-other-t').value)||0;
-    rec['Other Materials Name'] = document.getElementById('bpc-f-other-name').value||'';
+    var otherRows = bpcCollectOtherRowsFromDom().filter(function(row){
+      return (row.name && row.name.trim()) || (parseFloat(row.tonnes)||0) !== 0;
+    });
+    rec['Other Materials (JSON)'] = JSON.stringify(otherRows);
     rec['Remarks'] = document.getElementById('bpc-f-remarks').value||'';
     bpcPostJSON('update', { tab: BPC_TAB.tabKey, idCol: BPC_TAB.idCol, id: id }, rec).then(function(){ bpcCloseModal(); bpcLoadAll(); });
   }
@@ -860,6 +959,8 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
     createRecord: bpcCreateRecord,
     openEditSelected: bpcOpenEditSelected,
     saveRecord: bpcSaveRecord,
+    addOtherRow: bpcAddOtherRow,
+    removeOtherRow: bpcRemoveOtherRow,
     removeSelected: function(){
       if (!_bpcSel || !can('safety.edit')) return;
       if (!confirm('Remove this batch plant record?')) return;
