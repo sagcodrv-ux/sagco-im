@@ -2474,28 +2474,30 @@
   // Clear as Fine returned the unit to Active, but left its triggering
   // inspection row's Finding Status as 'Open', so the round's close
   // summary and the bulk Action still counted it as unresolved — a
-  // unit the officer had just judged fine. This finds that unit's most
-  // recent Open/Escalated inspection and marks it 'Cleared' instead,
-  // which the round-close and desktop Month Close counts already
-  // treat as neither Open nor Escalated (i.e. not a defect), same as
-  // if it had never failed. The reason is still kept, in the unit's
-  // own history via the Clear as Fine service record below.
-  function findLatestOpenInspection(code){
+  // unit the officer had just judged fine. This finds ALL of that
+  // unit's Open/Escalated inspection rows — not just the latest one;
+  // the "inspect again anyway" re-inspection path can leave more than
+  // one Open row for the same unit on the same day, which is exactly
+  // what the first version of this fix missed — and marks every one
+  // 'Cleared' instead, which the round-close and desktop Month Close
+  // counts already treat as neither Open nor Escalated (i.e. not a
+  // defect), same as if it had never failed. The reason is still
+  // kept, in the unit's own history via the Clear as Fine service
+  // record below.
+  function findAllOpenInspections(code){
     var data = _cache.inspection;
-    if (!data || !data.headers || !data.rows) return null;
+    if (!data || !data.headers || !data.rows) return [];
     var codeIdx = colIdx(data.headers, 'FE Code'), idIdx = colIdx(data.headers, 'Inspection ID'),
-        dateIdx = colIdx(data.headers, 'Inspection Date'), findIdx = colIdx(data.headers, 'Finding Status'),
-        statIdx = colIdx(data.headers, STATUS_COL);
-    var best = null;
+        findIdx = colIdx(data.headers, 'Finding Status'), statIdx = colIdx(data.headers, STATUS_COL);
+    var out = [];
     data.rows.forEach(function(r){
       if (statIdx > -1 && String(r[statIdx]||'').trim().toLowerCase() === 'removed') return;
       if (codeIdx < 0 || String(r[codeIdx]||'').trim() !== code) return;
       var fv = findIdx > -1 ? String(r[findIdx]||'').trim() : '';
       if (fv !== 'Open' && fv !== 'Escalated') return;
-      var d = dateIdx > -1 ? String(r[dateIdx]||'').trim() : '';
-      if (!best || d >= best.date) best = { id: idIdx>-1 ? r[idIdx] : '', date: d, row: r };
+      out.push({ id: idIdx>-1 ? r[idIdx] : '', row: r });
     });
-    return best;
+    return out;
   }
   function saveClearAsFine(btnEl){
     var btn = btnEl || document.getElementById('fe-clear-save-btn');
@@ -2514,14 +2516,16 @@
       var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL);
       var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
       if (row && stIdx > -1) row[stIdx] = 'Active';
-      var openInsp = findLatestOpenInspection(_selectedCode);
-      var clearFindingPromise = (openInsp && openInsp.id)
-        ? postJSON('update', { tab: 'fe_inspection_log', idCol: 'Inspection ID', id: openInsp.id }, { 'Finding Status': 'Cleared' })
+      var openInsps = findAllOpenInspections(_selectedCode);
+      var clearFindingPromise = openInsps.length
+        ? Promise.all(openInsps.filter(function(o){ return o.id; }).map(function(o){
+            return postJSON('update', { tab: 'fe_inspection_log', idCol: 'Inspection ID', id: o.id }, { 'Finding Status': 'Cleared' });
+          }))
         : Promise.resolve(null);
       return clearFindingPromise.then(function(){
-        if (openInsp){
-          var insp = _cache.inspection, findIdx2 = colIdx(insp.headers, 'Finding Status');
-          if (findIdx2 > -1 && openInsp.row) openInsp.row[findIdx2] = 'Cleared';
+        var insp = _cache.inspection, findIdx2 = insp ? colIdx(insp.headers, 'Finding Status') : -1;
+        if (findIdx2 > -1){
+          openInsps.forEach(function(o){ if (o.row) o.row[findIdx2] = 'Cleared'; });
         }
         var rec = buildServiceRecord({ 'FE Code': _selectedCode, 'Activity Type': 'Clear as Fine', 'Notes': reason, 'Delivery Date': todayStr(), 'Return Date': todayStr() });
         return postJSON('write', { tab: 'fe_service_log' }, [rec]).then(function(){
