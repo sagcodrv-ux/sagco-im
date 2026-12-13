@@ -132,14 +132,12 @@
   var PLANT_UNITS = { 'Plant 1': ['Unit 1/2','Unit 3/4'], 'Plant 2': ['Unit 5/6'] };
   var STATUS_COL = 'Record Status';
   var INSP_ITEMS = ['Anti-Tamper Seal','Pin','Hose','Pressure','Body','Handle'];
-  // Rev.1 (Issam, voice, 2026-12-13) — FE status lifecycle. A failed
-  // Anti-Tamper Seal, Pin or Pressure check means the unit is unsafe to
-  // use right now, so it's set Out of Service automatically. A failed
-  // Hose, Body or Handle check is a lesser defect — the unit stays on
-  // the wall but is flagged Needs Review until the safety officer
-  // decides (Mark Out of Service, or Clear as Fine with a reason).
-  var CRITICAL_INSP_ITEMS = ['Anti-Tamper Seal','Pin','Pressure'];
-  var MINOR_INSP_ITEMS = ['Hose','Body','Handle'];
+  // Rev.5 (Issam, voice, 2026-12-13) — FE status lifecycle, simplified
+  // after live testing: Needs Review is gone. ANY failed item here —
+  // Seal, Pin, Hose, Pressure, Body or Handle — sends the unit
+  // straight to Out of Service, one holding status instead of two.
+  // From there the officer decides: Repair, Refill, Scrap, or Clear as
+  // Fine (reason required) back to Active.
   // Column added to the FE Master sheet (Issam, voice, 2026-12-13) so the
   // page can work out each unit's age and flag it Ready for Scrap once
   // it passes 5 years in service. Left blank, a unit's age just shows
@@ -467,13 +465,14 @@
   }
   // Rev.3 (Issam, voice, 2026-12-13) — "the remaining it should be
   // checked based on the total fire extinguisher in the plant", not
-  // per officer: every Active/Needs Review unit (same inclusion rule
-  // as the desktop Month Close gate) not yet inspected by ANYONE this
+  // per officer: every Active unit (same inclusion rule as the
+  // desktop Month Close gate) not yet inspected by ANYONE this
   // calendar month. A status outside the known set (blank or legacy)
   // defaults to Active, same convention used everywhere else on this
-  // page and on the desktop KPI cards.
-  var KNOWN_FE_STATUSES = ['Active','Spare Storage','Needs Review','Out of Service','Out for Repair','Out for Refill','Scrapped'];
-  var REMAINING_INCLUDE_STATUSES = ['Active','Needs Review'];
+  // page and on the desktop KPI cards. (Needs Review removed, Rev.5 —
+  // it's Out of Service or Active now, nothing in between.)
+  var KNOWN_FE_STATUSES = ['Active','Spare Storage','Out of Service','Out for Repair','Out for Refill','Scrapped'];
+  var REMAINING_INCLUDE_STATUSES = ['Active'];
   function computeRemainingThisMonth(){
     var m = _cache.master, insp = _cache.inspection;
     if (!m || !m.headers || !m.rows) return [];
@@ -922,7 +921,7 @@
         : '')
       + '</div>';
     if (!rows.length){
-      html += '<div class="fe-hint">' + (all.length ? 'No matches for this filter.' : '✓ Nothing pending — every Active/Needs Review unit has been inspected this month.') + '</div>';
+      html += '<div class="fe-hint">' + (all.length ? 'No matches for this filter.' : '✓ Nothing pending — every Active unit has been inspected this month.') + '</div>';
     } else {
       rows.slice(0, 100).forEach(function(x){
         html += '<button type="button" class="fe-unit-card" onclick="FEM.openRecord(' + esc(jsStr(x.code)) + ')">'
@@ -1322,7 +1321,7 @@
     // same palette the desktop KPI cards use.
     var STATUS_COLOR = {
       'Active': 'var(--pdw-grn)', 'Spare Storage': 'var(--pdw-text-muted)',
-      'Needs Review': 'var(--pdw-amb)', 'Out of Service': 'var(--pdw-red)',
+      'Out of Service': 'var(--pdw-red)',
       'Out for Repair': 'var(--pdw-amb)', 'Out for Refill': 'var(--pdw-amb)',
       'Scrapped': 'var(--pdw-text-dim)'
     };
@@ -1361,12 +1360,14 @@
       html += '<div class="pm-mini-note" style="margin-bottom:10px">This unit is ' + esc(status.toLowerCase()) + ' — mark it Returned once it comes back.</div>';
       html += '<div class="pm-step-nav"><button type="button" class="pm-btn-next" onclick="FEM.goReturn()">↩ Mark as Returned</button></div>';
     } else {
-      // A unit flagged Needs Review (a failed Hose/Body/Handle check)
-      // waits here for the officer's call, before anything else
-      // (Issam, voice, 2026-12-13).
-      if (status === 'Needs Review'){
+      // Rev.5 (Issam, voice, 2026-12-13) — Needs Review is gone: ANY
+      // failed inspection item, critical or minor, now sends the unit
+      // straight to Out of Service — one holding status, not two. From
+      // there the officer decides: Repair, Refill, Scrap, or Clear as
+      // Fine (reason required) back to Active, same as Needs Review's
+      // Clear as Fine used to work, just from Out of Service instead.
+      if (status === 'Out of Service'){
         html += '<div class="fe-action-grid" style="margin-bottom:10px">'
-          + '<button type="button" class="fe-action-btn" onclick="FEM.goMarkOutOfService()"><span class="ic">⛔</span><span class="lb">Mark Out of Service</span></button>'
           + '<button type="button" class="fe-action-btn" onclick="FEM.goClearAsFine()"><span class="ic">✔️</span><span class="lb">Clear as Fine</span></button>'
           + '</div>';
       }
@@ -1589,23 +1590,21 @@
         if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
       });
     }
-    // Rev.1 (Issam, voice, 2026-12-13) — a failed Anti-Tamper Seal, Pin
-    // or Pressure check sets the unit Out of Service automatically; a
-    // failed Hose, Body or Handle check (with nothing critical also
-    // failed) sets it Needs Review instead, so it stays on the wall
-    // pending the officer's call (Mark Out of Service / Clear as Fine).
-    // Never downgrades a status the officer is already handling —
-    // only applies starting from Active. The inspection itself is
+    // Rev.5 (Issam, voice, 2026-12-13) — Needs Review removed: ANY
+    // failed item, critical or minor, now sends the unit straight to
+    // Out of Service. Your test showed why — a cleared "Needs Review"
+    // finding was still being counted as open against the round, and
+    // splitting the decision into two tiers was more complexity than
+    // benefit, since a unit is either trusted or it isn't. Only applies
+    // starting from Active, consistent with "never pulls a unit that's
+    // already being handled some other way." The inspection itself is
     // already saved at this point either way; a failed status update
     // here is non-fatal and just catches up on the next load.
     function applyInspectionStatusChange(rec, cb){
-      var anyCritical = CRITICAL_INSP_ITEMS.some(function(f){ return rec[f] === 'Not OK'; });
-      var anyMinor = !anyCritical && MINOR_INSP_ITEMS.some(function(f){ return rec[f] === 'Not OK'; });
+      var anyFailed = INSP_ITEMS.some(function(f){ return rec[f] === 'Not OK'; });
       var u = masterRowByCode(rec['FE Code']) || {};
       var curStatus = String(u[STATUS_COL] || 'Active').trim();
-      var newStatus = null;
-      if (anyCritical && curStatus !== 'Out of Service') newStatus = 'Out of Service';
-      else if (anyMinor && curStatus === 'Active') newStatus = 'Needs Review';
+      var newStatus = (anyFailed && curStatus === 'Active') ? 'Out of Service' : null;
       if (!newStatus){ cb(); return; }
       postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: rec['FE Code'] }, { 'Record Status': newStatus }).then(function(){
         var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL);
@@ -2461,31 +2460,42 @@
     root.innerHTML = html;
   }
 
-  /* ── Needs Review decisions (Issam, voice, 2026-12-13) ────────────── */
-  function goMarkOutOfService(){
-    if (!confirm('Mark ' + _selectedCode + ' Out of Service?')) return;
-    postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, { 'Record Status': 'Out of Service' }).then(function(res){
-      if (res && res.status === 'error'){ alert('Could not update status: ' + (res.message || 'unknown error')); return; }
-      var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL);
-      var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
-      if (row && stIdx > -1) row[stIdx] = 'Out of Service';
-      var rec = buildServiceRecord({ 'FE Code': _selectedCode, 'Activity Type': 'Out of Service', 'Notes': 'Marked Out of Service from Needs Review.', 'Delivery Date': todayStr(), 'Return Date': todayStr() });
-      postJSON('write', { tab: 'fe_service_log' }, [rec]).then(function(){ _cache.service.rows.push(buildRowFromRec(_cache.service.headers, rec)); });
-      _savedMsg = _selectedCode + ' marked Out of Service.';
-      _view = 'saved';
-      render();
-    }).catch(function(){ alert('Could not save — check your connection.'); });
-  }
-
   function renderClearFine(){
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 14px">Clear as Fine</h2>';
-    html += '<div class="pm-mini-note" style="margin-bottom:10px">This clears the Needs Review flag and keeps the unit Active. A short reason is required, and is saved in the unit history.</div>';
+    html += '<div class="pm-mini-note" style="margin-bottom:10px">This clears the Out of Service flag and returns the unit to Active. A short reason is required, and is saved in the unit history.</div>';
     html += '<div class="pm-field"><label>Reason</label><textarea id="fe-clear-reason" rows="3" placeholder="e.g. label retaped, hose reseated…"></textarea></div>';
     html += '<div class="pm-err" id="fe-clear-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
       + '<button type="button" class="pm-btn-next" id="fe-clear-save-btn" onclick="FEM.saveClearAsFine(this)">Save</button></div>';
     root.innerHTML = html;
+  }
+  // Rev.5 (Issam, voice, 2026-12-13) — BUG FIX found in live testing:
+  // Clear as Fine returned the unit to Active, but left its triggering
+  // inspection row's Finding Status as 'Open', so the round's close
+  // summary and the bulk Action still counted it as unresolved — a
+  // unit the officer had just judged fine. This finds that unit's most
+  // recent Open/Escalated inspection and marks it 'Cleared' instead,
+  // which the round-close and desktop Month Close counts already
+  // treat as neither Open nor Escalated (i.e. not a defect), same as
+  // if it had never failed. The reason is still kept, in the unit's
+  // own history via the Clear as Fine service record below.
+  function findLatestOpenInspection(code){
+    var data = _cache.inspection;
+    if (!data || !data.headers || !data.rows) return null;
+    var codeIdx = colIdx(data.headers, 'FE Code'), idIdx = colIdx(data.headers, 'Inspection ID'),
+        dateIdx = colIdx(data.headers, 'Inspection Date'), findIdx = colIdx(data.headers, 'Finding Status'),
+        statIdx = colIdx(data.headers, STATUS_COL);
+    var best = null;
+    data.rows.forEach(function(r){
+      if (statIdx > -1 && String(r[statIdx]||'').trim().toLowerCase() === 'removed') return;
+      if (codeIdx < 0 || String(r[codeIdx]||'').trim() !== code) return;
+      var fv = findIdx > -1 ? String(r[findIdx]||'').trim() : '';
+      if (fv !== 'Open' && fv !== 'Escalated') return;
+      var d = dateIdx > -1 ? String(r[dateIdx]||'').trim() : '';
+      if (!best || d >= best.date) best = { id: idIdx>-1 ? r[idIdx] : '', date: d, row: r };
+    });
+    return best;
   }
   function saveClearAsFine(btnEl){
     var btn = btnEl || document.getElementById('fe-clear-save-btn');
@@ -2504,12 +2514,22 @@
       var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL);
       var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
       if (row && stIdx > -1) row[stIdx] = 'Active';
-      var rec = buildServiceRecord({ 'FE Code': _selectedCode, 'Activity Type': 'Clear as Fine', 'Notes': reason, 'Delivery Date': todayStr(), 'Return Date': todayStr() });
-      return postJSON('write', { tab: 'fe_service_log' }, [rec]).then(function(){
-        _cache.service.rows.push(buildRowFromRec(_cache.service.headers, rec));
-        _savedMsg = _selectedCode + ' cleared as fine and kept Active.';
-        _view = 'saved';
-        render();
+      var openInsp = findLatestOpenInspection(_selectedCode);
+      var clearFindingPromise = (openInsp && openInsp.id)
+        ? postJSON('update', { tab: 'fe_inspection_log', idCol: 'Inspection ID', id: openInsp.id }, { 'Finding Status': 'Cleared' })
+        : Promise.resolve(null);
+      return clearFindingPromise.then(function(){
+        if (openInsp){
+          var insp = _cache.inspection, findIdx2 = colIdx(insp.headers, 'Finding Status');
+          if (findIdx2 > -1 && openInsp.row) openInsp.row[findIdx2] = 'Cleared';
+        }
+        var rec = buildServiceRecord({ 'FE Code': _selectedCode, 'Activity Type': 'Clear as Fine', 'Notes': reason, 'Delivery Date': todayStr(), 'Return Date': todayStr() });
+        return postJSON('write', { tab: 'fe_service_log' }, [rec]).then(function(){
+          _cache.service.rows.push(buildRowFromRec(_cache.service.headers, rec));
+          _savedMsg = _selectedCode + ' cleared as fine and kept Active.';
+          _view = 'saved';
+          render();
+        });
       });
     }).catch(function(){
       errEl.textContent = 'Could not save — check your connection.';
@@ -2724,7 +2744,6 @@
     cancelAddLocation: cancelAddLocation,
     suggestAddLocationCode: suggestAddLocationCode,
     saveAddLocation: saveAddLocation,
-    goMarkOutOfService: goMarkOutOfService,
     goClearAsFine: goClearAsFine,
     saveClearAsFine: saveClearAsFine,
     goScrap: goScrap,

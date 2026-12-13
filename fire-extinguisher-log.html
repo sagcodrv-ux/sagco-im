@@ -100,14 +100,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      filter pattern the Never Inspected / Flagged Items cards already
      use above. -->
 <div class="sec-banner">FE INVENTORY STATUS</div>
+<!-- Rev.5 (Issam, voice, 2026-12-13) — Needs Review removed after live
+     testing: a unit is either Active or Out of Service, nothing in
+     between. Any failed inspection item now sends it straight to Out
+     of Service, where the officer decides: Repair, Refill, Scrap, or
+     Clear as Fine back to Active. -->
 <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:8px">
   <div class="kpi-card kc-nvy fe-clickable" onclick="FE.cardClick('st_active')" title="Click to view Active units"><div class="kpi-lbl">Active</div><div class="kpi-val" id="fe-kpi-st-active">—</div><div class="kpi-sub">In service</div></div>
   <div class="kpi-card kc-blue fe-clickable" onclick="FE.cardClick('st_spare')" title="Click to view Spare units"><div class="kpi-lbl">Spare</div><div class="kpi-val" id="fe-kpi-st-spare">—</div><div class="kpi-sub">Spare Store</div></div>
-  <div class="kpi-card kc-amb fe-clickable" onclick="FE.cardClick('st_needs_review')" title="Click to view units Needing Review"><div class="kpi-lbl">Needs Review</div><div class="kpi-val" id="fe-kpi-st-needs-review">—</div><div class="kpi-sub">Minor finding, officer to decide</div></div>
   <div class="kpi-card kc-red fe-clickable" onclick="FE.cardClick('st_out_of_service')" title="Click to view Out of Service units"><div class="kpi-lbl">Out of Service</div><div class="kpi-val" id="fe-kpi-st-oos">—</div><div class="kpi-sub">Unavailable, awaiting a decision</div></div>
-</div>
-<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">
   <div class="kpi-card kc-amb fe-clickable" onclick="FE.cardClick('st_out_for_repair')" title="Click to view units Out for Repair"><div class="kpi-lbl">Out for Repair</div><div class="kpi-val" id="fe-kpi-st-repair">—</div><div class="kpi-sub">Sent, not back yet</div></div>
+</div>
+<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px">
   <div class="kpi-card kc-amb fe-clickable" onclick="FE.cardClick('st_out_for_refill')" title="Click to view units Out for Refill"><div class="kpi-lbl">Out for Refill</div><div class="kpi-val" id="fe-kpi-st-refill">—</div><div class="kpi-sub">Sent, not back yet</div></div>
   <div class="kpi-card kc-nvy fe-clickable" onclick="FE.cardClick('st_scrapped')" title="Click to view Scrapped units"><div class="kpi-lbl">Scrapped</div><div class="kpi-val" id="fe-kpi-st-scrapped">—</div><div class="kpi-sub">Retired from service</div></div>
   <div class="kpi-card kc-red fe-clickable" onclick="FE.cardClick('ready_for_scrap')" title="Click to view units Ready for Scrap"><div class="kpi-lbl">Ready for Scrap</div><div class="kpi-val" id="fe-kpi-ready-scrap">—</div><div class="kpi-sub">5+ years, not yet scrapped</div></div>
@@ -901,13 +905,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // 'ready_for_scrap' is the one computed filter (age >= 5y from Start
     // of Use Date, not yet Scrapped), same check as the KPI card.
     var STATUS_CARD_MAP = {
-      'st_active':'Active', 'st_spare':'Spare Storage', 'st_needs_review':'Needs Review',
+      'st_active':'Active', 'st_spare':'Spare Storage',
       'st_out_of_service':'Out of Service', 'st_out_for_repair':'Out for Repair',
       'st_out_for_refill':'Out for Refill', 'st_scrapped':'Scrapped'
     };
     if (tKeyName === 'master' && f.special && STATUS_CARD_MAP.hasOwnProperty(f.special)){
       var wantStatus = STATUS_CARD_MAP[f.special];
-      var knownStatuses = ['Active','Spare Storage','Needs Review','Out of Service','Out for Repair','Out for Refill','Scrapped'];
+      var knownStatuses = ['Active','Spare Storage','Out of Service','Out for Repair','Out for Refill','Scrapped'];
       visibleRows = visibleRows.filter(function(r){
         var s = statusIdx>-1 ? String(r[statusIdx]||'').trim() : '';
         var effective = knownStatuses.indexOf(s) > -1 ? s : 'Active';
@@ -1045,7 +1049,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var showStatus = (tKeyName === 'master');
     var showExpiry = (tKeyName === 'master') && (insExpIdx > -1 || refillExpIdx > -1);
     var STATUS_BADGE_CLASS = {
-      'Active':'nb-grn', 'Spare Storage':'nb-dim', 'Needs Review':'nb-amb',
+      'Active':'nb-grn', 'Spare Storage':'nb-dim',
       'Out of Service':'nb-red', 'Out for Repair':'nb-amb', 'Out for Refill':'nb-amb',
       'Scrapped':'nb-dim'
     };
@@ -1098,6 +1102,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
             : fv === 'Open' ? '<span class="nb nb-red">⚠ Open</span>'
             : fv === 'Dismissed' ? '<span class="nb nb-dim">Dismissed</span>'
             : fv === 'Escalated' ? '<span class="nb nb-gold">→ Escalated</span>'
+            // Rev.5 (Issam, voice, 2026-12-13) — an officer's Clear as
+            // Fine on a unit now also clears its triggering inspection
+            // finding, so it's excluded from round/Month Close counts
+            // and from the bulk Action; still visible here as its own
+            // badge rather than silently reading as plain "OK".
+            : fv === 'Cleared' ? '<span class="nb nb-dim">✔ Cleared</span>'
             : '<span class="nb nb-grn">OK</span>';
           html += '<td>' + fBadge + '</td>';
         }
@@ -1419,11 +1429,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (missing.length){
       panelEl.innerHTML = '<div class="fe-not-inspected-panel"><strong style="font-size:11px;color:var(--fdw-gold-lt)">Month Close — ' + ym + '</strong>' +
         '<div style="font-size:10.5px;color:var(--fdw-text-muted);margin-top:4px">' + missing.length + ' unit' + (missing.length===1?'':'s') + ' still need inspecting this month before it can close.</div>' +
-        '<div style="margin-top:8px"><button class="fe-btn" disabled title="Every Active/Needs Review unit must be inspected first">🔒 Close Month (' + missing.length + ' remaining)</button></div>' +
+        '<div style="margin-top:8px"><button class="fe-btn" disabled title="Every Active unit must be inspected first">🔒 Close Month (' + missing.length + ' remaining)</button></div>' +
         '</div>';
     } else {
       panelEl.innerHTML = '<div class="fe-not-inspected-panel"><strong style="font-size:11px;color:var(--fdw-grn)">Month Close — ' + ym + '</strong>' +
-        '<div style="font-size:10.5px;color:var(--fdw-text-muted);margin-top:4px">Every Active/Needs Review unit has been inspected this month — ready to close.</div>' +
+        '<div style="font-size:10.5px;color:var(--fdw-text-muted);margin-top:4px">Every Active unit has been inspected this month — ready to close.</div>' +
         '<div style="margin-top:8px"><button class="fe-btn fe-btn-add" onclick="FE.closeInspectionMonth()">✓ Close Month — ' + ym + '</button></div>' +
         '</div>';
     }
@@ -3458,7 +3468,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var m = _cache['master'];
     var ids = {
       'Active':'fe-kpi-st-active', 'Spare Storage':'fe-kpi-st-spare',
-      'Needs Review':'fe-kpi-st-needs-review', 'Out of Service':'fe-kpi-st-oos',
+      'Out of Service':'fe-kpi-st-oos',
       'Out for Repair':'fe-kpi-st-repair', 'Out for Refill':'fe-kpi-st-refill',
       'Scrapped':'fe-kpi-st-scrapped'
     };
@@ -3469,7 +3479,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       return;
     }
     var statIdx = colIdx(m.headers, STATUS_COL);
-    var counts = { 'Active':0, 'Spare Storage':0, 'Needs Review':0, 'Out of Service':0, 'Out for Repair':0, 'Out for Refill':0, 'Scrapped':0 };
+    var counts = { 'Active':0, 'Spare Storage':0, 'Out of Service':0, 'Out for Repair':0, 'Out for Refill':0, 'Scrapped':0 };
     var readyForScrap = 0;
     var expiringCount = 0;
     m.rows.forEach(function(r){
