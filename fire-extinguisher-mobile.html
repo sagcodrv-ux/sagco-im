@@ -515,92 +515,32 @@
     out.sort(function(a, b){ return a.code < b.code ? -1 : (a.code > b.code ? 1 : 0); });
     return out;
   }
-  // Rev.117 (Issam, voice, 2026-12-01) — the banner showed the round ID
-  // and who started it, but never a units-checked/open-findings count,
-  // unlike the desktop's own round banner (renderRoundArea()) — so a
-  // saved inspection never visibly changed it. Counts from whatever is
-  // already in _cache.inspection (refreshed on load and after every
-  // saved inspection), same 'Open'/'Escalated' = defective rule
-  // closeInspectionRound() uses for its own confirm summary.
-  function getRoundCounts(roundId){
-    var data = _cache.inspection;
-    if (!data || !data.headers || !data.rows) return { total: 0, ok: 0, open: 0 };
-    var ridIdx = colIdx(data.headers, 'Round ID'), findIdx = colIdx(data.headers, 'Finding Status'),
-        statIdx = colIdx(data.headers, 'Record Status');
-    var rows = data.rows.filter(function(r){
-      if (statIdx > -1 && String(r[statIdx] || '').trim().toLowerCase() === 'removed') return false;
-      return ridIdx > -1 && String(r[ridIdx] || '').trim() === roundId;
-    });
-    var total = rows.length;
-    var openCount = rows.filter(function(r){
-      if (findIdx < 0) return false;
-      var v = String(r[findIdx] || '').trim();
-      return v === 'Open' || v === 'Escalated';
-    }).length;
-    return { total: total, ok: total - openCount, open: openCount };
-  }
+  // Rev.4 (Issam, voice, 2026-12-13) — "the actual done, it can be
+  // shown based on demand... not live". No totals/findings on screen
+  // by default any more — just two on-demand buttons (Remaining this
+  // month, Done this round) and Close Round, which is the only place
+  // the totals and the single bulk action now appear. The round
+  // itself is never started by a tap any more — it opens automatically
+  // the moment the officer's first inspection of the day is saved
+  // (see autoStartInspectionRound(), called from saveInspect()).
   function roundBannerHtml(){
     if (!_canEdit) return '';
     var me = currentOfficerLabel();
     var active = getActiveRound('Inspection', me);
-    if (!active){
-      return '<div class="fe-round-banner"><div class="fe-round-none">No monthly round in progress.</div>' +
-        '<button type="button" class="fe-action-btn" style="width:100%" onclick="FEM.startInspectionRound(this)">' +
-        '<span class="ic">▶</span><span class="lb">Start Monthly Round</span></button></div>';
-    }
-    var c = getRoundCounts(active.roundId);
     var remaining = computeRemainingThisMonth();
+    var remainingBtn = '<button type="button" class="fe-action-btn" style="width:100%;margin-top:8px" onclick="FEM.goPendingList()">' +
+      '<span class="ic">📝</span><span class="lb">Remaining this month (' + remaining.length + ')</span></button>';
+    if (!active){
+      return '<div class="fe-round-banner"><div class="fe-round-none">No round yet today — saving your first inspection starts one automatically.</div>' +
+        remainingBtn + '</div>';
+    }
     return '<div class="fe-round-banner"><div class="fe-round-title">Round ' + esc(active.roundId) + ' — in progress</div>' +
-      '<div class="fe-round-sub">Started ' + esc(active.startedDate || '') + ' by ' + esc(active.startedBy || 'you') + '</div>' +
-      '<div class="fe-round-sub">' + c.total + ' unit' + (c.total === 1 ? '' : 's') + ' checked so far (' +
-      c.ok + ' OK, ' + c.open + ' open finding' + (c.open === 1 ? '' : 's') + ')</div>' +
-      // Rev.3 (Issam, voice, 2026-12-13) — plant-wide, not per-officer:
-      // every Active/Needs Review unit not yet inspected by ANYONE this
-      // month, so the count and the list behind it are the same on
-      // every officer's phone regardless of whose round they're in.
-      '<button type="button" class="fe-action-btn" style="width:100%;margin-top:8px" onclick="FEM.goPendingList()">' +
-      '<span class="ic">📝</span><span class="lb">Remaining this month (' + remaining.length + ')</span></button>' +
+      '<div class="fe-round-sub">Started ' + esc(active.startedDate || '') + '</div>' +
+      remainingBtn +
+      '<button type="button" class="fe-action-btn" style="width:100%;margin-top:8px" onclick="FEM.goDoneList()">' +
+      '<span class="ic">✅</span><span class="lb">Done this round</span></button>' +
       '<button type="button" class="fe-action-btn" style="width:100%;margin-top:8px" id="fe-round-close-btn" onclick="FEM.closeInspectionRound(this)">' +
       '<span class="ic">⏹</span><span class="lb">Close Round</span></button></div>';
-  }
-  // Rev.2 (Issam, voice, 2026-12-01) — same re-read-fresh-then-write
-  // safety as the desktop's own startRound(): two people (or two tabs)
-  // starting a round at the same moment can't compute the same "next"
-  // number, since this reads FE Rounds fresh immediately before picking
-  // one, and checks again right after writing.
-  function startInspectionRound(btnEl){
-    if (!_canEdit) return;
-    var me = currentOfficerLabel();
-    if (btnEl){ btnEl.disabled = true; btnEl.textContent = 'Starting…'; }
-    fetchTab('fe_rounds').then(function(data){
-      _cache.rounds = data;
-      if (getActiveRound('Inspection', me)){ render(); return; } // this officer already has one running (e.g. two tabs)
-      var period = String(new Date().getFullYear());
-      var roundId = genRoundId('FE-R', 'rounds', 'Round ID', period);
-      var row = {
-        'Round ID': roundId, 'Register': 'Inspection', 'Status': 'In Progress',
-        'Started By': me, 'Started Date': todayStr()
-      };
-      return postJSON('write', { tab: 'fe_rounds' }, [row]).then(function(res){
-        if (res && res.status === 'error'){
-          alert('Could not start the round: ' + (res.message || 'unknown error'));
-          render();
-          return;
-        }
-        return fetchTab('fe_rounds').then(function(rdata){
-          _cache.rounds = rdata;
-          var ridIdx = colIdx(rdata.headers, 'Round ID');
-          var matches = (rdata.rows || []).filter(function(r){ return String(r[ridIdx] || '').trim() === roundId; });
-          if (matches.length > 1){
-            alert('Round ID ' + roundId + ' was created twice at the same moment (likely two taps, or two tabs open at once). Please tell the IMS Coordinator.');
-          }
-          render();
-        });
-      });
-    }).catch(function(){
-      alert('Could not start the round — check your connection and try again.');
-      render();
-    });
   }
   // Rev.2 (Issam, voice, 2026-12-01) — the same inspector who closes the
   // round on the phone also raises the Action for it (Issam, voice:
@@ -1002,6 +942,69 @@
       inp.setSelectionRange(inp.value.length, inp.value.length);
       inp.oninput = function(){ _pendingFilter.search = this.value; renderPendingList(); };
     }
+  }
+
+  /* ── Done this round — on demand (Issam, voice, 2026-12-13): "the
+     actual done, it can be shown based on demand" — what THIS officer
+     has inspected so far in his current round, never pushed by
+     default. Simple list, no findings/counts (those only appear at
+     Close Round). ─────────────────────────────────────────────────── */
+  function computeDoneThisRound(){
+    var active = getActiveRound('Inspection', currentOfficerLabel());
+    if (!active) return [];
+    var insp = _cache.inspection, m = _cache.master;
+    if (!insp || !insp.headers || !insp.rows) return [];
+    var ridIdx = colIdx(insp.headers, 'Round ID'), codeIdx = colIdx(insp.headers, 'FE Code'),
+        dateIdx = colIdx(insp.headers, 'Inspection Date'), statIdx = colIdx(insp.headers, STATUS_COL);
+    var locByCode = {}, plantByCode = {}, unitByCode = {};
+    if (m && m.headers && m.rows){
+      var mCodeIdx = colIdx(m.headers, 'FE Code'), mLocIdx = colIdx(m.headers, 'Current Location'),
+          mPlantIdx = colIdx(m.headers, 'Plant'), mUnitIdx = colIdx(m.headers, 'Unit');
+      m.rows.forEach(function(r){
+        var c = mCodeIdx>-1 ? String(r[mCodeIdx]||'').trim() : '';
+        if (!c) return;
+        locByCode[c] = mLocIdx>-1 ? String(r[mLocIdx]||'').trim() : '';
+        plantByCode[c] = mPlantIdx>-1 ? String(r[mPlantIdx]||'').trim() : '';
+        unitByCode[c] = mUnitIdx>-1 ? String(r[mUnitIdx]||'').trim() : '';
+      });
+    }
+    var seen = {}, out = [];
+    insp.rows.forEach(function(r){
+      if (statIdx > -1 && String(r[statIdx]||'').trim().toLowerCase() === 'removed') return;
+      if (ridIdx < 0 || String(r[ridIdx]||'').trim() !== active.roundId) return;
+      var code = codeIdx > -1 ? String(r[codeIdx]||'').trim() : '';
+      if (!code || seen[code]) return; // most recent per unit is enough for a simple "done" list
+      seen[code] = true;
+      out.push({
+        code: code,
+        loc: locByCode[code] || '',
+        plant: plantByCode[code] || '',
+        unit: unitByCode[code] || '',
+        date: dateIdx > -1 ? String(r[dateIdx]||'').trim() : ''
+      });
+    });
+    out.sort(function(a, b){ return a.code < b.code ? -1 : (a.code > b.code ? 1 : 0); });
+    return out;
+  }
+  function goDoneList(){ _view = 'done_list'; render(); }
+  function renderDoneList(){
+    var rows = computeDoneThisRound();
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToSearch()">← Back</a>';
+    html += '<div class="pm-header"><div><h1>Done this round</h1><div class="pm-sub">' + rows.length + ' unit' + (rows.length === 1 ? '' : 's') + ' inspected so far</div></div></div>';
+    if (!rows.length){
+      html += '<div class="fe-hint">Nothing inspected yet in this round.</div>';
+    } else {
+      rows.forEach(function(x){
+        html += '<button type="button" class="fe-unit-card" onclick="FEM.openRecord(' + esc(jsStr(x.code)) + ')">'
+          + '<div style="flex:1; min-width:0">'
+          + '<div class="fe-unit-code">' + esc(x.code) + '</div>'
+          + '<div class="fe-unit-loc">' + esc(x.loc || '—') + (x.date ? ' · ' + esc(x.date) : '') + '</div>'
+          + '</div>'
+          + '<div class="fe-unit-chip">' + esc([x.plant, x.unit].filter(Boolean).join(' / ') || '—') + '</div>'
+          + '</button>';
+      });
+    }
+    root.innerHTML = html;
   }
 
   /* ── Scan ────────────────────────────────────────────────────────── */
@@ -1510,12 +1513,29 @@
       errEl.style.display = 'block';
       return;
     }
-    // Rev.3 (Issam, voice, 2026-12-13) — safety net: saving with no
-    // round running used to leave Round ID silently blank. Now it asks
-    // first, so a blank Round ID is always a choice, never an accident.
-    var myActiveRoundId = getActiveRoundId('Inspection', currentOfficerLabel());
-    if (!myActiveRoundId && !confirm('No round is running. Save without a round?')) return;
     errEl.style.display = 'none';
+    // Rev.4 (Issam, voice, 2026-12-13) — the round is no longer optional
+    // or manually started: the officer's first inspection of the day
+    // opens it automatically (named for him, dated today), and every
+    // inspection after that goes into the same round, right up to
+    // Close Round. There is no "save without a round" choice any more
+    // — a round always exists by the time a save reaches finishSave().
+    var myActiveRoundId = getActiveRoundId('Inspection', currentOfficerLabel());
+    if (myActiveRoundId){
+      proceedWithRoundId(myActiveRoundId);
+    } else {
+      if (btn){ btn.disabled = true; btn.textContent = 'Starting round…'; }
+      autoStartInspectionRound(function(roundId, err){
+        if (!roundId){
+          errEl.textContent = 'Could not start your round: ' + (err || 'unknown error') + '. Please try again.';
+          errEl.style.display = 'block';
+          if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+          return;
+        }
+        proceedWithRoundId(roundId);
+      });
+    }
+    function proceedWithRoundId(myActiveRoundId){
     function finishSave(photoUrl){
       // Rev.1 (Issam, voice, 2026-12-01) — Round ID now comes from
       // whichever round the coordinator actually has running (see
@@ -1609,6 +1629,34 @@
     } else {
       finishSave('');
     }
+    } // end proceedWithRoundId
+  }
+  // Rev.4 (Issam, voice, 2026-12-13) — same create-a-round logic as the
+  // old manual startInspectionRound(), minus any button/UI handling:
+  // called right before the officer's first inspection of a new round
+  // is saved, never by a tap of his own. Re-reads fe_rounds fresh
+  // first (same two-tabs-at-once safety as before) and calls back with
+  // (roundId, null) on success or (null, errorMessage) on failure.
+  function autoStartInspectionRound(cb){
+    var me = currentOfficerLabel();
+    fetchTab('fe_rounds').then(function(data){
+      _cache.rounds = data;
+      var already = getActiveRound('Inspection', me);
+      if (already){ cb(already.roundId, null); return; }
+      var period = String(new Date().getFullYear());
+      var roundId = genRoundId('FE-R', 'rounds', 'Round ID', period);
+      var row = {
+        'Round ID': roundId, 'Register': 'Inspection', 'Status': 'In Progress',
+        'Started By': me, 'Started Date': todayStr()
+      };
+      postJSON('write', { tab: 'fe_rounds' }, [row]).then(function(res){
+        if (res && res.status === 'error'){ cb(null, res.message || 'unknown error'); return; }
+        fetchTab('fe_rounds').then(function(rdata){
+          _cache.rounds = rdata;
+          cb(roundId, null);
+        }).catch(function(){ cb(roundId, null); }); // row was written either way, re-read failing is non-fatal
+      }).catch(function(){ cb(null, 'connection error'); });
+    }).catch(function(){ cb(null, 'connection error'); });
   }
 
   /* ── Repairing / Refilling subview ───────────────────────────────── */
@@ -2631,6 +2679,7 @@
     if (_view === 'add_location') return renderAddLocation();
     if (_view === 'quick_action') return renderQuickAction();
     if (_view === 'pending_list') return renderPendingList();
+    if (_view === 'done_list') return renderDoneList();
     if (_view === 'clear_fine') return renderClearFine();
     if (_view === 'scrap') return renderScrap();
     if (_view === 'set_start_date') return renderSetStartDate();
@@ -2644,7 +2693,6 @@
     backToRecord: backToRecord,
     goScan: goScan,
     goScanForInspect: goScanForInspect,
-    startInspectionRound: startInspectionRound,
     closeInspectionRound: closeInspectionRound,
     extractFeCodeFromScan: extractFeCodeFromScan,
     cancelScan: cancelScan,
@@ -2684,6 +2732,7 @@
     goSetStartDate: goSetStartDate,
     saveStartDate: saveStartDate,
     goPendingList: goPendingList,
+    goDoneList: goDoneList,
     onPendingPlantChange: onPendingPlantChange,
     onPendingUnitChange: onPendingUnitChange
   };
