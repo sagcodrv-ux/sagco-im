@@ -132,6 +132,21 @@
   var PLANT_UNITS = { 'Plant 1': ['Unit 1/2','Unit 3/4'], 'Plant 2': ['Unit 5/6'] };
   var STATUS_COL = 'Record Status';
   var INSP_ITEMS = ['Anti-Tamper Seal','Pin','Hose','Pressure','Body','Handle'];
+  // Rev.1 (Issam, voice, 2026-12-13) — FE status lifecycle. A failed
+  // Anti-Tamper Seal, Pin or Pressure check means the unit is unsafe to
+  // use right now, so it's set Out of Service automatically. A failed
+  // Hose, Body or Handle check is a lesser defect — the unit stays on
+  // the wall but is flagged Needs Review until the safety officer
+  // decides (Mark Out of Service, or Clear as Fine with a reason).
+  var CRITICAL_INSP_ITEMS = ['Anti-Tamper Seal','Pin','Pressure'];
+  var MINOR_INSP_ITEMS = ['Hose','Body','Handle'];
+  // Column added to the FE Master sheet (Issam, voice, 2026-12-13) so the
+  // page can work out each unit's age and flag it Ready for Scrap once
+  // it passes 5 years in service. Left blank, a unit's age just shows
+  // "No date" and it's skipped by the scrap check — nothing else about
+  // it changes.
+  var START_DATE_COL = 'Start of Use Date';
+  var SCRAP_AGE_YEARS = 5;
 
   // Rev.103 (Issam, voice, 2026-11-30) — the full lifecycle: Active →
   // Out for Refill/Repair (unit leaves site, a spare deploys to the
@@ -272,6 +287,7 @@
   var _pendingLocationText = '';
   var _addLocationReturnView = 'relocate';
   var _view = 'search';
+  var _pendingFilter = { search: '', plant: '', unit: '' };
   var _searchText = '';
   var _selectedCode = '';
   var _insp = {};
@@ -378,7 +394,13 @@
   // running — same as the desktop's own _activeRounds, and same "leave
   // it blank if nothing's running" rule as mergeCheckNotesAndRound()
   // there.
-  function getActiveRound(register){
+  // Rev.3 (Issam, voice, 2026-12-13) — one round per officer, not one
+  // shared round for the whole Inspection register: "why we don't do
+  // for each person, for each mobile... that's all". ownerLabel scopes
+  // the match to that one officer's own round, so several officers can
+  // each have their own round 'In Progress' for the same register at
+  // the same time without colliding.
+  function getActiveRound(register, ownerLabel){
     var data = _cache.rounds;
     if (!data || !data.headers || !data.rows) return null;
     var ridIdx = colIdx(data.headers, 'Round ID'), regIdx = colIdx(data.headers, 'Register'),
@@ -389,19 +411,73 @@
       if (found) return;
       var reg = regIdx > -1 ? String(r[regIdx] || '').trim() : '';
       var status = statIdx > -1 ? String(r[statIdx] || '').trim() : '';
-      if (reg === register && status === 'In Progress'){
+      var by = byIdx > -1 ? String(r[byIdx] || '').trim() : '';
+      if (reg === register && status === 'In Progress' && (!ownerLabel || by === ownerLabel)){
         found = {
           roundId: ridIdx > -1 ? String(r[ridIdx] || '').trim() : '',
-          startedBy: byIdx > -1 ? String(r[byIdx] || '').trim() : '',
+          startedBy: by,
           startedDate: dateIdx > -1 ? String(r[dateIdx] || '').trim() : ''
         };
       }
     });
     return found;
   }
-  function getActiveRoundId(register){
-    var a = getActiveRound(register);
+  function getActiveRoundId(register, ownerLabel){
+    var a = getActiveRound(register, ownerLabel);
     return a ? a.roundId : '';
+  }
+  function currentOfficerLabel(){
+    return formatInspectorLabel(resolveSignedInUser()) || _me;
+  }
+  // Rev.3 (Issam, voice, 2026-12-13) — "the remaining it should be
+  // checked based on the total fire extinguisher in the plant", not
+  // per officer: every Active/Needs Review unit (same inclusion rule
+  // as the desktop Month Close gate) not yet inspected by ANYONE this
+  // calendar month. A status outside the known set (blank or legacy)
+  // defaults to Active, same convention used everywhere else on this
+  // page and on the desktop KPI cards.
+  var KNOWN_FE_STATUSES = ['Active','Spare Storage','Needs Review','Out of Service','Out for Repair','Out for Refill','Scrapped'];
+  var REMAINING_INCLUDE_STATUSES = ['Active','Needs Review'];
+  function computeRemainingThisMonth(){
+    var m = _cache.master, insp = _cache.inspection;
+    if (!m || !m.headers || !m.rows) return [];
+    var statusIdx = colIdx(m.headers, STATUS_COL);
+    var codeIdxM = colIdx(m.headers, 'FE Code');
+    var locIdxM = colIdx(m.headers, 'Current Location');
+    var plantIdxM = colIdx(m.headers, 'Plant');
+    var unitIdxM = colIdx(m.headers, 'Unit');
+    var ym = todayStr().slice(0, 7);
+    var inspectedThisMonth = {};
+    if (insp && insp.headers && insp.rows){
+      var codeIdxI = colIdx(insp.headers, 'FE Code'), dateIdxI = colIdx(insp.headers, 'Inspection Date'),
+          stIdxI = colIdx(insp.headers, STATUS_COL);
+      insp.rows.forEach(function(r){
+        if (stIdxI > -1 && String(r[stIdxI] || '').trim().toLowerCase() === 'removed') return;
+        var d = dateIdxI > -1 ? String(r[dateIdxI] || '').trim() : '';
+        if (d.indexOf(ym) === 0){
+          var code = codeIdxI > -1 ? String(r[codeIdxI] || '').trim() : '';
+          if (code) inspectedThisMonth[code] = true;
+        }
+      });
+    }
+    var out = [];
+    m.rows.forEach(function(r){
+      var status = statusIdx > -1 ? String(r[statusIdx] || '').trim() : '';
+      if (status.toLowerCase() === 'removed') return;
+      var effective = KNOWN_FE_STATUSES.indexOf(status) > -1 ? status : 'Active';
+      if (REMAINING_INCLUDE_STATUSES.indexOf(effective) === -1) return;
+      var code = codeIdxM > -1 ? String(r[codeIdxM] || '').trim() : '';
+      if (code && !inspectedThisMonth[code]){
+        out.push({
+          code: code,
+          loc: locIdxM > -1 ? String(r[locIdxM] || '').trim() : '',
+          plant: plantIdxM > -1 ? String(r[plantIdxM] || '').trim() : '',
+          unit: unitIdxM > -1 ? String(r[unitIdxM] || '').trim() : ''
+        });
+      }
+    });
+    out.sort(function(a, b){ return a.code < b.code ? -1 : (a.code > b.code ? 1 : 0); });
+    return out;
   }
   // Rev.117 (Issam, voice, 2026-12-01) — the banner showed the round ID
   // and who started it, but never a units-checked/open-findings count,
@@ -429,18 +505,26 @@
   }
   function roundBannerHtml(){
     if (!_canEdit) return '';
-    var active = getActiveRound('Inspection');
+    var me = currentOfficerLabel();
+    var active = getActiveRound('Inspection', me);
     if (!active){
       return '<div class="fe-round-banner"><div class="fe-round-none">No monthly round in progress.</div>' +
         '<button type="button" class="fe-action-btn" style="width:100%" onclick="FEM.startInspectionRound(this)">' +
         '<span class="ic">▶</span><span class="lb">Start Monthly Round</span></button></div>';
     }
     var c = getRoundCounts(active.roundId);
+    var remaining = computeRemainingThisMonth();
     return '<div class="fe-round-banner"><div class="fe-round-title">Round ' + esc(active.roundId) + ' — in progress</div>' +
       '<div class="fe-round-sub">Started ' + esc(active.startedDate || '') + ' by ' + esc(active.startedBy || 'you') + '</div>' +
       '<div class="fe-round-sub">' + c.total + ' unit' + (c.total === 1 ? '' : 's') + ' checked so far (' +
       c.ok + ' OK, ' + c.open + ' open finding' + (c.open === 1 ? '' : 's') + ')</div>' +
-      '<button type="button" class="fe-action-btn" style="width:100%" id="fe-round-close-btn" onclick="FEM.closeInspectionRound(this)">' +
+      // Rev.3 (Issam, voice, 2026-12-13) — plant-wide, not per-officer:
+      // every Active/Needs Review unit not yet inspected by ANYONE this
+      // month, so the count and the list behind it are the same on
+      // every officer's phone regardless of whose round they're in.
+      '<button type="button" class="fe-action-btn" style="width:100%;margin-top:8px" onclick="FEM.goPendingList()">' +
+      '<span class="ic">📝</span><span class="lb">Remaining this month (' + remaining.length + ')</span></button>' +
+      '<button type="button" class="fe-action-btn" style="width:100%;margin-top:8px" id="fe-round-close-btn" onclick="FEM.closeInspectionRound(this)">' +
       '<span class="ic">⏹</span><span class="lb">Close Round</span></button></div>';
   }
   // Rev.2 (Issam, voice, 2026-12-01) — same re-read-fresh-then-write
@@ -450,15 +534,16 @@
   // one, and checks again right after writing.
   function startInspectionRound(btnEl){
     if (!_canEdit) return;
+    var me = currentOfficerLabel();
     if (btnEl){ btnEl.disabled = true; btnEl.textContent = 'Starting…'; }
     fetchTab('fe_rounds').then(function(data){
       _cache.rounds = data;
-      if (getActiveRound('Inspection')){ render(); return; } // someone else just started one
+      if (getActiveRound('Inspection', me)){ render(); return; } // this officer already has one running (e.g. two tabs)
       var period = String(new Date().getFullYear());
       var roundId = genRoundId('FE-R', 'rounds', 'Round ID', period);
       var row = {
         'Round ID': roundId, 'Register': 'Inspection', 'Status': 'In Progress',
-        'Started By': formatInspectorLabel(resolveSignedInUser()) || _me, 'Started Date': todayStr()
+        'Started By': me, 'Started Date': todayStr()
       };
       return postJSON('write', { tab: 'fe_rounds' }, [row]).then(function(res){
         if (res && res.status === 'error'){
@@ -471,7 +556,7 @@
           var ridIdx = colIdx(rdata.headers, 'Round ID');
           var matches = (rdata.rows || []).filter(function(r){ return String(r[ridIdx] || '').trim() === roundId; });
           if (matches.length > 1){
-            alert('Round ID ' + roundId + ' was created twice at the same moment (likely two people starting a round together). Please tell the IMS Coordinator.');
+            alert('Round ID ' + roundId + ' was created twice at the same moment (likely two taps, or two tabs open at once). Please tell the IMS Coordinator.');
           }
           render();
         });
@@ -492,7 +577,7 @@
   // already understands, whichever page sent the inspector there.
   function closeInspectionRound(btnEl){
     if (!_canEdit) return;
-    var active = getActiveRound('Inspection');
+    var active = getActiveRound('Inspection', currentOfficerLabel());
     if (!active) return;
     if (btnEl){ btnEl.disabled = true; btnEl.textContent = 'Checking…'; }
     fetchTab('fe_inspection_log').then(function(data){
@@ -678,6 +763,24 @@
     var t = Date.parse(s);
     return isNaN(t) ? 0 : t;
   }
+  // Rev.1 (Issam, voice, 2026-12-13) — age from Start of Use Date. Returns
+  // null (not 0) when there's no date yet, so "no date on record" is never
+  // confused with "brand new today".
+  function computeAgeYears(code){
+    var u = masterRowByCode(code);
+    if (!u) return null;
+    var ts = parseDateVal(u[START_DATE_COL]);
+    return ts ? (Date.now() - ts) / (365.25 * 24 * 3600 * 1000) : null;
+  }
+  function isReadyForScrap(code){
+    var age = computeAgeYears(code);
+    return age !== null && age >= SCRAP_AGE_YEARS;
+  }
+  function ageLabel(code){
+    var age = computeAgeYears(code);
+    if (age === null) return 'No date';
+    return age.toFixed(1) + ' yr' + (age >= SCRAP_AGE_YEARS ? ' — Ready for Scrap' : '');
+  }
 
   function resolveSignedInUser(){
     var candidates = [
@@ -805,6 +908,66 @@
     inp.oninput = function(){ _searchText = this.value; renderSearch(); };
   }
 
+  /* ── Remaining this month — plant-wide pending list (Issam, voice,
+     2026-12-13): "at least I will see what kind of fire extinguisher
+     pending to be inspected", with a search box and Plant/Unit
+     filters. Tapping a row opens that unit's record. ────────────── */
+  function goPendingList(){ _view = 'pending_list'; render(); }
+  function onPendingPlantChange(val){
+    _pendingFilter.plant = val;
+    _pendingFilter.unit = ''; // plant changed, so a previously chosen unit no longer applies
+    renderPendingList();
+  }
+  function onPendingUnitChange(val){ _pendingFilter.unit = val; renderPendingList(); }
+  function renderPendingList(){
+    var all = computeRemainingThisMonth();
+    var f = _pendingFilter;
+    var q = f.search.trim().toLowerCase();
+    var rows = all.filter(function(x){
+      if (f.plant && x.plant !== f.plant) return false;
+      if (f.unit && x.unit !== f.unit) return false;
+      if (q && (x.code + ' ' + x.loc + ' ' + x.plant + ' ' + x.unit).toLowerCase().indexOf(q) === -1) return false;
+      return true;
+    });
+    var unitOpts = PLANT_UNITS[f.plant] || [];
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToSearch()">← Back</a>';
+    html += '<div class="pm-header"><div><h1>Remaining this month</h1><div class="pm-sub">' + all.length + ' unit' + (all.length === 1 ? '' : 's') + ' plant-wide, not yet inspected</div></div></div>';
+    html += '<div class="fe-search-box"><input type="text" id="fe-pending-search" placeholder="FE Code or location…" value="' + esc(f.search) + '"></div>';
+    html += '<div class="fe-plant-filterbar" style="padding:0 0 10px">'
+      + '<select class="fe-month-picker" id="fe-pending-plant" onchange="FEM.onPendingPlantChange(this.value)" style="flex:1">'
+      + '<option value="">All Plants/Groups</option>'
+      + PLANT_GROUPS.map(function(p){ return '<option value="' + esc(p) + '"' + (p === f.plant ? ' selected' : '') + '>' + esc(p) + '</option>'; }).join('')
+      + '</select>'
+      + (unitOpts.length
+        ? '<select class="fe-month-picker" id="fe-pending-unit" onchange="FEM.onPendingUnitChange(this.value)" style="flex:1">'
+          + '<option value="">All Units</option>'
+          + unitOpts.map(function(u){ return '<option value="' + esc(u) + '"' + (u === f.unit ? ' selected' : '') + '>' + esc(u) + '</option>'; }).join('')
+          + '</select>'
+        : '')
+      + '</div>';
+    if (!rows.length){
+      html += '<div class="fe-hint">' + (all.length ? 'No matches for this filter.' : '✓ Nothing pending — every Active/Needs Review unit has been inspected this month.') + '</div>';
+    } else {
+      rows.slice(0, 100).forEach(function(x){
+        html += '<button type="button" class="fe-unit-card" onclick="FEM.openRecord(' + esc(jsStr(x.code)) + ')">'
+          + '<div style="flex:1; min-width:0">'
+          + '<div class="fe-unit-code">' + esc(x.code) + '</div>'
+          + '<div class="fe-unit-loc">' + esc(x.loc || '—') + '</div>'
+          + '</div>'
+          + '<div class="fe-unit-chip">' + esc([x.plant, x.unit].filter(Boolean).join(' / ') || '—') + '</div>'
+          + '</button>';
+      });
+      if (rows.length > 100) html += '<div class="fe-more">+ ' + (rows.length - 100) + ' more — refine your search</div>';
+    }
+    root.innerHTML = html;
+    var inp = document.getElementById('fe-pending-search');
+    if (inp){
+      inp.focus();
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+      inp.oninput = function(){ _pendingFilter.search = this.value; renderPendingList(); };
+    }
+  }
+
   /* ── Scan ────────────────────────────────────────────────────────── */
   function renderScan(){
     var titleText = _scanForReplacementMode ? 'Scan Replacement Unit'
@@ -911,6 +1074,12 @@
         return;
       }
       _selectedCode = code;
+      var priorScan = findThisMonthInspection(code);
+      if (priorScan && !confirm('Already inspected this month' + (priorScan.by ? ' by ' + priorScan.by : '') + ' on ' + priorScan.date + '. Inspect again anyway?')){
+        _view = 'search';
+        render();
+        return;
+      }
       _insp = { _init: true, date: todayStr(), inspectorId: formatInspectorLabel(resolveSignedInUser()) || _me, notes: '', identifiedBy: 'Scanned' };
       INSP_ITEMS.forEach(function(f){ _insp[f] = 'OK'; });
       _damagedLabelPhotoFile = null;
@@ -970,6 +1139,12 @@
     if (t === 'relocation' || t === 'relocate' || /^moved\s+from\s+/i.test(notes)){
       return 'Relocation';
     }
+    // Rev.1 (Issam, voice, 2026-12-13) — FE status lifecycle decisions,
+    // logged here (fe_service_log) the same way every other on-the-spot
+    // unit event is, so they show in the same newest-first history.
+    if (t === 'out of service') return 'Out of Service';
+    if (t === 'clear as fine') return 'Clear as Fine';
+    if (t === 'scrap') return 'Scrap';
     return 'Relocation';
   }
 
@@ -1101,11 +1276,25 @@
       return;
     }
     var lastRefill = getLastRefillDate(_selectedCode);
+    var status = String(u[STATUS_COL] || 'Active').trim();
+    var startDate = String(u[START_DATE_COL] || '').trim();
+    var readyForScrap = status !== 'Scrapped' && isReadyForScrap(_selectedCode);
+    // Rev.1 (Issam, voice, 2026-12-13) — FE status lifecycle colors,
+    // same palette the desktop KPI cards use.
+    var STATUS_COLOR = {
+      'Active': 'var(--pdw-grn)', 'Spare Storage': 'var(--pdw-text-muted)',
+      'Needs Review': 'var(--pdw-amb)', 'Out of Service': 'var(--pdw-red)',
+      'Out for Repair': 'var(--pdw-amb)', 'Out for Refill': 'var(--pdw-amb)',
+      'Scrapped': 'var(--pdw-text-dim)'
+    };
+    var statusColor = STATUS_COLOR[status] || 'var(--pdw-text)';
+
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToSearch()">← Search</a>';
     html += '<div class="fe-record-card">'
       + '<div class="fe-record-code">' + esc(u['FE Code']) + '</div>'
       + '<div class="fe-refill-highlight"><span class="k">Last Refill Date</span><span class="v">' + esc(lastRefill) + '</span></div>'
-      + '<div class="fe-record-row"><span class="k">Status</span><span class="v">' + esc(u[STATUS_COL] || 'Active') + '</span></div>'
+      + '<div class="fe-record-row"><span class="k">Status</span><span class="v" style="color:' + statusColor + '">' + esc(status || 'Active') + (readyForScrap ? ' · Ready for Scrap' : '') + '</span></div>'
+      + '<div class="fe-record-row"><span class="k">Start of Use / Age</span><span class="v">' + esc(startDate || 'No date') + (startDate ? ' (' + esc(ageLabel(_selectedCode)) + ')' : '') + '</span></div>'
       + '<div class="fe-record-row"><span class="k">Location</span><span class="v">' + esc(u['Current Location'] || '—') + '</span></div>'
       + '<div class="fe-record-row"><span class="k">Location Code</span><span class="v">' + esc(u['Location Code'] || '—') + '</span></div>'
       + '<div class="fe-record-row"><span class="k">Agent</span><span class="v">' + esc(u['Agent'] || '—') + '</span></div>'
@@ -1114,18 +1303,50 @@
       + buildHistoryHtml(_selectedCode)
       + '</div>';
 
-    var status = String(u[STATUS_COL] || 'Active').trim();
+    // Shown once, for as long as the unit has no Start of Use Date —
+    // the officer standing at the unit is the right person to read it
+    // off the label. Disappears the moment it's set (Issam, voice,
+    // 2026-12-13); a later correction needs the IMS Coordinator.
+    if (!startDate && status !== 'Scrapped'){
+      html += '<div class="pm-step-nav" style="margin-bottom:14px"><button type="button" class="pm-btn-back" style="width:100%" onclick="FEM.goSetStartDate()">📅 Set Start of Use Date</button></div>';
+    }
+
     var isOut = OUT_STATUS_VALUES.indexOf(status) > -1;
-    if (isOut){
+    if (status === 'Scrapped'){
+      html += '<div class="pm-mini-note">This unit has been scrapped — no further actions.</div>';
+    } else if (isOut){
       // Off-site: nothing here makes sense except bringing it back.
       html += '<div class="pm-mini-note" style="margin-bottom:10px">This unit is ' + esc(status.toLowerCase()) + ' — mark it Returned once it comes back.</div>';
       html += '<div class="pm-step-nav"><button type="button" class="pm-btn-next" onclick="FEM.goReturn()">↩ Mark as Returned</button></div>';
     } else {
-      html += '<div class="fe-action-grid">'
-        + '<button type="button" class="fe-action-btn" onclick="FEM.goInspect()"><span class="ic">📋</span><span class="lb">Monthly Inspection</span></button>'
-        + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Repairing')) + ')"><span class="ic">🔧</span><span class="lb">Repair</span></button>'
-        + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Refilling')) + ')"><span class="ic">🧯</span><span class="lb">Refill</span></button>'
-        + '<button type="button" class="fe-action-btn" onclick="FEM.goRelocate()"><span class="ic">📍</span><span class="lb">Relocate</span></button>';
+      // A unit flagged Needs Review (a failed Hose/Body/Handle check)
+      // waits here for the officer's call, before anything else
+      // (Issam, voice, 2026-12-13).
+      if (status === 'Needs Review'){
+        html += '<div class="fe-action-grid" style="margin-bottom:10px">'
+          + '<button type="button" class="fe-action-btn" onclick="FEM.goMarkOutOfService()"><span class="ic">⛔</span><span class="lb">Mark Out of Service</span></button>'
+          + '<button type="button" class="fe-action-btn" onclick="FEM.goClearAsFine()"><span class="ic">✔️</span><span class="lb">Clear as Fine</span></button>'
+          + '</div>';
+      }
+      html += '<div class="fe-action-grid">';
+      // Monthly Inspection doesn't apply to a unit already pulled from
+      // service — repair, refill or scrap are the only next steps for
+      // that one (Issam, voice, 2026-12-13).
+      if (status !== 'Out of Service'){
+        html += '<button type="button" class="fe-action-btn" onclick="FEM.goInspect()"><span class="ic">📋</span><span class="lb">Monthly Inspection</span></button>';
+      }
+      // Repair/Refill stay reachable straight from Active or Needs
+      // Review too — a unit doesn't have to pass through Out of
+      // Service first (Issam, voice, 2026-12-13).
+      html += '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Repairing')) + ')"><span class="ic">🔧</span><span class="lb">Repair</span></button>'
+        + '<button type="button" class="fe-action-btn" onclick="FEM.goActivity(' + esc(jsStr('Refilling')) + ')"><span class="ic">🧯</span><span class="lb">Refill</span></button>';
+      // Relocate/Swap hidden for Out of Service, same as they already
+      // are for Out for Repair/Refill — the unit isn't on the wall in
+      // any useful sense, so moving it makes no sense (Issam, voice,
+      // 2026-12-13).
+      if (status !== 'Out of Service'){
+        html += '<button type="button" class="fe-action-btn" onclick="FEM.goRelocate()"><span class="ic">📍</span><span class="lb">Relocate</span></button>';
+      }
       // Swap only makes sense between two units that are each actively
       // deployed at a location — a spare has nowhere meaningful to
       // trade with (Issam, voice, 2026-11-30).
@@ -1138,6 +1359,12 @@
       // that gap (Issam, voice, 2026-11-30).
       if (status === 'Spare Storage'){
         html += '<button type="button" class="fe-action-btn" onclick="FEM.goAssign()"><span class="ic">📌</span><span class="lb">Assign to Location</span></button>';
+      }
+      // Scrap: reachable once a unit is Out of Service (one of the
+      // three paths from there), or at any time once it's passed 5
+      // years from its Start of Use Date (Issam, voice, 2026-12-13).
+      if (status === 'Out of Service' || readyForScrap){
+        html += '<button type="button" class="fe-action-btn" onclick="FEM.goScrap()"><span class="ic">🗑️</span><span class="lb">Scrap</span></button>';
       }
       html += '</div>';
     }
@@ -1244,6 +1471,11 @@
       errEl.style.display = 'block';
       return;
     }
+    // Rev.3 (Issam, voice, 2026-12-13) — safety net: saving with no
+    // round running used to leave Round ID silently blank. Now it asks
+    // first, so a blank Round ID is always a choice, never an accident.
+    var myActiveRoundId = getActiveRoundId('Inspection', currentOfficerLabel());
+    if (!myActiveRoundId && !confirm('No round is running. Save without a round?')) return;
     errEl.style.display = 'none';
     function finishSave(photoUrl){
       // Rev.1 (Issam, voice, 2026-12-01) — Round ID now comes from
@@ -1257,7 +1489,7 @@
       // escalate, or hand off to an Action.
       var anyIssue = INSP_ITEMS.some(function(f){ return _insp[f] === 'Issue'; });
       var rec = {
-        'Round ID': getActiveRoundId('Inspection'),
+        'Round ID': myActiveRoundId,
         'FE Code': _selectedCode,
         'Inspection Date': date,
         'Inspector ID': inspector,
@@ -1285,16 +1517,43 @@
           return;
         }
         _cache.inspection.rows.push(buildRowFromRec(_cache.inspection.headers, rec));
-        _savedMsg = 'Monthly inspection saved for ' + _selectedCode + '.';
-        _insp = {};
-        _damagedLabelPhotoFile = null;
-        _view = 'saved';
-        render();
+        applyInspectionStatusChange(rec, function(){
+          _savedMsg = 'Monthly inspection saved for ' + _selectedCode + '.';
+          _insp = {};
+          _damagedLabelPhotoFile = null;
+          _view = 'saved';
+          render();
+        });
       }).catch(function(){
         errEl.textContent = 'Could not save — check your connection.';
         errEl.style.display = 'block';
         if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
       });
+    }
+    // Rev.1 (Issam, voice, 2026-12-13) — a failed Anti-Tamper Seal, Pin
+    // or Pressure check sets the unit Out of Service automatically; a
+    // failed Hose, Body or Handle check (with nothing critical also
+    // failed) sets it Needs Review instead, so it stays on the wall
+    // pending the officer's call (Mark Out of Service / Clear as Fine).
+    // Never downgrades a status the officer is already handling —
+    // only applies starting from Active. The inspection itself is
+    // already saved at this point either way; a failed status update
+    // here is non-fatal and just catches up on the next load.
+    function applyInspectionStatusChange(rec, cb){
+      var anyCritical = CRITICAL_INSP_ITEMS.some(function(f){ return rec[f] === 'Not OK'; });
+      var anyMinor = !anyCritical && MINOR_INSP_ITEMS.some(function(f){ return rec[f] === 'Not OK'; });
+      var u = masterRowByCode(rec['FE Code']) || {};
+      var curStatus = String(u[STATUS_COL] || 'Active').trim();
+      var newStatus = null;
+      if (anyCritical && curStatus !== 'Out of Service') newStatus = 'Out of Service';
+      else if (anyMinor && curStatus === 'Active') newStatus = 'Needs Review';
+      if (!newStatus){ cb(); return; }
+      postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: rec['FE Code'] }, { 'Record Status': newStatus }).then(function(){
+        var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL);
+        var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === rec['FE Code']; });
+        if (row && stIdx > -1) row[stIdx] = newStatus;
+        cb();
+      }).catch(function(){ cb(); });
     }
     if (btn){ btn.disabled = true; btn.textContent = isManual ? 'Uploading photo…' : 'Saving…'; }
     if (isManual){
@@ -2077,6 +2336,142 @@
     root.innerHTML = html;
   }
 
+  /* ── Needs Review decisions (Issam, voice, 2026-12-13) ────────────── */
+  function goMarkOutOfService(){
+    if (!confirm('Mark ' + _selectedCode + ' Out of Service?')) return;
+    postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, { 'Record Status': 'Out of Service' }).then(function(res){
+      if (res && res.status === 'error'){ alert('Could not update status: ' + (res.message || 'unknown error')); return; }
+      var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL);
+      var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
+      if (row && stIdx > -1) row[stIdx] = 'Out of Service';
+      var rec = buildServiceRecord({ 'FE Code': _selectedCode, 'Activity Type': 'Out of Service', 'Notes': 'Marked Out of Service from Needs Review.', 'Delivery Date': todayStr(), 'Return Date': todayStr() });
+      postJSON('write', { tab: 'fe_service_log' }, [rec]).then(function(){ _cache.service.rows.push(buildRowFromRec(_cache.service.headers, rec)); });
+      _savedMsg = _selectedCode + ' marked Out of Service.';
+      _view = 'saved';
+      render();
+    }).catch(function(){ alert('Could not save — check your connection.'); });
+  }
+
+  function renderClearFine(){
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
+    html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 14px">Clear as Fine</h2>';
+    html += '<div class="pm-mini-note" style="margin-bottom:10px">This clears the Needs Review flag and keeps the unit Active. A short reason is required, and is saved in the unit history.</div>';
+    html += '<div class="pm-field"><label>Reason</label><textarea id="fe-clear-reason" rows="3" placeholder="e.g. label retaped, hose reseated…"></textarea></div>';
+    html += '<div class="pm-err" id="fe-clear-err"></div>';
+    html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
+      + '<button type="button" class="pm-btn-next" id="fe-clear-save-btn" onclick="FEM.saveClearAsFine(this)">Save</button></div>';
+    root.innerHTML = html;
+  }
+  function saveClearAsFine(btnEl){
+    var btn = btnEl || document.getElementById('fe-clear-save-btn');
+    var reason = document.getElementById('fe-clear-reason').value.trim();
+    var errEl = document.getElementById('fe-clear-err');
+    if (!reason){ errEl.textContent = 'Please enter a reason before clearing this unit.'; errEl.style.display = 'block'; return; }
+    errEl.style.display = 'none';
+    if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
+    postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, { 'Record Status': 'Active' }).then(function(res){
+      if (res && res.status === 'error'){
+        errEl.textContent = 'Could not update status: ' + (res.message || 'unknown error');
+        errEl.style.display = 'block';
+        if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+        return;
+      }
+      var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL);
+      var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
+      if (row && stIdx > -1) row[stIdx] = 'Active';
+      var rec = buildServiceRecord({ 'FE Code': _selectedCode, 'Activity Type': 'Clear as Fine', 'Notes': reason, 'Delivery Date': todayStr(), 'Return Date': todayStr() });
+      return postJSON('write', { tab: 'fe_service_log' }, [rec]).then(function(){
+        _cache.service.rows.push(buildRowFromRec(_cache.service.headers, rec));
+        _savedMsg = _selectedCode + ' cleared as fine and kept Active.';
+        _view = 'saved';
+        render();
+      });
+    }).catch(function(){
+      errEl.textContent = 'Could not save — check your connection.';
+      errEl.style.display = 'block';
+      if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+    });
+  }
+
+  /* ── Scrap (Issam, voice, 2026-12-13) ──────────────────────────────── */
+  function renderScrap(){
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
+    html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 14px">Scrap This Unit</h2>';
+    html += '<div class="pm-mini-note" style="margin-bottom:10px">This takes the unit out of active service for good. A short reason is required.</div>';
+    html += '<div class="pm-field"><label>Reason</label><textarea id="fe-scrap-reason" rows="3" placeholder="e.g. shell corroded, past 5-year service life…"></textarea></div>';
+    html += '<div class="pm-err" id="fe-scrap-err"></div>';
+    html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
+      + '<button type="button" class="pm-btn-next" id="fe-scrap-save-btn" onclick="FEM.saveScrap(this)">Scrap Unit</button></div>';
+    root.innerHTML = html;
+  }
+  function saveScrap(btnEl){
+    var btn = btnEl || document.getElementById('fe-scrap-save-btn');
+    var reason = document.getElementById('fe-scrap-reason').value.trim();
+    var errEl = document.getElementById('fe-scrap-err');
+    if (!reason){ errEl.textContent = 'Please enter a reason before scrapping this unit.'; errEl.style.display = 'block'; return; }
+    errEl.style.display = 'none';
+    if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
+    postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, { 'Record Status': 'Scrapped' }).then(function(res){
+      if (res && res.status === 'error'){
+        errEl.textContent = 'Could not update status: ' + (res.message || 'unknown error');
+        errEl.style.display = 'block';
+        if (btn){ btn.disabled = false; btn.textContent = 'Scrap Unit'; }
+        return;
+      }
+      var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL);
+      var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
+      if (row && stIdx > -1) row[stIdx] = 'Scrapped';
+      var rec = buildServiceRecord({ 'FE Code': _selectedCode, 'Activity Type': 'Scrap', 'Notes': reason, 'Delivery Date': todayStr(), 'Return Date': todayStr() });
+      return postJSON('write', { tab: 'fe_service_log' }, [rec]).then(function(){
+        _cache.service.rows.push(buildRowFromRec(_cache.service.headers, rec));
+        _savedMsg = _selectedCode + ' scrapped.';
+        _view = 'saved';
+        render();
+      });
+    }).catch(function(){
+      errEl.textContent = 'Could not save — check your connection.';
+      errEl.style.display = 'block';
+      if (btn){ btn.disabled = false; btn.textContent = 'Scrap Unit'; }
+    });
+  }
+
+  /* ── Start of Use Date — set once (Issam, voice, 2026-12-13) ───────── */
+  function renderSetStartDate(){
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
+    html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 14px">Set Start of Use Date</h2>';
+    html += '<div class="pm-mini-note" style="margin-bottom:10px">Use the date printed on the extinguisher’s own label. This button disappears once saved — a later correction needs the IMS Coordinator.</div>';
+    html += '<div class="pm-field"><label>Start of Use Date</label><input type="date" id="fe-sod-date" value="' + esc(todayStr()) + '"></div>';
+    html += '<div class="pm-err" id="fe-sod-err"></div>';
+    html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
+      + '<button type="button" class="pm-btn-next" id="fe-sod-save-btn" onclick="FEM.saveStartDate(this)">Save</button></div>';
+    root.innerHTML = html;
+  }
+  function saveStartDate(btnEl){
+    var btn = btnEl || document.getElementById('fe-sod-save-btn');
+    var dateVal = document.getElementById('fe-sod-date').value;
+    var errEl = document.getElementById('fe-sod-err');
+    if (!dateVal){ errEl.textContent = 'Please pick a date.'; errEl.style.display = 'block'; return; }
+    errEl.style.display = 'none';
+    if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
+    var patch = {}; patch[START_DATE_COL] = dateVal;
+    postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, patch).then(function(res){
+      if (res && res.status === 'error'){
+        errEl.textContent = 'Could not save: ' + (res.message || 'unknown error');
+        errEl.style.display = 'block';
+        if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+        return;
+      }
+      var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), sodIdx = colIdx(m.headers, START_DATE_COL);
+      var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
+      if (row && sodIdx > -1) row[sodIdx] = dateVal;
+      backToRecord();
+    }).catch(function(){
+      errEl.textContent = 'Could not save — check your connection.';
+      errEl.style.display = 'block';
+      if (btn){ btn.disabled = false; btn.textContent = 'Save'; }
+    });
+  }
+
   /* ── Nav / state ─────────────────────────────────── */
   function backToSearch(){ _scanForReplacementMode = false; _view = 'search'; _selectedCode = ''; _recordOpenedViaScan = false; render(); }
   function backToRecord(){ _view = 'record'; render(); }
@@ -2093,7 +2488,31 @@
     render();
   }
   function goScanForInspect(){ _scanForInspectionMode = true; _view = 'scan'; render(); }
+  // Rev.3 (Issam, voice, 2026-12-13) — "Already inspected this month by
+  // X on Y" — no name shown elsewhere, but here it's the whole point:
+  // this is the one check that catches two officers (or one officer
+  // twice) covering the same unit without either knowing. Looks only
+  // at this calendar month, across every round/officer, same scope as
+  // the plant-wide remaining list.
+  function findThisMonthInspection(code){
+    var insp = _cache.inspection;
+    if (!insp || !insp.headers || !insp.rows) return null;
+    var codeIdx = colIdx(insp.headers, 'FE Code'), dateIdx = colIdx(insp.headers, 'Inspection Date'),
+        byIdx = colIdx(insp.headers, 'Inspector ID'), stIdx = colIdx(insp.headers, STATUS_COL);
+    var ym = todayStr().slice(0, 7);
+    var best = null;
+    insp.rows.forEach(function(r){
+      if (stIdx > -1 && String(r[stIdx] || '').trim().toLowerCase() === 'removed') return;
+      if (codeIdx < 0 || String(r[codeIdx] || '').trim() !== code) return;
+      var d = dateIdx > -1 ? String(r[dateIdx] || '').trim() : '';
+      if (d.indexOf(ym) !== 0) return;
+      if (!best || d >= best.date) best = { date: d, by: byIdx > -1 ? String(r[byIdx] || '').trim() : '' };
+    });
+    return best;
+  }
   function goInspect(){
+    var prior = findThisMonthInspection(_selectedCode);
+    if (prior && !confirm('Already inspected this month' + (prior.by ? ' by ' + prior.by : '') + ' on ' + prior.date + '. Inspect again anyway?')) return;
     // Rev.116 — if this record was reached by scanning its QR (even
     // via the general Scan QR button, not just Scan to Start
     // Inspection), it still counts as 'Scanned'. Only a record opened
@@ -2110,6 +2529,9 @@
   function goReturn(){ _view = 'return'; render(); }
   function goSwap(){ _view = 'swap'; render(); }
   function goAssign(){ _view = 'assign'; render(); }
+  function goClearAsFine(){ _view = 'clear_fine'; render(); }
+  function goScrap(){ _view = 'scrap'; render(); }
+  function goSetStartDate(){ _view = 'set_start_date'; render(); }
   function setInspItem(field, val){
     if (document.getElementById('fe-insp-date')) _insp.date = document.getElementById('fe-insp-date').value;
     if (document.getElementById('fe-insp-inspector')) _insp.inspectorId = document.getElementById('fe-insp-inspector').value;
@@ -2131,6 +2553,10 @@
     if (_view === 'replace_prompt') return renderReplacePrompt();
     if (_view === 'add_location') return renderAddLocation();
     if (_view === 'quick_action') return renderQuickAction();
+    if (_view === 'pending_list') return renderPendingList();
+    if (_view === 'clear_fine') return renderClearFine();
+    if (_view === 'scrap') return renderScrap();
+    if (_view === 'set_start_date') return renderSetStartDate();
     if (_view === 'saved') return renderSaved();
     return renderSearch();
   }
@@ -2171,7 +2597,17 @@
     goAddLocation: goAddLocation,
     cancelAddLocation: cancelAddLocation,
     suggestAddLocationCode: suggestAddLocationCode,
-    saveAddLocation: saveAddLocation
+    saveAddLocation: saveAddLocation,
+    goMarkOutOfService: goMarkOutOfService,
+    goClearAsFine: goClearAsFine,
+    saveClearAsFine: saveClearAsFine,
+    goScrap: goScrap,
+    saveScrap: saveScrap,
+    goSetStartDate: goSetStartDate,
+    saveStartDate: saveStartDate,
+    goPendingList: goPendingList,
+    onPendingPlantChange: onPendingPlantChange,
+    onPendingUnitChange: onPendingUnitChange
   };
 
   window.addEventListener('pagehide', stopScan);

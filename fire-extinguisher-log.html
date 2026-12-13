@@ -92,6 +92,27 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   <div class="kpi-card kc-red fe-clickable" onclick="FE.cardClick('flagged')" title="Click to view the flagged inspection items"><div class="kpi-lbl">Flagged Items</div><div class="kpi-val" id="fe-kpi-flagged">—</div><div class="kpi-sub">Seal / Pin / Hose issues open</div></div>
 </div>
 
+<!-- FE status lifecycle (Issam, voice, 2026-12-13) — one count per
+     Record Status value in the Master Inventory, plus a computed
+     Ready for Scrap card (age >= 5 years from Start of Use Date, not
+     yet Scrapped). Click a card to filter the Master Inventory tab to
+     exactly those units — same cardClick/renderTableArea special-
+     filter pattern the Never Inspected / Flagged Items cards already
+     use above. -->
+<div class="sec-banner">FE INVENTORY STATUS</div>
+<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:8px">
+  <div class="kpi-card kc-nvy fe-clickable" onclick="FE.cardClick('st_active')" title="Click to view Active units"><div class="kpi-lbl">Active</div><div class="kpi-val" id="fe-kpi-st-active">—</div><div class="kpi-sub">In service</div></div>
+  <div class="kpi-card kc-blue fe-clickable" onclick="FE.cardClick('st_spare')" title="Click to view Spare units"><div class="kpi-lbl">Spare</div><div class="kpi-val" id="fe-kpi-st-spare">—</div><div class="kpi-sub">Spare Store</div></div>
+  <div class="kpi-card kc-amb fe-clickable" onclick="FE.cardClick('st_needs_review')" title="Click to view units Needing Review"><div class="kpi-lbl">Needs Review</div><div class="kpi-val" id="fe-kpi-st-needs-review">—</div><div class="kpi-sub">Minor finding, officer to decide</div></div>
+  <div class="kpi-card kc-red fe-clickable" onclick="FE.cardClick('st_out_of_service')" title="Click to view Out of Service units"><div class="kpi-lbl">Out of Service</div><div class="kpi-val" id="fe-kpi-st-oos">—</div><div class="kpi-sub">Unavailable, awaiting a decision</div></div>
+</div>
+<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">
+  <div class="kpi-card kc-amb fe-clickable" onclick="FE.cardClick('st_out_for_repair')" title="Click to view units Out for Repair"><div class="kpi-lbl">Out for Repair</div><div class="kpi-val" id="fe-kpi-st-repair">—</div><div class="kpi-sub">Sent, not back yet</div></div>
+  <div class="kpi-card kc-amb fe-clickable" onclick="FE.cardClick('st_out_for_refill')" title="Click to view units Out for Refill"><div class="kpi-lbl">Out for Refill</div><div class="kpi-val" id="fe-kpi-st-refill">—</div><div class="kpi-sub">Sent, not back yet</div></div>
+  <div class="kpi-card kc-nvy fe-clickable" onclick="FE.cardClick('st_scrapped')" title="Click to view Scrapped units"><div class="kpi-lbl">Scrapped</div><div class="kpi-val" id="fe-kpi-st-scrapped">—</div><div class="kpi-sub">Retired from service</div></div>
+  <div class="kpi-card kc-red fe-clickable" onclick="FE.cardClick('ready_for_scrap')" title="Click to view units Ready for Scrap"><div class="kpi-lbl">Ready for Scrap</div><div class="kpi-val" id="fe-kpi-ready-scrap">—</div><div class="kpi-sub">5+ years, not yet scrapped</div></div>
+</div>
+
 <div class="chart-grid" style="grid-template-columns:1fr 1fr;margin-bottom:18px">
   <div class="chart-card">
     <div class="chart-title">Monthly Inspection Coverage<span class="chart-sub">% of 570 units</span></div>
@@ -118,6 +139,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 </div>
 
 <div class="fe-tabpanel" id="fe-tabpanel-master">
+  <!-- Units missing a Start of Use Date (Issam, voice, 2026-12-13) — the
+       age/Ready-for-Scrap check is skipped for these until someone
+       fills the date in, either here or from the unit's own record on
+       mobile. Populated in renderMissingStartDatePanel(). -->
+  <div id="fe-missing-startdate-panel"></div>
   <div id="live-table-master" class="fe-open"></div>
 </div>
 
@@ -132,6 +158,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     <button class="fe-btn" onclick="FE.printMonthly()">🖨 Print Monthly Inspection Sheet</button>
   </div>
   <div id="fe-not-inspected-panel"></div>
+  <!-- Month Close (Issam, voice, 2026-12-13) — one close per calendar
+       month, covering every officer's round together: locked until
+       every Active/Needs Review unit has been inspected by someone
+       (computeMissingInspections for the CURRENT month, regardless of
+       which month is picked above), then raises one Action for the
+       whole month's open findings. Populated in renderMonthClosePanel(). -->
+  <div id="fe-month-close-panel" style="margin:10px 0"></div>
   <div style="font-weight:400;font-size:10px;opacity:.8;margin:10px 0 4px">One row per inspection event, appended — never overwritten.</div>
   <div id="live-table-inspection" class="fe-open"></div>
 </div>
@@ -317,7 +350,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // Warehouse, Spare. Unit is the finer breakdown that only applies
       // inside Plant 1 (Units 1/2, 3/4) and Plant 2 (Unit 5/6) — left
       // blank for a shared/direct plant area or any other group.
-      fields: ['FE Code','Location Code','Current Location','Agent','Capacity','Plant','Unit'],
+      // Start of Use Date added (Issam, voice, 2026-12-13) — the age
+      // the Ready for Scrap check needs. Needs its own header on the
+      // FE Master sheet; until a unit has one, its age shows "No date"
+      // and it's skipped by the scrap check, nothing else changes.
+      fields: ['FE Code','Location Code','Current Location','Agent','Capacity','Plant','Unit','Start of Use Date'],
       filterField: 'Location Code'
     },
     inspection: {
@@ -807,6 +844,31 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
                (hoseIdx2>-1 && String(r[hoseIdx2]||'').trim() === 'Not OK');
       });
     }
+    // FE status cards (Issam, voice, 2026-12-13) — each 'st_*' special
+    // filters Master Inventory to one Record Status value; blank/legacy
+    // rows count as Active, same default renderStatusKpis() uses.
+    // 'ready_for_scrap' is the one computed filter (age >= 5y from Start
+    // of Use Date, not yet Scrapped), same check as the KPI card.
+    var STATUS_CARD_MAP = {
+      'st_active':'Active', 'st_spare':'Spare Storage', 'st_needs_review':'Needs Review',
+      'st_out_of_service':'Out of Service', 'st_out_for_repair':'Out for Repair',
+      'st_out_for_refill':'Out for Refill', 'st_scrapped':'Scrapped'
+    };
+    if (tKeyName === 'master' && f.special && STATUS_CARD_MAP.hasOwnProperty(f.special)){
+      var wantStatus = STATUS_CARD_MAP[f.special];
+      var knownStatuses = ['Active','Spare Storage','Needs Review','Out of Service','Out for Repair','Out for Refill','Scrapped'];
+      visibleRows = visibleRows.filter(function(r){
+        var s = statusIdx>-1 ? String(r[statusIdx]||'').trim() : '';
+        var effective = knownStatuses.indexOf(s) > -1 ? s : 'Active';
+        return effective === wantStatus;
+      });
+    }
+    if (tKeyName === 'master' && f.special === 'ready_for_scrap'){
+      visibleRows = visibleRows.filter(function(r){
+        var s = statusIdx>-1 ? String(r[statusIdx]||'').trim() : '';
+        return isReadyForScrapRow(r, data.headers, s);
+      });
+    }
 
     if (statusEl){
       var isFiltered = !!(f.search.trim() || f.category || f.special);
@@ -912,6 +974,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // in favour of the computed "Finding" badge above.
     var hiddenIdxs = [findingIdx, (showActionId ? rowActionRefIdx : -1)].filter(function(i){ return i > -1; });
 
+    // FE status lifecycle (Issam, voice, 2026-12-13) — Master Inventory
+    // gets two computed columns: a colored Status badge (Record Status
+    // is otherwise always hidden, same as every other table's soft-
+    // delete column) and Age, worked out from Start of Use Date.
+    var showStatus = (tKeyName === 'master');
+    var STATUS_BADGE_CLASS = {
+      'Active':'nb-grn', 'Spare Storage':'nb-dim', 'Needs Review':'nb-amb',
+      'Out of Service':'nb-red', 'Out for Repair':'nb-amb', 'Out for Refill':'nb-amb',
+      'Scrapped':'nb-dim'
+    };
+
     var wide = data.headers.length > 8;
     var html = '<div class="tbl-wrap"><table class="tbl-stripe' + (wide?' tbl-compact':'') + '">';
     html += '<thead><tr>';
@@ -919,6 +992,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       if (i === statusIdx || hiddenIdxs.indexOf(i) > -1) return;
       html += '<th>' + h + '</th>';
     });
+    if (showStatus) html += '<th>Status</th><th>Age</th>';
     if (showAssigned) html += '<th>Assigned Units</th>';
     if (showFinding) html += '<th>Finding</th>';
     if (showActionId) html += '<th>Action ID</th>';
@@ -926,7 +1000,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     html += '</tr></thead><tbody>';
 
     if (!visibleRows.length){
-      var colspan = data.headers.length - (statusIdx>-1?1:0) - hiddenIdxs.length + (showAssigned?1:0) + (showFinding?1:0) + (showActionId?1:0) + (showActions?1:0);
+      var colspan = data.headers.length - (statusIdx>-1?1:0) - hiddenIdxs.length + (showStatus?2:0) + (showAssigned?1:0) + (showFinding?1:0) + (showActionId?1:0) + (showActions?1:0);
       html += '<tr><td colspan="'+colspan+'"><div class="empty-state"><strong>No matching records</strong>Try a different search or clear the filter.</div></td></tr>';
     } else {
       visibleRows.forEach(function(row){
@@ -936,6 +1010,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           if (ci === statusIdx || hiddenIdxs.indexOf(ci) > -1) return;
           html += '<td>' + (ci===amberIdx ? amberTempId(cell) : formatCell(cell)) + '</td>';
         });
+        if (showStatus){
+          var rowStatusRaw = statusIdx>-1 ? String(row[statusIdx]||'').trim() : '';
+          var rowStatus = STATUS_BADGE_CLASS.hasOwnProperty(rowStatusRaw) ? rowStatusRaw : 'Active';
+          html += '<td><span class="nb ' + (STATUS_BADGE_CLASS[rowStatus]||'nb-dim') + '">' + formatCell(rowStatus) + '</span></td>';
+          var rowAge = computeAgeYearsForRow(row, data.headers);
+          var rowReady = isReadyForScrapRow(row, data.headers, rowStatus);
+          html += '<td>' + (rowAge === null ? '<span style="opacity:.4">No date</span>' : (rowAge.toFixed(1) + ' yr' + (rowReady ? ' <span class="nb nb-red">Ready for Scrap</span>' : ''))) + '</td>';
+        }
         if (showAssigned){
           var codeVal = locCodeIdxForCount>-1 ? String(row[locCodeIdxForCount]||'').trim() : '';
           html += '<td>' + (assignedByCode[codeVal] || 0) + '</td>';
@@ -1191,7 +1273,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   // below. Units parked in Spare Storage or already out for repair/
   // refill are left off both lists; they aren't on site to inspect or
   // service anyway.
-  var EXCLUDE_FROM_PENDING_LISTS = ['Spare Storage', 'Out for Repair', 'Out for Refill'];
+  // Rev.2 (Issam, voice, 2026-12-13) — Out of Service and Scrapped
+  // added: a unit already pulled from service (failed check awaiting a
+  // decision, or retired for good) isn't waiting on an inspection or a
+  // contractor visit, so it shouldn't block either pending list or the
+  // Month Close count below.
+  var EXCLUDE_FROM_PENDING_LISTS = ['Spare Storage', 'Out for Repair', 'Out for Refill', 'Out of Service', 'Scrapped'];
   function getSelectedProgressMonth(){
     var el = document.getElementById('fe-progress-month');
     if (el && el.value) return el.value; // 'YYYY-MM'
@@ -1204,6 +1291,166 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var monthEl = document.getElementById('fe-progress-month');
     if (monthEl && !monthEl.value) monthEl.value = getSelectedProgressMonth();
     renderNotInspectedPanel(getSelectedProgressMonth());
+    renderMonthClosePanel();
+  }
+
+  // Rev.2 (Issam, voice, 2026-12-13) — Month Close. One round per
+  // officer feeds the SAME calendar month; this is the single close
+  // on top of all of them. Stored as its own fe_rounds row (no new
+  // sheet column needed): Register 'Inspection-Month', Round ID
+  // 'FE-MC-YYYY-MM'. Locked until computeMissingInspections(ym) for
+  // the real current month is empty — always the current month, not
+  // whatever month the picker above happens to show.
+  function currentYm(){
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
+  }
+  function getMonthCloseRecord(ym){
+    var data = _cache['rounds'];
+    if (!data || !data.headers || !data.rows) return null;
+    var ridIdx = colIdx(data.headers, 'Round ID'), regIdx = colIdx(data.headers, 'Register'),
+        statIdx = colIdx(data.headers, 'Status'), closedIdx = colIdx(data.headers, 'Closed Date'),
+        checkedIdx = colIdx(data.headers, 'Units Checked'), okIdx = colIdx(data.headers, 'Units OK'),
+        defIdx = colIdx(data.headers, 'Units Defective'), arIdx = colIdx(data.headers, 'Action Reference');
+    var wantId = 'FE-MC-' + ym;
+    var found = null;
+    data.rows.forEach(function(r){
+      if (found) return;
+      var reg = regIdx>-1 ? String(r[regIdx]||'').trim() : '';
+      var rid = ridIdx>-1 ? String(r[ridIdx]||'').trim() : '';
+      if (reg === 'Inspection-Month' && rid === wantId){
+        found = {
+          status: statIdx>-1 ? String(r[statIdx]||'').trim() : '',
+          closedDate: closedIdx>-1 ? String(r[closedIdx]||'').trim() : '',
+          checked: checkedIdx>-1 ? String(r[checkedIdx]||'').trim() : '',
+          ok: okIdx>-1 ? String(r[okIdx]||'').trim() : '',
+          defective: defIdx>-1 ? String(r[defIdx]||'').trim() : '',
+          actionRef: arIdx>-1 ? String(r[arIdx]||'').trim() : ''
+        };
+      }
+    });
+    return found;
+  }
+  function renderMonthClosePanel(){
+    var panelEl = document.getElementById('fe-month-close-panel');
+    if (!panelEl) return;
+    var ym = currentYm();
+    var rec = getMonthCloseRecord(ym);
+    if (rec && (rec.status === 'Closed' || rec.status === 'Escalated')){
+      panelEl.innerHTML = '<div class="fe-not-inspected-panel"><strong style="color:var(--fdw-grn);font-size:11px">✓ ' + ym + ' closed on ' + formatCell(rec.closedDate) + '</strong>' +
+        '<div style="font-size:10.5px;color:var(--fdw-text-muted);margin-top:4px">' + rec.checked + ' checked · ' + rec.ok + ' OK · ' + rec.defective + ' with findings' +
+        (rec.actionRef ? ' · <a href="action-register.html?capa=' + encodeURIComponent(rec.actionRef) + '" target="_blank">' + rec.actionRef + '</a>' : '') +
+        '</div></div>';
+      return;
+    }
+    var missing = computeMissingInspections(ym);
+    if (missing === null){ panelEl.innerHTML = ''; return; }
+    if (missing.length){
+      panelEl.innerHTML = '<div class="fe-not-inspected-panel"><strong style="font-size:11px;color:var(--fdw-gold-lt)">Month Close — ' + ym + '</strong>' +
+        '<div style="font-size:10.5px;color:var(--fdw-text-muted);margin-top:4px">' + missing.length + ' unit' + (missing.length===1?'':'s') + ' still need inspecting this month before it can close.</div>' +
+        '<div style="margin-top:8px"><button class="fe-btn" disabled title="Every Active/Needs Review unit must be inspected first">🔒 Close Month (' + missing.length + ' remaining)</button></div>' +
+        '</div>';
+    } else {
+      panelEl.innerHTML = '<div class="fe-not-inspected-panel"><strong style="font-size:11px;color:var(--fdw-grn)">Month Close — ' + ym + '</strong>' +
+        '<div style="font-size:10.5px;color:var(--fdw-text-muted);margin-top:4px">Every Active/Needs Review unit has been inspected this month — ready to close.</div>' +
+        '<div style="margin-top:8px"><button class="fe-btn fe-btn-add" onclick="FE.closeInspectionMonth()">✓ Close Month — ' + ym + '</button></div>' +
+        '</div>';
+    }
+  }
+  function closeInspectionMonth(){
+    if (!can('add')) return;
+    var ym = currentYm();
+    var missing = computeMissingInspections(ym);
+    if (missing === null) return;
+    if (missing.length){
+      alert(missing.length + ' unit(s) still need inspecting this month — see the list above.');
+      return;
+    }
+    var insp = _cache['inspection'];
+    if (!insp || !insp.headers || !insp.rows) return;
+    var dateIdx = colIdx(insp.headers, 'Inspection Date');
+    var codeIdx = colIdx(insp.headers, 'FE Code');
+    var idIdx = colIdx(insp.headers, 'Inspection ID');
+    var findIdx = colIdx(insp.headers, 'Finding Status');
+    var notesIdx = colIdx(insp.headers, 'Notes');
+    var byIdx = colIdx(insp.headers, 'Inspector ID');
+    var stIdx = colIdx(insp.headers, STATUS_COL);
+    var checkCols = ['Anti-Tamper Seal','Pin','Hose','Pressure','Body','Handle'];
+    var rowsThisMonth = insp.rows.filter(function(r){
+      if (stIdx>-1 && String(r[stIdx]||'').trim().toLowerCase()==='removed') return false;
+      var d = dateIdx>-1 ? String(r[dateIdx]||'').trim() : '';
+      return d.indexOf(ym) === 0;
+    });
+    // One row per unit's LATEST inspection this month for the totals —
+    // a unit checked twice (found defective, fixed, re-checked) counts
+    // once, by its most recent result, same convention the per-round
+    // close already uses for a single round's own rows.
+    var latestByCode = {};
+    rowsThisMonth.forEach(function(r){
+      var code = codeIdx>-1 ? String(r[codeIdx]||'').trim() : '';
+      if (!code) return;
+      var d = dateIdx>-1 ? String(r[dateIdx]||'').trim() : '';
+      if (!latestByCode[code] || d >= latestByCode[code]._d){ r._d = d; latestByCode[code] = r; }
+    });
+    var finalRows = Object.keys(latestByCode).map(function(c){ return latestByCode[c]; });
+    var total = finalRows.length;
+    function findingLine(r){
+      var failed = checkCols.filter(function(f){ var i = colIdx(insp.headers, f); return i>-1 && String(r[i]||'').trim() === 'Not OK'; });
+      var note = notesIdx>-1 ? String(r[notesIdx]||'').trim() : '';
+      var code = codeIdx>-1 ? r[codeIdx] : '';
+      var by = byIdx>-1 ? String(r[byIdx]||'').trim() : '';
+      return '• ' + code + ' — ' + failed.join(', ') + (note ? ' — ' + note : '') + (by ? ' (checked by ' + by + ')' : '');
+    }
+    var openRows = finalRows.filter(function(r){ return findIdx>-1 && String(r[findIdx]||'').trim() === 'Open'; });
+    var escalatedAlready = finalRows.filter(function(r){ return findIdx>-1 && String(r[findIdx]||'').trim() === 'Escalated'; });
+    var defectiveCount = openRows.length + escalatedAlready.length;
+    var okCount = total - defectiveCount;
+    var lines = ['Month Close ' + ym, total + ' unit(s) checked: ' + okCount + ' OK, ' + defectiveCount + ' with findings.'];
+    if (openRows.length || escalatedAlready.length){
+      lines.push('');
+      lines.push('Findings:');
+      openRows.concat(escalatedAlready).forEach(function(r){ lines.push(findingLine(r)); });
+    }
+    lines.push('');
+    lines.push(openRows.length ? ('Close ' + ym + ' and open one Action for the month’s findings?') : ('Close ' + ym + ' now?'));
+    if (!confirm(lines.join('\n'))) return;
+
+    var escalatePromises = openRows.map(function(r){
+      var iid = idIdx>-1 ? r[idIdx] : '';
+      return postJSON('update', { tab:'fe_inspection_log', idCol:'Inspection ID', id: iid }, { 'Finding Status':'Escalated' });
+    });
+    Promise.all(escalatePromises).then(function(results){
+      var failed = results.find(function(res){ return res && res.status === 'error'; });
+      if (failed){
+        alert('Could not mark the findings Escalated: ' + (failed.message||'unknown error') + '\n\nThe month was NOT closed — nothing else was changed.');
+        return Promise.reject('handled');
+      }
+      var row = {
+        'Round ID': 'FE-MC-' + ym, 'Register': 'Inspection-Month',
+        'Status': defectiveCount ? 'Escalated' : 'Closed',
+        'Started By': currentUserLabel(), 'Started Date': ym + '-01', 'Closed Date': todayISO(),
+        'Units Checked': String(total), 'Units OK': String(okCount), 'Units Defective': String(defectiveCount)
+      };
+      return postJSON('write', { tab: 'fe_rounds' }, [row]).then(function(res){
+        if (res && res.status === 'error'){
+          alert('Could not close the month: ' + (res.message||'unknown error') + '\n\nFindings were still marked Escalated — the month itself was NOT closed.');
+          return Promise.reject('handled');
+        }
+        return fetchTab('fe_rounds').then(function(rdata){
+          _cache['rounds'] = rdata;
+          if (openRows.length){
+            try {
+              sessionStorage.setItem('incomingFireExtinguisherContext', JSON.stringify({
+                description: 'Month Close ' + ym + ' (' + total + ' units checked, ' + openRows.length + ' with open findings):\n' + openRows.map(findingLine).join('\n'),
+                date: todayISO()
+              }));
+            } catch(e){ /* not fatal */ }
+            window.open('action-register.html?fromFireExtinguisher=' + encodeURIComponent('MONTH-' + ym) + '&lane=ACT', '_blank');
+          }
+          renderMonthClosePanel();
+        });
+      });
+    }).catch(function(err){ if (err !== 'handled') alert('Could not close the month — check your connection.'); });
   }
 
   /* Rev.112 (Issam, voice, 2026-12-01) — flat, ungrouped replacement
@@ -1214,24 +1461,34 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      immediately). Units in Spare Storage or already out for repair/
      refill are left off — see EXCLUDE_FROM_PENDING_LISTS. Turns red
      as an overdue warning in the last 5 days of the current month. */
-  function renderNotInspectedPanel(ym){
-    var panelEl = document.getElementById('fe-not-inspected-panel');
-    if (!panelEl) return;
+  // Rev.2 (Issam, voice, 2026-12-13) — pulled out of renderNotInspectedPanel
+  // so the exact same plant-wide "remaining this month" list can also
+  // drive the Month Close gate below, instead of duplicating the logic.
+  // Active and Needs Review units count; everything in
+  // EXCLUDE_FROM_PENDING_LISTS (Spare, Out for Repair/Refill, Out of
+  // Service, Scrapped) is left off — none of those are waiting on an
+  // inspection this month.
+  function computeMissingInspections(ym){
     var m = _cache['master'];
     var insp = _cache['inspection'];
-    if (!m || !m.headers || !m.rows){ panelEl.innerHTML = ''; return; }
+    if (!m || !m.headers || !m.rows) return null;
     var statusIdx = colIdx(m.headers, STATUS_COL);
     var codeIdxM = colIdx(m.headers, 'FE Code');
     var locIdxM = colIdx(m.headers, 'Current Location');
-    var inspectedThisMonth = {};
+    var inspectedThisMonth = {}; // code -> {by, date}
     if (insp && insp.headers && insp.rows){
       var codeIdxI = colIdx(insp.headers, 'FE Code');
       var dateIdxI = colIdx(insp.headers, 'Inspection Date');
+      var byIdxI = colIdx(insp.headers, 'Inspector ID');
+      var stIdxI = colIdx(insp.headers, STATUS_COL);
       insp.rows.forEach(function(r){
+        if (stIdxI > -1 && String(r[stIdxI]||'').trim().toLowerCase() === 'removed') return;
         var d = dateIdxI > -1 ? String(r[dateIdxI]||'').trim() : '';
         if (d.indexOf(ym) === 0){
           var code = codeIdxI > -1 ? String(r[codeIdxI]||'').trim() : '';
-          if (code) inspectedThisMonth[code] = true;
+          if (code && !inspectedThisMonth[code]){
+            inspectedThisMonth[code] = { by: byIdxI>-1 ? String(r[byIdxI]||'').trim() : '', date: d };
+          }
         }
       });
     }
@@ -1246,6 +1503,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       }
     });
     missing.sort(function(a,b){ return a.code < b.code ? -1 : (a.code > b.code ? 1 : 0); });
+    return missing;
+  }
+
+  function renderNotInspectedPanel(ym){
+    var panelEl = document.getElementById('fe-not-inspected-panel');
+    if (!panelEl) return;
+    var missing = computeMissingInspections(ym);
+    if (missing === null){ panelEl.innerHTML = ''; return; }
 
     // Overdue styling: last 5 days of the CURRENT month only — a past
     // month being reviewed never shows red, it already happened.
@@ -2879,6 +3144,95 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           plugins: { legend: { display:false } } }
       });
     }
+
+    renderStatusKpis();
+    renderMissingStartDatePanel();
+  }
+
+  // Rev.1 (Issam, voice, 2026-12-13) — FE status lifecycle. Record
+  // Status on the Master Inventory now carries one of: Active, Spare
+  // Storage, Needs Review, Out of Service, Out for Repair, Out for
+  // Refill, Scrapped. Age/Ready-for-Scrap is computed from the new
+  // Start of Use Date column — null (not 0) whenever that's blank, so
+  // "no date yet" is never confused with "brand new".
+  var SCRAP_AGE_YEARS = 5;
+  var START_DATE_COL = 'Start of Use Date';
+  function computeAgeYearsForRow(row, headers){
+    var idx = colIdx(headers, START_DATE_COL);
+    if (idx < 0) return null;
+    var s = String(row[idx] || '').trim();
+    if (!s) return null;
+    var iso = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+    var ts = iso ? new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])).getTime() : Date.parse(s);
+    if (!ts || isNaN(ts)) return null;
+    return (Date.now() - ts) / (365.25 * 24 * 3600 * 1000);
+  }
+  function isReadyForScrapRow(row, headers, status){
+    if (status === 'Scrapped') return false;
+    var age = computeAgeYearsForRow(row, headers);
+    return age !== null && age >= SCRAP_AGE_YEARS;
+  }
+  function renderStatusKpis(){
+    var m = _cache['master'];
+    var ids = {
+      'Active':'fe-kpi-st-active', 'Spare Storage':'fe-kpi-st-spare',
+      'Needs Review':'fe-kpi-st-needs-review', 'Out of Service':'fe-kpi-st-oos',
+      'Out for Repair':'fe-kpi-st-repair', 'Out for Refill':'fe-kpi-st-refill',
+      'Scrapped':'fe-kpi-st-scrapped'
+    };
+    if (!m || !m.headers || !m.rows){
+      Object.keys(ids).forEach(function(k){ var el = document.getElementById(ids[k]); if (el) el.textContent = '—'; });
+      var rfsEl = document.getElementById('fe-kpi-ready-scrap'); if (rfsEl) rfsEl.textContent = '—';
+      return;
+    }
+    var statIdx = colIdx(m.headers, STATUS_COL);
+    var counts = { 'Active':0, 'Spare Storage':0, 'Needs Review':0, 'Out of Service':0, 'Out for Repair':0, 'Out for Refill':0, 'Scrapped':0 };
+    var readyForScrap = 0;
+    m.rows.forEach(function(r){
+      var status = statIdx>-1 ? String(r[statIdx]||'').trim() : '';
+      if (status.toLowerCase() === 'removed') return;
+      var key = counts.hasOwnProperty(status) ? status : 'Active'; // blank/legacy rows default to Active, same as the record view
+      counts[key]++;
+      if (isReadyForScrapRow(r, m.headers, status)) readyForScrap++;
+    });
+    Object.keys(ids).forEach(function(k){
+      var el = document.getElementById(ids[k]);
+      if (el) el.textContent = counts[k];
+    });
+    var rfsEl2 = document.getElementById('fe-kpi-ready-scrap');
+    if (rfsEl2) rfsEl2.textContent = readyForScrap;
+  }
+
+  // List of units with no Start of Use Date yet, so they can be chased
+  // down (Issam, voice, 2026-12-13) — shown above the Master Inventory
+  // table, refreshed whenever the dashboard recomputes.
+  function renderMissingStartDatePanel(){
+    var panelEl = document.getElementById('fe-missing-startdate-panel');
+    if (!panelEl) return;
+    var m = _cache['master'];
+    if (!m || !m.headers || !m.rows){ panelEl.innerHTML = ''; return; }
+    var statIdx = colIdx(m.headers, STATUS_COL);
+    var codeIdx = colIdx(m.headers, 'FE Code');
+    var sodIdx = colIdx(m.headers, START_DATE_COL);
+    if (sodIdx < 0){
+      panelEl.innerHTML = '<div style="background:rgba(240,104,92,.15);border-left:3px solid var(--fdw-red);' +
+        'padding:8px 12px;border-radius:0 6px 6px 0;font-size:11px;margin-bottom:8px">' +
+        '⚠ This sheet tab is missing the column <strong>Start of Use Date</strong>. Age and Ready for Scrap cannot be computed until it is added.</div>';
+      return;
+    }
+    var missing = [];
+    m.rows.forEach(function(r){
+      var status = statIdx>-1 ? String(r[statIdx]||'').trim() : '';
+      if (status.toLowerCase() === 'removed' || status === 'Scrapped') return;
+      var sod = String(r[sodIdx]||'').trim();
+      if (!sod) missing.push(codeIdx>-1 ? String(r[codeIdx]||'').trim() : '');
+    });
+    missing = missing.filter(Boolean);
+    if (!missing.length){ panelEl.innerHTML = ''; return; }
+    panelEl.innerHTML = '<div class="fe-not-inspected-panel" style="margin-bottom:10px">' +
+      '<strong style="font-size:11px;color:var(--fdw-gold-lt)">Missing Start of Use Date (' + missing.length + '):</strong>' +
+      '<div style="font-size:10.5px;color:var(--fdw-text-muted);max-height:100px;overflow:auto;margin-top:6px">' +
+      missing.join(', ') + '</div></div>';
   }
 
   function monthLabel(ym){
@@ -3219,6 +3573,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         _filters['inspection'] = {search:'', category:'', special:'flagged', plant:'', unit:''};
         renderShell('inspection', _cache['inspection']);
         switchTab('inspection');
+      } else if (cardName.indexOf('st_') === 0 || cardName === 'ready_for_scrap'){
+        // Rev.1 (Issam, voice, 2026-12-13) — FE status cards: same
+        // special-filter drill-down pattern as Never Inspected/Flagged
+        // above, resolved against the Master Inventory's Record Status
+        // (or the computed Ready for Scrap age check) in renderTableArea.
+        _filters['master'] = {search:'', category:'', special:cardName, plant:'', unit:'', round:''};
+        renderShell('master', _cache['master']);
+        switchTab('master');
       }
     },
     switchTab: switchTab,
@@ -3234,6 +3596,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       renderTableArea(tKeyName);
     },
     onProgressMonthChange: function(val){ renderProgressBoard(); },
+    closeInspectionMonth: closeInspectionMonth,
     openRoundDetailFromSelect: function(selectId){
       var sel = document.getElementById(selectId);
       var roundId = sel ? sel.value : '';
