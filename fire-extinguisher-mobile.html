@@ -2361,9 +2361,50 @@
     });
   }
 
+  /* ── Quick Action risk rating (Rev.6, Issam, voice, 2026-12-13) ──────
+     "every Action is based on a risk assessment, and if the manager
+     doesn't define it, the action is deprived from one" — this quick
+     form was the one gap in the whole portal: every other checklist/
+     register only hands an officer off to action-register.html (with
+     lane=ACT), which already runs the mandatory Likelihood × Consequence
+     rating in capa-wizard.js's actionFormHtml()/onSaveAction() before it
+     lets an Action save. This form skipped that because it writes
+     straight to the capa tab itself, never opening that page. capa-
+     wizard.js is built around its own page's DOM/state and isn't meant
+     to be called from here, so this mirrors its matrix exactly instead
+     of sharing code: same 1-5 Likelihood × 1-5 Consequence scale, same
+     1-25 score, same SEVERITY_RULES thresholds (Critical ≥20, Major
+     12-19, Minor 6-11), and the same 'Likelihood'/'Consequence'/
+     'Risk Score'/'Severity' columns on the capa tab — so an Action
+     raised from the phone scores identically to one raised from the
+     full register, and never shows up unrated. */
+  var FE_LIKELIHOOD_LABELS = ['', 'Rare', 'Unlikely', 'Possible', 'Likely', 'Almost Certain'];
+  var FE_CONSEQUENCE_LABELS = ['', 'Negligible', 'Minor', 'Moderate', 'Major', 'Catastrophic'];
+  var FE_SEVERITY_RULES = [
+    { key: 'Critical', min: 20, max: Infinity },
+    { key: 'Major', min: 12, max: 19 },
+    { key: 'Minor', min: 6, max: 11 }
+  ];
+  function feClassifyRisk(score){
+    score = Number(score) || 0;
+    for (var i = 0; i < FE_SEVERITY_RULES.length; i++){
+      var r = FE_SEVERITY_RULES[i];
+      if (score >= r.min && score <= r.max) return r.key;
+    }
+    return score ? 'Low' : '';
+  }
+  function feRiskOptionsHtml(current, labels){
+    var out = '<option value="">-- select --</option>';
+    for (var n = 1; n <= 5; n++){
+      out += '<option value="' + n + '"' + (String(current) === String(n) ? ' selected' : '') + '>' + n + ' — ' + labels[n] + '</option>';
+    }
+    return out;
+  }
   /* ── Quick Action form (Rev.117) ──────────────────────────────────── */
   function renderQuickAction(){
     var qa = _quickAction;
+    var score = (qa.likelihood && qa.consequence) ? (Number(qa.likelihood) * Number(qa.consequence)) : '';
+    var sevKey = feClassifyRisk(score);
     var html = '<div class="pm-header"><div><h1>Raise Action</h1><div class="pm-sub">Round ' + esc(qa.roundId) + '</div></div></div>';
     html += '<div class="pm-field"><label>Finding(s)</label><textarea rows="4" readonly style="opacity:.8">' + esc(qa.description) + '</textarea></div>';
     html += '<div class="pm-field"><label>Owner</label><select id="fe-qa-owner" onchange="FEM.setQuickActionOwner(this.selectedIndex - 1)">'
@@ -2373,6 +2414,16 @@
         }).join('')
       + '</select></div>';
     html += '<div class="pm-field"><label>Due Date</label><input type="date" id="fe-qa-due" value="' + esc(qa.dueDate) + '" onchange="FEM.setQuickActionDueDate(this.value)"></div>';
+    html += '<div class="pm-field" style="border:1px solid var(--pdw-line);border-radius:8px;padding:10px 12px">'
+      + '<label style="font-weight:700">Risk Rating <span style="font-weight:400;opacity:.7">— required before this Action can be saved</span></label>'
+      + '<div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap">'
+      + '<div style="flex:1;min-width:140px"><label style="font-size:11px;font-weight:400;opacity:.75">Likelihood</label>'
+      + '<select id="fe-qa-likelihood" onchange="FEM.setQuickActionLikelihood(this.value)">' + feRiskOptionsHtml(qa.likelihood, FE_LIKELIHOOD_LABELS) + '</select></div>'
+      + '<div style="flex:1;min-width:140px"><label style="font-size:11px;font-weight:400;opacity:.75">Consequence</label>'
+      + '<select id="fe-qa-consequence" onchange="FEM.setQuickActionConsequence(this.value)">' + feRiskOptionsHtml(qa.consequence, FE_CONSEQUENCE_LABELS) + '</select></div>'
+      + '<div style="flex:1;min-width:120px"><label style="font-size:11px;font-weight:400;opacity:.75">Risk Score / Severity</label>'
+      + '<input type="text" readonly value="' + (score ? (score + ' — ' + sevKey) : '') + '"></div>'
+      + '</div></div>';
     html += '<div class="pm-err" id="fe-qa-err"></div>';
     html += '<div class="pm-step-nav">'
       + '<button type="button" class="pm-btn-next" id="fe-qa-save-btn" onclick="FEM.saveQuickAction(this)">Save Action</button>'
@@ -2382,6 +2433,8 @@
   }
   function setQuickActionOwner(idx){ _quickAction.ownerIdx = idx; }
   function setQuickActionDueDate(val){ _quickAction.dueDate = val; }
+  function setQuickActionLikelihood(val){ _quickAction.likelihood = val; renderQuickAction(); }
+  function setQuickActionConsequence(val){ _quickAction.consequence = val; renderQuickAction(); }
   // Escape hatch to the full wizard (RCA, approval, etc.), same
   // hand-off action-register.html's fromFireExtinguisherRound already
   // understands — kept for anything the quick form can't cover.
@@ -2403,11 +2456,16 @@
       if (errEl){ errEl.textContent = 'Please set a due date.'; errEl.style.display = 'block'; }
       return;
     }
+    if (!qa.likelihood || !qa.consequence){
+      if (errEl){ errEl.textContent = 'Risk Rating is required — pick both Likelihood and Consequence before this Action can be saved.'; errEl.style.display = 'block'; }
+      return;
+    }
     if (errEl){ errEl.style.display = 'none'; }
     _actionSaving = true;
     if (btnEl){ btnEl.disabled = true; btnEl.textContent = 'Saving…'; }
     var signedIn = resolveSignedInUser();
     var me = window.IMS_AUTH && IMS_AUTH.getUser ? IMS_AUTH.getUser() : null;
+    var riskScore = Number(qa.likelihood) * Number(qa.consequence);
     nextActionId(function(actId){
       var row = {
         'CAPA ID': actId,
@@ -2418,6 +2476,10 @@
         'Owner': owner.name,
         'Owner Email': owner.email,
         'Due Date': qa.dueDate,
+        'Likelihood': qa.likelihood,
+        'Consequence': qa.consequence,
+        'Risk Score': riskScore,
+        'Severity': feClassifyRisk(riskScore),
         'CA Plan Approved': 'N/A',
         'Status': 'Open',
         'Verified': 'No',
