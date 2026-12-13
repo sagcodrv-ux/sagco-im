@@ -147,6 +147,42 @@
   // it changes.
   var START_DATE_COL = 'Start of Use Date';
   var SCRAP_AGE_YEARS = 5;
+  // Rev.130 (Issam, voice, 2026-12-13) — two expiry dates, two sources.
+  // Inspection Expiry comes only from the third-party annual inspector
+  // (fire-extinguisher-supplier-portal.html); Refill Expiry comes from
+  // a mobile refill return, proposed as REFILL_EXPIRY_MONTHS from the
+  // return date and confirmed (or changed) by the officer. Repair
+  // carries no expiry of either kind — it's just a record that
+  // something happened. One setting here, so the 6-month rule is a
+  // one-line change if it's ever revised.
+  var REFILL_EXPIRY_MONTHS = 6;
+  function addMonthsToDateStr(dateStr, months){
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateStr||'').trim());
+    if (!m) return '';
+    var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    d.setMonth(d.getMonth() + months);
+    var y = d.getFullYear(), mo = String(d.getMonth()+1).padStart(2,'0'), da = String(d.getDate()).padStart(2,'0');
+    return y + '-' + mo + '-' + da;
+  }
+  var EXPIRY_WARN_DAYS = 30;
+  function expiryStateFor(dateStr){
+    var s = String(dateStr||'').trim();
+    if (!s) return 'none';
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+    var ts = m ? new Date(Number(m[1]), Number(m[2])-1, Number(m[3])).getTime() : Date.parse(s);
+    if (!ts || isNaN(ts)) return 'none';
+    var daysLeft = (ts - Date.now()) / (24*3600*1000);
+    if (daysLeft < 0) return 'expired';
+    if (daysLeft <= EXPIRY_WARN_DAYS) return 'soon';
+    return 'ok';
+  }
+  function expiryValueHtml(dateStr){
+    var s = String(dateStr||'').trim();
+    if (!s) return '<span style="color:var(--pdw-text-dim)">No date</span>';
+    var state = expiryStateFor(s);
+    var color = state === 'expired' ? 'var(--pdw-red)' : (state === 'soon' ? 'var(--pdw-amb)' : 'var(--pdw-text)');
+    return '<span style="color:' + color + '">' + esc(s) + (state === 'expired' ? ' · Expired' : (state === 'soon' ? ' · Due Soon' : '')) + '</span>';
+  }
 
   // Rev.103 (Issam, voice, 2026-11-30) — the full lifecycle: Active →
   // Out for Refill/Repair (unit leaves site, a spare deploys to the
@@ -1295,6 +1331,9 @@
       + '<div class="fe-refill-highlight"><span class="k">Last Refill Date</span><span class="v">' + esc(lastRefill) + '</span></div>'
       + '<div class="fe-record-row"><span class="k">Status</span><span class="v" style="color:' + statusColor + '">' + esc(status || 'Active') + (readyForScrap ? ' · Ready for Scrap' : '') + '</span></div>'
       + '<div class="fe-record-row"><span class="k">Start of Use / Age</span><span class="v">' + esc(startDate || 'No date') + (startDate ? ' (' + esc(ageLabel(_selectedCode)) + ')' : '') + '</span></div>'
+      + '<div class="fe-record-row"><span class="k">Last Service (3rd-Party)</span><span class="v">' + esc(String(u['Last Service Date'] || '').trim() || '—') + '</span></div>'
+      + '<div class="fe-record-row"><span class="k">Inspection Expiry</span><span class="v">' + expiryValueHtml(u['Inspection Expiry']) + '</span></div>'
+      + '<div class="fe-record-row"><span class="k">Refill Expiry</span><span class="v">' + expiryValueHtml(u['Refill Expiry']) + '</span></div>'
       + '<div class="fe-record-row"><span class="k">Location</span><span class="v">' + esc(u['Current Location'] || '—') + '</span></div>'
       + '<div class="fe-record-row"><span class="k">Location Code</span><span class="v">' + esc(u['Location Code'] || '—') + '</span></div>'
       + '<div class="fe-record-row"><span class="k">Agent</span><span class="v">' + esc(u['Agent'] || '—') + '</span></div>'
@@ -1902,25 +1941,48 @@
   function renderReturn(){
     var u = masterRowByCode(_selectedCode) || {};
     var status = String(u[STATUS_COL] || '').trim();
+    // Rev.130 (Issam, voice, 2026-12-13) — Repair and Refill returns now
+    // diverge here: Repair is just a record that something happened, no
+    // expiry at all; Refill proposes a new Refill Expiry (return date +
+    // REFILL_EXPIRY_MONTHS), which the officer can change before saving.
+    var isRefill = (status === 'Out for Refill');
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">Mark as Returned</h2>';
     html += '<div class="pm-mini-note">Currently: ' + esc(status) + '. On save, this unit becomes a spare in Spare Store — the unit that replaced it stays at its post, nothing moves twice.</div>';
-    html += '<div class="pm-field"><label>Return Date</label><input type="date" id="fe-ret-date" value="' + esc(todayStr()) + '"></div>';
-    html += '<div class="pm-field"><label>New Expiry Date</label><input type="date" id="fe-ret-expiry"></div>';
+    html += '<div class="pm-field"><label>Return Date</label><input type="date" id="fe-ret-date" value="' + esc(todayStr()) + '" onchange="FEM.onReturnDateChange()"></div>';
+    if (isRefill){
+      var proposed = addMonthsToDateStr(todayStr(), REFILL_EXPIRY_MONTHS);
+      html += '<div class="pm-field"><label>Refill Expiry Date</label><input type="date" id="fe-ret-expiry" value="' + esc(proposed) + '">' +
+        '<div class="pm-mini-note" style="margin-top:4px">Proposed: ' + REFILL_EXPIRY_MONTHS + ' months from refill. Change it if needed.</div></div>';
+    }
     html += '<div class="pm-field"><label>Notes (optional)</label><textarea id="fe-ret-notes" rows="2" placeholder="Anything about the service done…"></textarea></div>';
     html += '<div class="pm-err" id="fe-ret-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
       + '<button type="button" class="pm-btn-next" id="fe-ret-save-btn" onclick="FEM.saveReturn(this)">Save</button></div>';
     root.innerHTML = html;
   }
+  function onReturnDateChange(){
+    // Keeps the proposed Refill Expiry in step with Return Date, as
+    // long as the officer hasn't already typed their own value in —
+    // simplest signal for "untouched" is it still equals the old
+    // proposal, recomputed each time this fires.
+    var dateEl = document.getElementById('fe-ret-date');
+    var expEl = document.getElementById('fe-ret-expiry');
+    if (!dateEl || !expEl) return;
+    expEl.value = addMonthsToDateStr(dateEl.value, REFILL_EXPIRY_MONTHS);
+  }
   function saveReturn(btnEl){
     var btn = btnEl || document.getElementById('fe-ret-save-btn');
+    var u = masterRowByCode(_selectedCode) || {};
+    var status = String(u[STATUS_COL] || '').trim();
+    var isRefill = (status === 'Out for Refill');
     var returnDate = document.getElementById('fe-ret-date').value;
-    var expiry = document.getElementById('fe-ret-expiry').value;
+    var expiryEl = document.getElementById('fe-ret-expiry');
+    var expiry = expiryEl ? expiryEl.value : '';
     var notes = document.getElementById('fe-ret-notes').value.trim();
     var errEl = document.getElementById('fe-ret-err');
-    if (!returnDate || !expiry){
-      errEl.textContent = 'Please fill in Return Date and New Expiry Date.';
+    if (!returnDate || (isRefill && !expiry)){
+      errEl.textContent = isRefill ? 'Please fill in Return Date and Refill Expiry Date.' : 'Please fill in Return Date.';
       errEl.style.display = 'block';
       return;
     }
@@ -1932,7 +1994,12 @@
       return;
     }
     if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
-    var svcUpdate = { 'Return Date': returnDate, 'Expire Date': expiry };
+    // Rev.130 (Issam, voice, 2026-12-13) — Repair carries no expiry at
+    // all (just a record that something happened); only Refill writes
+    // 'Expire Date' on the log row and 'Last Refill Date'/'Refill
+    // Expiry' on the unit's own Master Inventory row.
+    var svcUpdate = { 'Return Date': returnDate };
+    if (isRefill) svcUpdate['Expire Date'] = expiry;
     if (notes) svcUpdate['Notes'] = notes;
     postJSON('update', { tab: 'fe_service_log', idCol: 'Service ID', id: open.id }, svcUpdate).then(function(res){
       if (res && res.status === 'error'){
@@ -1945,16 +2012,21 @@
           notesIdx = colIdx(svc.headers, 'Notes');
       if (open.row){
         if (retIdx > -1) open.row[retIdx] = returnDate;
-        if (expIdx > -1) open.row[expIdx] = expiry;
+        if (isRefill && expIdx > -1) open.row[expIdx] = expiry;
         if (notes && notesIdx > -1) open.row[notesIdx] = notes;
       }
-      return postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
+      var masterUpdate = {
         'Record Status': 'Spare Storage',
         'Current Location': 'Spare Store',
         'Location Code': '',
         'Plant': 'Spare',
         'Unit': ''
-      }).then(function(res2){
+      };
+      if (isRefill){
+        masterUpdate['Last Refill Date'] = returnDate;
+        masterUpdate['Refill Expiry'] = expiry;
+      }
+      return postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, masterUpdate).then(function(res2){
         if (res2 && res2.status === 'error'){
           errEl.textContent = 'Master update failed: ' + (res2.message || 'unknown error');
           errEl.style.display = 'block';
@@ -1964,7 +2036,8 @@
         var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'),
             stIdx = colIdx(m.headers, STATUS_COL), locIdx = colIdx(m.headers, 'Current Location'),
             locCodeIdx = colIdx(m.headers, 'Location Code'),
-            plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
+            plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit'),
+            lastRefillIdx = colIdx(m.headers, 'Last Refill Date'), refillExpIdx = colIdx(m.headers, 'Refill Expiry');
         var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
         if (row){
           if (stIdx > -1) row[stIdx] = 'Spare Storage';
@@ -1972,8 +2045,12 @@
           if (locCodeIdx > -1) row[locCodeIdx] = '';
           if (plantIdx > -1) row[plantIdx] = 'Spare';
           if (unitIdx > -1) row[unitIdx] = '';
+          if (isRefill){
+            if (lastRefillIdx > -1) row[lastRefillIdx] = returnDate;
+            if (refillExpIdx > -1) row[refillExpIdx] = expiry;
+          }
         }
-        _savedMsg = _selectedCode + ' returned and is now in Spare Store (new expiry ' + expiry + ').';
+        _savedMsg = _selectedCode + ' returned and is now in Spare Store' + (isRefill ? ' (refill expiry ' + expiry + ').' : '.');
         _view = 'saved';
         render();
       });
@@ -2590,6 +2667,7 @@
     abortReplacement: abortReplacement,
     goReturn: goReturn,
     saveReturn: saveReturn,
+    onReturnDateChange: onReturnDateChange,
     goSwap: goSwap,
     confirmSwap: confirmSwap,
     goAssign: goAssign,

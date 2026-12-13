@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SAGCO IMS — Fire Extinguisher Annual Service</title>
+<title>SAGCO IMS — Fire Extinguisher Third-Party Inspection</title>
 <style>
   :root {
     --bg: #0D1B35;
@@ -125,12 +125,12 @@
 <div class="wrap">
   <div class="logo">
     <h1>SAGCO IMS</h1>
-    <p>Fire Extinguisher — Annual Service</p>
+    <p>Fire Extinguisher — Third-Party Annual Inspection</p>
   </div>
 
   <!-- Loading -->
   <div id="state-loading" class="card">
-    <div class="loading">Loading your service batch…</div>
+    <div class="loading">Loading your inspection visit…</div>
   </div>
 
   <!-- Invalid / expired / revoked link -->
@@ -150,7 +150,7 @@
 
   <!-- Main form -->
   <div id="state-form" class="card hidden">
-    <h2>Record Service Results</h2>
+    <h2>Record Annual Inspection Results</h2>
     <p class="sub">Enter the date checked and the new expiry for the units below, then tick off each one you've checked on site.</p>
 
     <div class="round-banner" id="round-banner"></div>
@@ -178,7 +178,7 @@
     <div class="msg" id="form-msg"></div>
   </div>
 
-  <div class="footer">SAGCO IMS Portal — this link is specific to your service batch and will stop working after it expires.</div>
+  <div class="footer">SAGCO IMS Portal — this link is specific to your inspection visit and will stop working after it expires.</div>
 </div>
 
 <script>
@@ -416,7 +416,7 @@ function init(){
     }
     var row = links.rows.find(function(r){ return String(r[tokIdx] || '').trim() === TOKEN; });
     if (!row){
-      document.getElementById('error-sub').textContent = 'This link does not match any service batch.';
+      document.getElementById('error-sub').textContent = 'This link does not match any inspection visit.';
       showState('state-error');
       return;
     }
@@ -509,7 +509,7 @@ function renderForm(){
   if (saveBtn) saveBtn.disabled = !_activeRound;
   var openCount = _batch.units.filter(function(u){ return !u.done; }).length;
   document.getElementById('batch-summary').innerHTML =
-    '<div class="row"><span class="label">Supplier</span><span class="value">' + esc(_batch.supplierName || '—') + '</span></div>' +
+    '<div class="row"><span class="label">Inspector / Company</span><span class="value">' + esc(_batch.supplierName || '—') + '</span></div>' +
     '<div class="row"><span class="label">Units remaining</span><span class="value">' + openCount + ' of ' + _batch.units.length + '</span></div>' +
     '<div class="row"><span class="label">Link valid until</span><span class="value">' + esc(_batch.expiryDate || '—') + '</span></div>';
 
@@ -628,23 +628,40 @@ function saveResults(){
       btn.disabled = false; btn.textContent = 'Save Results for Ticked Units';
       return;
     }
-    idxs.forEach(function(idx){ _batch.units[idx].done = true; });
-    var remaining = _batch.units.filter(function(u){ return !u.done; }).length;
-    // Rev.111 (Issam, voice, 2026-12-01) — a round still open takes
-    // priority over the "all recorded" card: finishing the last unit
-    // doesn't mean the VISIT is finished — the supplier still needs to
-    // press Close Round above so the coordinator sees a proper summary,
-    // not an open round with no Closed Date.
-    if (remaining === 0 && !_activeRound){
-      showState('state-complete');
-      return;
-    }
-    renderForm();
-    msgEl.textContent = remaining === 0
-      ? 'All units in this link are recorded. Press Close Round above to finish this visit.'
-      : 'Saved. ' + remaining + ' unit(s) still remaining in this batch.';
-    msgEl.className = 'msg ok';
-    btn.disabled = (remaining === 0); btn.textContent = 'Save Results for Ticked Units';
+    // Rev.130 (Issam, voice, 2026-12-13) — besides the Annual Service
+    // log row above (the history), each ticked unit's own Last Service
+    // Date and Inspection Expiry on the Master Inventory are updated
+    // too, so the unit itself always shows its current expiry, not
+    // just its history. Best-effort: if this fails, the Annual Service
+    // record itself is still safely saved either way.
+    var masterUpdates = idxs.map(function(idx){
+      var u = _batch.units[idx];
+      return postJSON('update', {tab: 'fe_master', idCol: 'FE Code', id: u.code}, {
+        'Last Service Date': retDate,
+        'Inspection Expiry': expDate
+      });
+    });
+    return Promise.all(masterUpdates).then(function(mres){
+      var masterFailed = mres.some(function(r){ return r && r.status === 'error'; });
+      idxs.forEach(function(idx){ _batch.units[idx].done = true; });
+      var remaining = _batch.units.filter(function(u){ return !u.done; }).length;
+      // Rev.111 (Issam, voice, 2026-12-01) — a round still open takes
+      // priority over the "all recorded" card: finishing the last unit
+      // doesn't mean the VISIT is finished — the inspector still needs
+      // to press Close Round above so the coordinator sees a proper
+      // summary, not an open round with no Closed Date.
+      if (remaining === 0 && !_activeRound){
+        showState('state-complete');
+        return;
+      }
+      renderForm();
+      msgEl.textContent = (remaining === 0
+        ? 'All units in this link are recorded. Press Close Round above to finish this visit.'
+        : 'Saved. ' + remaining + ' unit(s) still remaining in this visit.') +
+        (masterFailed ? ' (The unit’s own Inspection Expiry could not be updated on the Master Inventory, but this Annual Service record is saved.)' : '');
+      msgEl.className = 'msg ok';
+      btn.disabled = (remaining === 0); btn.textContent = 'Save Results for Ticked Units';
+    });
   }).catch(function(){
     msgEl.textContent = 'Could not save — check your connection and try again.';
     msgEl.className = 'msg err';
