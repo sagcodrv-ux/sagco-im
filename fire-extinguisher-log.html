@@ -1098,7 +1098,16 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         }
         if (showAssigned){
           var codeVal = locCodeIdxForCount>-1 ? String(row[locCodeIdxForCount]||'').trim() : '';
-          html += '<td>' + (assignedByCode[codeVal] || 0) + '</td>';
+          var assignedN = assignedByCode[codeVal] || 0;
+          // Rev.6 (Issam, voice, 2026-12-14) — the count alone didn't say
+          // WHICH units it was counting; clicking it now opens the same
+          // kind of list-modal as Not Yet Inspected / Locations Not
+          // Covered, so Issam can check it against the Master Inventory
+          // without leaving the page.
+          var codeValEsc = codeVal.replace(/'/g,"\\'");
+          html += '<td>' + (assignedN > 0
+            ? '<a href="javascript:void(0)" onclick="FE.openAssignedUnitsModal(\'' + codeValEsc + '\')">' + assignedN + '</a>'
+            : '0') + '</td>';
         }
         if (showFinding){
           var fv = findingIdx>-1 ? String(row[findingIdx]||'').trim() : '';
@@ -3548,6 +3557,47 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     });
     return best;
   }
+  function openAssignedUnitsModal(locCode){
+    var root = document.getElementById('fe-modal-root');
+    var m = _cache['master'];
+    var locData = _cache['locations'];
+    var locName = locCode;
+    if (locData && locData.headers && locData.rows){
+      var lCodeIdx = colIdx(locData.headers, 'Location Code'), lLocIdx = colIdx(locData.headers, 'Location');
+      var lrow = locData.rows.filter(function(r){ return lCodeIdx>-1 && String(r[lCodeIdx]||'').trim() === locCode; })[0];
+      if (lrow && lLocIdx>-1) locName = String(lrow[lLocIdx]||'').trim() || locCode;
+    }
+    var rows = [];
+    if (m && m.headers && m.rows){
+      var mCodeIdx = colIdx(m.headers, 'FE Code'), mLocCodeIdx = colIdx(m.headers, 'Location Code'),
+          mStatusIdx = colIdx(m.headers, STATUS_COL), mInsIdx = colIdx(m.headers, 'Inspection Expiry'),
+          mRefIdx = colIdx(m.headers, 'Refill Expiry');
+      m.rows.forEach(function(r){
+        var st = mStatusIdx>-1 ? String(r[mStatusIdx]||'').trim() : '';
+        if (st.toLowerCase() === 'removed') return;
+        var c = mLocCodeIdx>-1 ? String(r[mLocCodeIdx]||'').trim() : '';
+        if (c !== locCode) return;
+        rows.push({
+          code: mCodeIdx>-1 ? r[mCodeIdx] : '',
+          status: st || 'Active',
+          ins: mInsIdx>-1 ? r[mInsIdx] : '',
+          ref: mRefIdx>-1 ? r[mRefIdx] : ''
+        });
+      });
+    }
+    var rowsHtml = rows.map(function(x){
+      return '<tr><td>'+esc(x.code)+'</td><td>'+esc(x.status)+'</td><td>'+expiryBadgeHtml(x.ins)+'</td><td>'+expiryBadgeHtml(x.ref)+'</td></tr>';
+    }).join('');
+    root.innerHTML = '<div class="fe-modal-bg" id="fe-au-bg"><div class="fe-modal" style="width:560px;max-width:95vw">' +
+      '<h3>Units Assigned — ' + esc(locName) + ' (' + rows.length + ')</h3>' +
+      '<div style="max-height:360px;overflow:auto">' +
+      '<table class="tbl-stripe" style="width:100%"><thead><tr><th>FE Code</th><th>Status</th><th>Insp. Expiry</th><th>Refill Expiry</th></tr></thead><tbody>' + (rowsHtml || '<tr><td colspan="4" style="text-align:center;opacity:.6">No units found.</td></tr>') + '</tbody></table>' +
+      '</div>' +
+      '<div class="fe-modal-actions"><button class="fe-btn fe-btn-cancel" id="fe-au-cancel">Close</button></div>' +
+      '</div></div>';
+    document.getElementById('fe-au-cancel').onclick = function(){ root.innerHTML=''; };
+    document.getElementById('fe-au-bg').onclick = function(e){ if (e.target.id==='fe-au-bg') root.innerHTML=''; };
+  }
   function openUncoveredLocationsModal(){
     var root = document.getElementById('fe-modal-root');
     var rows = computeUncoveredLocations();
@@ -3969,6 +4019,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // 2026-11-08 — replaced the collapsible sections with tabs).
     toggle: function(tKeyName){ switchTab(tKeyName); },
     jumpTo: function(tKeyName){ switchTab(tKeyName); },
+    openAssignedUnitsModal: openAssignedUnitsModal,
     toggleInspGroup: function(key){
       _expandedInspGroups[key] = !_expandedInspGroups[key];
       renderTableArea('inspection');
