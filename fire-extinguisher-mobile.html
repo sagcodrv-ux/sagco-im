@@ -189,7 +189,13 @@
   // nothing has to move twice). OUT_STATUS maps an activity type to
   // the status the unit gets while away; OUT_STATUS_VALUES is that
   // same list, used to recognise a unit that's currently out.
-  var OUT_STATUS = { 'Refilling':'Out for Refill', 'Repairing':'Out for Repair' };
+  var OUT_STATUS = { 'Refilling':'Out for Refill', 'Repairing':'Out for Repair',
+    // Rev.1 (Issam, voice, 2026-12-14) — Report Event (below) only
+    // flips the unit straight to Out of Service, not a dedicated
+    // repair/refill status, so renderReplacePrompt's lookup needs an
+    // entry too, or it would print the internal label 'Report Event'
+    // itself as if that were a status.
+    'Report Event':'Out of Service' };
   var OUT_STATUS_VALUES = ['Out for Refill','Out for Repair'];
   var OFFSITE_LOCATION = 'Off-Site (Service)';
 
@@ -326,6 +332,8 @@
   var _selectedCode = '';
   var _insp = {};
   var _activityType = '';
+  var _eventReport = {};
+  var EVENT_REASONS = ['Low Pressure', 'Overpressure', 'Used in a Fire', 'Other'];
   var _savedMsg = '';
   var _scanStream = null, _scanRAF = null;
   var _scanForReplacementMode = false;
@@ -1378,6 +1386,16 @@
       if (status !== 'Out of Service'){
         html += '<button type="button" class="fe-action-btn" onclick="FEM.goInspect()"><span class="ic">📋</span><span class="lb">Monthly Inspection</span></button>';
       }
+      // Rev.1 (Issam, voice, 2026-12-14) — a separate event an officer
+      // can raise any time he's at the unit, not tied to the monthly
+      // round: something spotted on a tour, or a unit used in a real
+      // fire. Only makes sense for a unit actually deployed and in
+      // service — Out of Service/Out for Repair/Refill already have
+      // their own next steps, and a spare in storage was never "found"
+      // anywhere.
+      if (status === 'Active'){
+        html += '<button type="button" class="fe-action-btn" style="border-color:var(--pdw-red)" onclick="FEM.goReportEvent()"><span class="ic">⚠️</span><span class="lb">Report Event</span></button>';
+      }
       // Repair/Refill stay reachable straight from Active or Needs
       // Review too — a unit doesn't have to pass through Out of
       // Service first (Issam, voice, 2026-12-13).
@@ -1760,13 +1778,134 @@
     });
   }
 
+  /* ── Report Event (Issam, voice, 2026-12-14) ───────────────────────
+     Something found outside the monthly round — a tour/walk-by spots
+     low or overpressure, or the unit was actually used in a fire.
+     Unlike Repair/Refill, this doesn't send the unit anywhere: it just
+     flips it to Out of Service in place (it may still be sitting right
+     there until someone collects it), then goes straight into the same
+     "find a replacement for this spot" step Repair/Refill already use. */
+  function goReportEvent(){
+    _eventReport = { reason: '', notes: '', date: todayStr() };
+    _view = 'report_event';
+    render();
+  }
+  function setEventReason(r){
+    if (document.getElementById('fe-event-date')) _eventReport.date = document.getElementById('fe-event-date').value;
+    if (document.getElementById('fe-event-notes')) _eventReport.notes = document.getElementById('fe-event-notes').value;
+    _eventReport.reason = r;
+    renderReportEvent();
+  }
+  function renderReportEvent(){
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
+    html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">Report Event</h2>';
+    html += '<div class="pm-mini-note" style="margin-bottom:10px">For anything found outside the monthly inspection — a tour, a walk-by, or after a real fire. Saving sends this unit to Out of Service right away and takes you straight to picking a replacement for this spot.</div>';
+    html += '<div class="pm-field"><label>Date</label><input type="date" id="fe-event-date" value="' + esc(_eventReport.date) + '"></div>';
+    html += '<div class="pm-field"><label>What was found</label><div class="pm-seg" style="flex-wrap:wrap">';
+    EVENT_REASONS.forEach(function(r){
+      html += '<button type="button" style="flex:1 1 45%" class="' + (_eventReport.reason === r ? 'pm-sel-issue' : '') + '" onclick="FEM.setEventReason(' + esc(jsStr(r)) + ')">' + esc(r) + '</button>';
+    });
+    html += '</div></div>';
+    html += '<div class="pm-field"><label>Notes' + (_eventReport.reason === 'Other' ? ' (required)' : ' (optional)') + '</label><textarea id="fe-event-notes" rows="3" placeholder="Details…">' + esc(_eventReport.notes) + '</textarea></div>';
+    html += '<div class="pm-err" id="fe-event-err"></div>';
+    html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
+      + '<button type="button" class="pm-btn-next" id="fe-event-save-btn" onclick="FEM.saveReportEvent(this)">Save &amp; Find Replacement</button></div>';
+    root.innerHTML = html;
+  }
+  function saveReportEvent(btnEl){
+    var btn = btnEl || document.getElementById('fe-event-save-btn');
+    if (document.getElementById('fe-event-date')) _eventReport.date = document.getElementById('fe-event-date').value;
+    if (document.getElementById('fe-event-notes')) _eventReport.notes = document.getElementById('fe-event-notes').value.trim();
+    var date = _eventReport.date, reason = _eventReport.reason, notes = _eventReport.notes;
+    var errEl = document.getElementById('fe-event-err');
+    if (!date || !reason){
+      errEl.textContent = 'Please pick a date and what was found.';
+      errEl.style.display = 'block';
+      return;
+    }
+    if (reason === 'Other' && !notes){
+      errEl.textContent = 'Please describe what was found before saving.';
+      errEl.style.display = 'block';
+      return;
+    }
+    errEl.style.display = 'none';
+
+    var u = masterRowByCode(_selectedCode) || {};
+    var oldLoc = u['Current Location'] || 'Unknown Location';
+    var oldLocCode = u['Location Code'] || '';
+    var oldPlant = u['Plant'] || '';
+    var oldUnit = u['Unit'] || '';
+    // Same "[Taken from: ...]" marker Repair/Refill already write —
+    // the desktop Locations Not Covered list reads it to show which
+    // unit left a spot and when (Issam, voice, 2026-12-13 feature;
+    // findDepartureInfoForLocation() there also now recognises this
+    // Activity Type, see that file).
+    var noteText = reason + (notes ? ' — ' + notes : '') + ' [Taken from: ' + oldLoc + ']';
+
+    if (btn){ btn.disabled = true; btn.textContent = 'Updating Unit & Logging…'; }
+    // Rev.1 — unlike Repair/Refill, location/plant/unit are left exactly
+    // as they are: the unit isn't going anywhere physically, it's just
+    // no longer trusted to cover this spot. Record Status alone flips,
+    // which is also all computeUncoveredLocations()/the Assigned Units
+    // count look at — so this spot immediately shows as not covered
+    // without needing its location fields touched.
+    postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
+      'Record Status': 'Out of Service'
+    }).then(function(res){
+      if (res && res.status === 'error'){
+        errEl.textContent = 'Master update failed: ' + (res.message || 'unknown error');
+        errEl.style.display = 'block';
+        if (btn){ btn.disabled = false; btn.textContent = 'Save & Find Replacement'; }
+        return;
+      }
+      var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL);
+      var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
+      if (row && stIdx > -1) row[stIdx] = 'Out of Service';
+
+      var rec = buildServiceRecord({
+        'FE Code': _selectedCode,
+        'Activity Type': 'Event Reported',
+        'Notes': noteText,
+        'Delivery Date': date,
+        'Return Date': '',
+        'Record Status': 'Active'
+      });
+      return postJSON('write', { tab: 'fe_service_log' }, [rec]).then(function(){
+        _cache.service.rows.push(buildRowFromRec(_cache.service.headers, rec));
+        _replacementContext = {
+          fromCode: _selectedCode,
+          activityType: 'Report Event',
+          oldLocation: oldLoc,
+          oldLocationCode: oldLocCode,
+          oldPlant: oldPlant,
+          oldUnit: oldUnit
+        };
+        _eventReport = {};
+        _view = 'replace_prompt';
+        render();
+      });
+    }).catch(function(){
+      errEl.textContent = 'Could not save — check your connection.';
+      errEl.style.display = 'block';
+      if (btn){ btn.disabled = false; btn.textContent = 'Save & Find Replacement'; }
+    });
+  }
+
   /* ── Replacement Prompt Subview ───────────────────────────────────── */
   function renderReplacePrompt(){
     var outStatus = OUT_STATUS[_replacementContext.activityType] || _replacementContext.activityType;
+    // Rev.1 (Issam, voice, 2026-12-14) — "mark it Returned" only makes
+    // sense for Out for Repair/Refill, which really did go off-site and
+    // comes back through that exact action. A Report Event unit just
+    // sits at Out of Service — its next step is Repair, Refill, Scrap
+    // or Clear as Fine from its own record, not "Returned".
+    var statusNote = OUT_STATUS_VALUES.indexOf(outStatus) > -1
+      ? 'mark it Returned from its own record once it comes back'
+      : 'open its own record to repair, refill, scrap it, or clear it as fine';
     var html = '<div class="pm-header"><div><h1>Maintain Site Coverage</h1><div class="pm-sub">Unit ' + esc(_replacementContext.fromCode) + ' is ' + esc(outStatus) + '</div></div></div>';
     html += '<div class="fe-scan-wrap">';
     html += '<div class="pm-result-banner" style="background:rgba(201,168,76,.15); color:var(--pdw-gold); border:1px solid var(--pdw-border-gold); text-align:left; font-size:13px; font-weight:normal;">'
-      + '<strong>Status Updated:</strong> Unit ' + esc(_replacementContext.fromCode) + ' is now <strong>' + esc(outStatus) + '</strong> — mark it Returned from its own record once it comes back.<br><br>'
+      + '<strong>Status Updated:</strong> Unit ' + esc(_replacementContext.fromCode) + ' is now <strong>' + esc(outStatus) + '</strong> — ' + statusNote + '.<br><br>'
       + '<strong>Replacement Required:</strong> Location &ldquo;<strong>' + esc(_replacementContext.oldLocation) + '</strong>&rdquo; needs another extinguisher. Scan or pick a different unit from Spare Storage.'
       + '</div>';
     html += '</div>';
@@ -1805,18 +1944,38 @@
       html += '<div class="fe-hint">No other spare units are currently available in Spare Storage.</div>';
       html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.abortReplacement()">Finish without replacing</button></div>';
     } else {
+      // Rev.1 (Issam, voice, 2026-12-14) — his ask: a search box over
+      // this list, so he isn't scrolling the whole spare pool to find
+      // one. A spare has no Current Location of its own (it's sitting
+      // in storage) — the one location-like thing it can be searched
+      // by is where it last came FROM, read off its own history the
+      // same way the Assign screen's suggested location already does
+      // (findPreviousLocationForCode). Code, agent and capacity are
+      // searchable too, same filter-box pattern as Swap Location.
+      html += '<div class="fe-search-box"><input type="text" id="fe-replace-filter" placeholder="Search code, agent, capacity, or last location…" oninput="FEM.filterReplacementList(this.value)"></div>';
+      html += '<div id="fe-replace-list">';
       candidates.forEach(function(u){
-        html += '<button type="button" class="fe-unit-card" onclick="FEM.assignReplacementUnit(' + esc(jsStr(u['FE Code'])) + ')">'
+        var lastLoc = findPreviousLocationForCode(u['FE Code']);
+        var search = (u['FE Code'] + ' ' + (u['Agent']||'') + ' ' + (u['Capacity']||'') + ' ' + lastLoc).toLowerCase();
+        html += '<button type="button" class="fe-unit-card fe-replace-row" data-search="' + esc(search) + '" onclick="FEM.assignReplacementUnit(' + esc(jsStr(u['FE Code'])) + ')">'
           + '<div style="flex:1; min-width:0">'
           + '<div class="fe-unit-code">' + esc(u['FE Code']) + '</div>'
-          + '<div class="fe-unit-loc">' + esc(u['Agent'] || 'Extinguisher') + (u['Capacity'] ? ' · ' + esc(u['Capacity']) : '') + '</div>'
+          + '<div class="fe-unit-loc">' + esc(u['Agent'] || 'Extinguisher') + (u['Capacity'] ? ' · ' + esc(u['Capacity']) : '') + (lastLoc ? ' · last at ' + esc(lastLoc) : '') + '</div>'
           + '</div>'
           + '<div class="fe-unit-chip" style="background:rgba(79,203,158,.15); color:var(--pdw-grn);">Assign Here</div>'
           + '</button>';
       });
+      html += '</div>';
       html += '<div class="pm-step-nav" style="margin-top:20px"><button type="button" class="pm-btn-back" onclick="FEM.abortReplacement()">Skip replacement for now</button></div>';
     }
     root.innerHTML = html;
+  }
+  function filterReplacementList(q){
+    q = String(q||'').trim().toLowerCase();
+    document.querySelectorAll('.fe-replace-row').forEach(function(row){
+      var match = !q || (row.getAttribute('data-search')||'').indexOf(q) > -1;
+      row.style.display = match ? '' : 'none';
+    });
   }
 
   function assignReplacementUnit(spareCode){
@@ -2837,6 +2996,7 @@
     if (_view === 'record') return renderRecord();
     if (_view === 'inspect') return renderInspect();
     if (_view === 'repair') return renderActivity();
+    if (_view === 'report_event') return renderReportEvent();
     if (_view === 'relocate') return renderRelocate();
     if (_view === 'return') return renderReturn();
     if (_view === 'swap') return renderSwap();
@@ -2875,6 +3035,10 @@
     onDamagedPhotoChange: onDamagedPhotoChange,
     saveInspect: saveInspect,
     saveActivity: saveActivity,
+    goReportEvent: goReportEvent,
+    setEventReason: setEventReason,
+    saveReportEvent: saveReportEvent,
+    filterReplacementList: filterReplacementList,
     saveRelocate: saveRelocate,
     goScanForReplacement: goScanForReplacement,
     goSelectReplacement: goSelectReplacement,
