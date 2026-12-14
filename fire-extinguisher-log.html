@@ -122,6 +122,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      within 30 days on either one. -->
 <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">
   <div class="kpi-card kc-red fe-clickable" onclick="FE.cardClick('expiring')" title="Click to view units with an expired or soon-expiring Inspection/Refill date"><div class="kpi-lbl">Expired / Expiring Soon</div><div class="kpi-val" id="fe-kpi-expiring">—</div><div class="kpi-sub">Inspection or Refill Expiry, within 30 days</div></div>
+  <!-- Rev.5 (Issam, voice, 2026-12-13) — found live during repair
+       testing: a location with no Active extinguisher went unnoticed
+       by everything else on this dashboard. -->
+  <div class="kpi-card kc-red fe-clickable" onclick="FE.cardClick('uncovered_locations')" title="Click to view registered locations with no Active extinguisher"><div class="kpi-lbl">Locations Not Covered</div><div class="kpi-val" id="fe-kpi-uncovered-locations">—</div><div class="kpi-sub">No Active unit at that spot</div></div>
 </div>
 
 <div class="chart-grid" style="grid-template-columns:1fr 1fr;margin-bottom:18px">
@@ -1129,9 +1133,16 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           if (tKeyName === 'inspection'){
             var actionRefIdx2 = colIdx(data.headers, 'Action Reference');
             var existingRef2 = actionRefIdx2>-1 ? String(row[actionRefIdx2]||'').trim() : '';
+            // Rev.5 (Issam, voice, 2026-12-13) — a Cleared finding was
+            // already judged fine by the officer and deliberately left
+            // out of every count and the bulk Action; offering
+            // Escalate on it is harmless but makes no sense, so it's
+            // hidden the same way "already escalated" hides it.
+            var findIdx2b = colIdx(data.headers, 'Finding Status');
+            var isCleared2 = findIdx2b>-1 && String(row[findIdx2b]||'').trim() === 'Cleared';
             if (existingRef2){
               html += '<button class="fe-icon-btn" disabled title="Already escalated — see Action Register '+existingRef2.replace(/"/g,'&quot;')+'">✓</button>';
-            } else {
+            } else if (!isCleared2){
               html += '<button class="fe-icon-btn" title="Escalate to Action" onclick="FE.escalateToAction(\''+idValEsc2+'\')">⚡</button>';
             }
           }
@@ -1181,9 +1192,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var out = '<td style="white-space:nowrap">';
       if (can('edit')) out += '<button class="fe-icon-btn" title="Edit" onclick="event.stopPropagation();FE.openEdit(\'inspection\',\''+idValEsc+'\')">✏️</button>';
       var existingRef = actionRefIdx>-1 ? String(row[actionRefIdx]||'').trim() : '';
+      // Rev.5 — same Cleared-hides-Escalate rule as the flat table above.
+      var findIdxAb = colIdx(headers, 'Finding Status');
+      var isClearedAb = findIdxAb>-1 && String(row[findIdxAb]||'').trim() === 'Cleared';
       if (existingRef){
         out += '<button class="fe-icon-btn" disabled title="Already escalated — see Action Register '+String(existingRef).replace(/"/g,'&quot;')+'">✓</button>';
-      } else {
+      } else if (!isClearedAb){
         out += '<button class="fe-icon-btn" title="Escalate to Action" onclick="event.stopPropagation();FE.escalateToAction(\''+idValEsc+'\')">⚡</button>';
       }
       if (can('delete')) out += '<button class="fe-icon-btn" title="Remove" onclick="event.stopPropagation();FE.remove(\'inspection\',\''+idValEsc+'\')">🗑️</button>';
@@ -2126,28 +2140,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       units.push({ code: code, loc: locIdx>-1 ? String(r[locIdx]||'') : '', alreadyOut: !!outNow[code] });
     });
     _svcOutState = { units: units };
-    // Rev.23 (Issam, voice, 2026-11-10) — the Pre-Service Pin/Hose/
-    // Pressure/Body columns already existed on the fe_service_log
-    // sheet, but nothing in this window ever asked for them, so they
-    // sat permanently blank. Same pattern as the monthly inspection:
-    // every box defaults to OK/ticked, and the sender unticks only
-    // what was actually faulty before the unit left — the contractor
-    // and the auditor then both know what state it went out in.
-    var preCols = ['Pin','Hose','Pressure','Body'];
-    var preColKeyMap = { Pin:'Pre-Service Pin', Hose:'Pre-Service Hose', Pressure:'Pre-Service Pressure', Body:'Pre-Service Body' };
+    // Rev.131 (Issam, voice, 2026-12-13) — Pre-Service Pin/Hose/
+    // Pressure/Body hidden here too, same decision as the Annual
+    // Service Add/Edit form: these were never actually filled in by
+    // anyone in practice (always left ticked/OK), so the checkboxes
+    // were pure clutter. The columns themselves, and old records that
+    // used them, are untouched — this screen just no longer asks.
     wrapEl.innerHTML =
       '<input type="text" class="fe-search-input" placeholder="Search code or location…" style="margin:8px 0" oninput="FE.onSoSearch(this.value)">' +
-      '<div class="tbl-wrap" style="max-height:300px"><table class="tbl-stripe"><thead><tr><th>Send</th><th>FE Code</th><th>Location</th>' +
-        preCols.map(function(c){ return '<th>'+c+'</th>'; }).join('') + '</tr></thead><tbody id="fe-so-tbody">' +
+      '<div class="tbl-wrap" style="max-height:300px"><table class="tbl-stripe"><thead><tr><th>Send</th><th>FE Code</th><th>Location</th></tr></thead><tbody id="fe-so-tbody">' +
       units.map(function(u, idx){
         return '<tr' + (u.alreadyOut?' style="opacity:.45"':'') + '>' +
           '<td><input type="checkbox" class="fe-so-cb" data-idx="'+idx+'"' + (u.alreadyOut?' disabled':'') + '></td>' +
           '<td>' + u.code + (u.alreadyOut?' <span class="badge kc-amb">already out</span>':'') + '</td>' +
           '<td>' + u.loc + '</td>' +
-          preCols.map(function(c){ return '<td style="text-align:center"><input type="checkbox" class="fe-so-precb" data-idx="'+idx+'" data-col="'+c+'"' + (u.alreadyOut?' disabled':' checked') + '></td>'; }).join('') +
         '</tr>';
       }).join('') + '</tbody></table></div>' +
-      '<div style="font-size:10px;color:var(--fdw-text-dim);margin-top:4px">' + units.length + ' unit' + (units.length===1?'':'s') + '. Units already out for service can&rsquo;t be sent again until they&rsquo;re returned. Untick a box only if that unit was already faulty when it went out.</div>';
+      '<div style="font-size:10px;color:var(--fdw-text-dim);margin-top:4px">' + units.length + ' unit' + (units.length===1?'':'s') + '. Units already out for service can&rsquo;t be sent again until they&rsquo;re returned.</div>';
   }
   function saveServiceBatchOut(){
     var plant = document.getElementById('fe-so-plant').value;
@@ -2162,17 +2171,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // following month). Left untouched by saveServiceBatchReturn, so
     // it covers the unit's full round trip.
     var batchId = genRoundId('AS', 'service', 'Batch ID', date.slice(0,4));
-    var preCols = ['Pin','Hose','Pressure','Body'];
-    var preColKeyMap = { Pin:'Pre-Service Pin', Hose:'Pre-Service Hose', Pressure:'Pre-Service Pressure', Body:'Pre-Service Body' };
+    // Rev.131 — Pre-Service Pin/Hose/Pressure/Body no longer asked on
+    // this screen (see openServiceBatchOutModal() above); every ticked
+    // unit now writes blank/OK for those columns, same as leaving every
+    // box checked did before.
     var records = idxs.map(function(idx){
       var u = _svcOutState.units[idx];
-      var rec = { 'Service ID': genId('SVC'), 'Batch ID': batchId, 'FE Code': u.code, 'Delivery Date': date, 'Record Status': 'Active' };
-      preCols.forEach(function(c){
-        var cb = document.querySelector('.fe-so-precb[data-idx="'+idx+'"][data-col="'+c+'"]');
-        var ok = cb ? cb.checked : true;
-        rec[preColKeyMap[c]] = ok ? '' : 'Issue'; // blank = OK, same convention as the monthly inspection
-      });
-      return rec;
+      return { 'Service ID': genId('SVC'), 'Batch ID': batchId, 'FE Code': u.code, 'Delivery Date': date, 'Record Status': 'Active' };
     });
     var btn = document.getElementById('fe-so-save'); btn.disabled = true; btn.textContent = 'Saving…';
     postJSON('write', {tab: 'fe_service_log'}, records).then(function(res){
@@ -2380,7 +2385,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         '<input type="text" id="fe-sl-filter" placeholder="Filter by code or location…" style="margin-bottom:6px;width:100%">' +
         '<div style="margin-bottom:6px"><button type="button" class="fe-btn fe-btn-cancel" id="fe-sl-all" style="padding:4px 10px;font-size:11px">Select Visible</button> ' +
         '<button type="button" class="fe-btn fe-btn-cancel" id="fe-sl-none" style="padding:4px 10px;font-size:11px">Clear</button></div>' +
-        '<div id="fe-sl-list" style="max-height:220px;overflow-y:auto;border:1px solid var(--fdw-border);border-radius:6px;padding:4px 10px">'+rowsHtml+'</div></div>' +
+        '<div id="fe-sl-list" style="max-height:220px;overflow-y:auto;border:1px solid var(--fdw-border);border-radius:6px;padding:4px 10px">'+rowsHtml+'</div>' +
+        '<div id="fe-sl-count" style="font-size:11px;color:var(--fdw-text-dim);margin-top:4px">0 units selected</div></div>' +
         '<div class="fe-field"><label>Supplier Name</label><input type="text" id="fe-sl-supplier" placeholder="e.g. Al-Rashid Fire Safety Services"></div>' +
         '<div class="fe-field"><label>Link valid for (days)</label><input type="number" id="fe-sl-days" value="14" min="1" max="90"></div>' +
         '<div class="fe-note">The inspector opens this link, presses Start Round, checks each ticked unit on site (No Issue / Issue Found), and presses Close Round when done. It stops working after it expires, or immediately if you revoke it from Manage Supplier Links.</div>' +
@@ -2407,16 +2413,32 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }
     if (filterEl) filterEl.oninput = applySlFilters;
     if (plantEl) plantEl.onchange = applySlFilters;
+    // Rev.132 (Issam, voice, 2026-12-13) — BUG he flagged live: "Select
+    // Visible" ticks every row currently shown with no indication of
+    // how many that is, so a wide-open filter could silently tick
+    // hundreds of units. This count updates on every tick, Select
+    // Visible, and Clear, so it's always visible before Generate Link.
+    var listEl = document.getElementById('fe-sl-list');
+    var countEl = document.getElementById('fe-sl-count');
+    function updateSlCount(){
+      if (!countEl) return;
+      var n = document.querySelectorAll('.fe-sl-unit-cb:checked').length;
+      countEl.textContent = n + ' unit' + (n===1?'':'s') + ' selected';
+    }
+    if (listEl) listEl.addEventListener('change', function(e){ if (e.target.classList.contains('fe-sl-unit-cb')) updateSlCount(); });
     var allBtn = document.getElementById('fe-sl-all');
     if (allBtn) allBtn.onclick = function(){
       document.querySelectorAll('.fe-sl-row').forEach(function(row){
         if (row.style.display !== 'none') row.querySelector('.fe-sl-unit-cb').checked = true;
       });
+      updateSlCount();
     };
     var noneBtn = document.getElementById('fe-sl-none');
     if (noneBtn) noneBtn.onclick = function(){
       document.querySelectorAll('.fe-sl-unit-cb').forEach(function(cb){ cb.checked = false; });
+      updateSlCount();
     };
+    updateSlCount();
     var genBtn = document.getElementById('fe-sl-gen');
     if (genBtn) genBtn.onclick = saveSupplierLink;
   }
@@ -3464,6 +3486,85 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var refState = refIdx>-1 ? expiryStateFor(row[refIdx]) : 'none';
     return insState === 'expired' || insState === 'soon' || refState === 'expired' || refState === 'soon';
   }
+
+  /* ── Locations Not Covered (Issam, voice, 2026-12-13) ────────────────
+     Found live, during repair/refill testing: once a unit leaves for
+     repair or refill, its old location has no extinguisher and nobody
+     is told — the dashboard only ever showed which UNITS need
+     attention, never which SPOTS are empty. A location counts as
+     covered when at least one Active unit's Current Location matches
+     it; anything in the fe_locations register with none is uncovered.
+     "Which unit left and when" is read back from the same
+     "[Taken from: <location>]" marker fire-extinguisher-mobile.html's
+     saveActivity() now writes into the Repair/Refill service record's
+     Notes (Rev.5) — the most recent one per location, if any (a
+     location added but never yet used won't have one, and that's
+     shown plainly rather than guessed at).
+     Issam has not yet said whether some locations need 2+ Active
+     units to count as covered — this treats every location the same,
+     "at least one", until he says otherwise. */
+  function computeUncoveredLocations(){
+    var locData = _cache['locations'], m = _cache['master'];
+    if (!locData || !locData.headers || !locData.rows) return [];
+    var lLocIdx = colIdx(locData.headers, 'Location');
+    var lCodeIdx = colIdx(locData.headers, 'Location Code');
+    var lStatusIdx = colIdx(locData.headers, STATUS_COL);
+    var covered = {};
+    if (m && m.headers && m.rows){
+      var mLocIdx = colIdx(m.headers, 'Current Location'), mStatusIdx = colIdx(m.headers, STATUS_COL);
+      m.rows.forEach(function(r){
+        var st = mStatusIdx>-1 ? String(r[mStatusIdx]||'').trim() : '';
+        if (st.toLowerCase() === 'removed') return;
+        if ((st || 'Active') !== 'Active') return; // blank/legacy rows default to Active, same convention as everywhere else
+        var loc = mLocIdx>-1 ? String(r[mLocIdx]||'').trim().toLowerCase() : '';
+        if (loc) covered[loc] = true;
+      });
+    }
+    var out = [];
+    locData.rows.forEach(function(r){
+      if (lStatusIdx>-1 && String(r[lStatusIdx]||'').trim().toLowerCase()==='removed') return;
+      var name = lLocIdx>-1 ? String(r[lLocIdx]||'').trim() : '';
+      if (!name || covered[name.toLowerCase()]) return;
+      var dep = findDepartureInfoForLocation(name);
+      out.push({ location: name, code: lCodeIdx>-1 ? r[lCodeIdx] : '', unit: dep ? dep.unit : '', date: dep ? dep.date : '' });
+    });
+    return out;
+  }
+  function findDepartureInfoForLocation(locName){
+    var s = _cache['service'];
+    if (!s || !s.headers || !s.rows) return null;
+    var codeIdx = colIdx(s.headers, 'FE Code'), typeIdx = colIdx(s.headers, 'Activity Type'),
+        notesIdx = colIdx(s.headers, 'Notes'), delIdx = colIdx(s.headers, 'Delivery Date');
+    var wantLower = locName.trim().toLowerCase();
+    var best = null;
+    s.rows.forEach(function(r){
+      var type = typeIdx>-1 ? String(r[typeIdx]||'').trim() : '';
+      if (type !== 'Repair' && type !== 'Refill') return;
+      var notes = notesIdx>-1 ? String(r[notesIdx]||'') : '';
+      var mm = /\[Taken from: (.+?)\]/.exec(notes);
+      if (!mm || mm[1].trim().toLowerCase() !== wantLower) return;
+      var d = delIdx>-1 ? String(r[delIdx]||'').trim() : '';
+      if (!best || d >= best.date) best = { unit: codeIdx>-1 ? r[codeIdx] : '', date: d };
+    });
+    return best;
+  }
+  function openUncoveredLocationsModal(){
+    var root = document.getElementById('fe-modal-root');
+    var rows = computeUncoveredLocations();
+    var rowsHtml = rows.map(function(x){
+      return '<tr><td>'+esc(x.location)+'</td><td>'+esc(x.code||'—')+'</td><td>'+esc(x.unit||'—')+'</td><td>'+esc(x.date||'—')+'</td></tr>';
+    }).join('');
+    root.innerHTML = '<div class="fe-modal-bg" id="fe-ul-bg"><div class="fe-modal" style="width:560px;max-width:95vw">' +
+      '<h3>Locations Not Covered (' + rows.length + ')</h3>' +
+      '<div style="font-size:11px;color:var(--fdw-text-dim);margin-bottom:8px">Every registered location with no Active extinguisher right now. "Left on" and "Unit" come from the most recent Repair/Refill record for that location, when one exists.</div>' +
+      '<div style="max-height:360px;overflow:auto">' +
+      '<table class="tbl-stripe" style="width:100%"><thead><tr><th>Location</th><th>Code</th><th>Unit that left</th><th>Left on</th></tr></thead><tbody>' + (rowsHtml || '<tr><td colspan="4" style="text-align:center;opacity:.6">Every registered location is covered.</td></tr>') + '</tbody></table>' +
+      '</div>' +
+      '<div class="fe-modal-actions"><button class="fe-btn fe-btn-cancel" id="fe-ul-cancel">Close</button></div>' +
+      '</div></div>';
+    document.getElementById('fe-ul-cancel').onclick = function(){ root.innerHTML=''; };
+    document.getElementById('fe-ul-bg').onclick = function(e){ if (e.target.id==='fe-ul-bg') root.innerHTML=''; };
+  }
   function renderStatusKpis(){
     var m = _cache['master'];
     var ids = {
@@ -3476,6 +3577,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       Object.keys(ids).forEach(function(k){ var el = document.getElementById(ids[k]); if (el) el.textContent = '—'; });
       var rfsEl = document.getElementById('fe-kpi-ready-scrap'); if (rfsEl) rfsEl.textContent = '—';
       var expEl = document.getElementById('fe-kpi-expiring'); if (expEl) expEl.textContent = '—';
+      var ulEl = document.getElementById('fe-kpi-uncovered-locations'); if (ulEl) ulEl.textContent = '—';
       return;
     }
     var statIdx = colIdx(m.headers, STATUS_COL);
@@ -3498,6 +3600,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (rfsEl2) rfsEl2.textContent = readyForScrap;
     var expEl2 = document.getElementById('fe-kpi-expiring');
     if (expEl2) expEl2.textContent = expiringCount;
+    var ulEl2 = document.getElementById('fe-kpi-uncovered-locations');
+    if (ulEl2) ulEl2.textContent = computeUncoveredLocations().length;
   }
 
   // List of units with no Start of Use Date yet, so they can be chased
@@ -3917,6 +4021,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         _filters['inspection'] = {search:'', category:'', special:'flagged', plant:'', unit:'', round:'__ALL__'};
         renderShell('inspection', _cache['inspection']);
         switchTab('inspection');
+      } else if (cardName === 'uncovered_locations'){
+        openUncoveredLocationsModal();
       } else if (cardName.indexOf('st_') === 0 || cardName === 'ready_for_scrap' || cardName === 'expiring'){
         // Rev.1 (Issam, voice, 2026-12-13) — FE status cards: same
         // special-filter drill-down pattern as Never Inspected/Flagged

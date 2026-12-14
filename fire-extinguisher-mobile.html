@@ -1695,10 +1695,18 @@
     // cycle. The unit isn't back yet, so nothing here claims it is;
     // "Mark as Returned" (below) finds this exact row later by its
     // blank Return Date and fills in the return side.
+    // Rev.5 (Issam, voice, 2026-12-13) — BUG he flagged live: once a
+    // unit left for repair/refill, nothing recorded WHERE it had been
+    // taken from — only he remembered it, by chance, this time. The
+    // location is appended to Notes in a plain, readable way, and also
+    // parsed back out by findPreviousLocationForCode() below so the
+    // Assign screen can suggest it automatically, whenever this unit
+    // eventually comes back and needs a location again.
+    var notesWithOrigin = notes + ' [Taken from: ' + oldLoc + ']';
     var rec = buildServiceRecord({
       'FE Code': _selectedCode,
       'Activity Type': _activityType,
-      'Notes': notes,
+      'Notes': notesWithOrigin,
       'Delivery Date': date,
       'Return Date': '',
       'Record Status': 'Active'
@@ -1870,8 +1878,30 @@
     render();
   }
 
+  // BUG FIX (Issam, voice, 2026-12-13) — live testing caught this:
+  // "Finish without replacing" is only about the OLD location being
+  // left uncovered (no spare assigned there) — it was never meant to
+  // touch the unit being repaired/refilled itself (fromCode, e.g. 113,
+  // which is already Out for Repair/Out for Refill from the earlier
+  // step and stays that way). The old code did nothing at all — no
+  // write, no history — and just showed a false, alarming message
+  // claiming the unit itself had been "moved to Spare Storage", which
+  // never happened. Now it writes nothing to fe_master (nothing to
+  // change), logs the skipped-replacement decision to the OLD unit's
+  // own history for the audit trail, and shows an accurate message.
   function abortReplacement(){
-    _savedMsg = 'Unit ' + _replacementContext.fromCode + ' moved to Spare Storage.';
+    var ctx = _replacementContext;
+    var svcRec = buildServiceRecord({
+      'FE Code': ctx.fromCode,
+      'Activity Type': 'Replacement Skipped',
+      'Notes': 'No replacement unit assigned at ' + ctx.oldLocation + ' — location left without an extinguisher for now.',
+      'Delivery Date': todayStr(),
+      'Return Date': todayStr()
+    });
+    postJSON('write', { tab: 'fe_service_log' }, [svcRec]).then(function(){
+      _cache.service.rows.push(buildRowFromRec(_cache.service.headers, svcRec));
+    }).catch(function(){ /* best-effort note only — not fatal to this step */ });
+    _savedMsg = 'No replacement assigned. ' + ctx.oldLocation + ' is temporarily without an extinguisher — ' + ctx.fromCode + ' itself is unaffected.';
     _view = 'saved';
     render();
   }
@@ -2129,9 +2159,18 @@
     if (!candidates.length){
       html += '<div class="fe-hint">No other active units are available to swap with.</div>';
     } else {
+      // Rev.5 (Issam, voice, 2026-12-13) — BUG he flagged live: with
+      // 565+ units, this was a long list with no search and no scan —
+      // unusable for an officer looking for one specific code or
+      // location. A text filter is the quick fix (scan is covered by
+      // the main search screen already); same filter-by-code-or-
+      // location pattern the rest of this page already uses.
+      html += '<div class="fe-search-box"><input type="text" id="fe-swap-filter" placeholder="Search code or location…" oninput="FEM.filterSwapList(this.value)"></div>';
+      html += '<div id="fe-swap-list">';
       candidates.forEach(function(u){
         var plantUnit = [u['Plant'], u['Unit']].filter(Boolean).join(' / ');
-        html += '<button type="button" class="fe-unit-card" onclick="FEM.confirmSwap(' + esc(jsStr(u['FE Code'])) + ')">'
+        var search = (u['FE Code'] + ' ' + (u['Current Location']||'') + ' ' + plantUnit).toLowerCase();
+        html += '<button type="button" class="fe-unit-card fe-swap-row" data-search="' + esc(search) + '" onclick="FEM.confirmSwap(' + esc(jsStr(u['FE Code'])) + ')">'
           + '<div style="flex:1; min-width:0">'
           + '<div class="fe-unit-code">' + esc(u['FE Code']) + '</div>'
           + '<div class="fe-unit-loc">' + esc(u['Current Location'] || '—') + '</div>'
@@ -2139,8 +2178,16 @@
           + (plantUnit ? '<div class="fe-unit-chip">' + esc(plantUnit) + '</div>' : '')
           + '</button>';
       });
+      html += '</div>';
     }
     root.innerHTML = html;
+  }
+  function filterSwapList(q){
+    q = String(q||'').trim().toLowerCase();
+    document.querySelectorAll('.fe-swap-row').forEach(function(row){
+      var match = !q || (row.getAttribute('data-search')||'').indexOf(q) > -1;
+      row.style.display = match ? '' : 'none';
+    });
   }
   function confirmSwap(otherCode){
     var a = masterRowByCode(_selectedCode), b = masterRowByCode(otherCode);
@@ -2188,12 +2235,40 @@
      another unit going out (the replacement step). This lets a spare
      be deployed to any location on its own, same picker as Relocate,
      but it also flips Record Status to Active. */
+  // Rev.5 — reads back the "[Taken from: ...]" marker saveActivity()
+  // now writes, so the Assign screen can suggest where this exact
+  // unit came from, even long after _replacementContext (in-memory
+  // only, lost on navigation/reload) is gone. Picks the most recent
+  // Repair/Refill send-out row for this code, by Delivery Date.
+  function findPreviousLocationForCode(code){
+    var s = _cache.service;
+    if (!s || !s.headers || !s.rows) return '';
+    var codeIdx = colIdx(s.headers, 'FE Code'), typeIdx = colIdx(s.headers, 'Activity Type'),
+        notesIdx = colIdx(s.headers, 'Notes'), delIdx = colIdx(s.headers, 'Delivery Date');
+    var best = null;
+    s.rows.forEach(function(r){
+      if (codeIdx < 0 || String(r[codeIdx]||'').trim() !== code) return;
+      var type = typeIdx>-1 ? String(r[typeIdx]||'').trim() : '';
+      if (type !== 'Repair' && type !== 'Refill') return;
+      var notes = notesIdx>-1 ? String(r[notesIdx]||'') : '';
+      var m = /\[Taken from: (.+?)\]/.exec(notes);
+      if (!m) return;
+      var d = delIdx>-1 ? String(r[delIdx]||'').trim() : '';
+      if (!best || d >= best.date) best = { loc: m[1], date: d };
+    });
+    return best ? best.loc : '';
+  }
   function renderAssign(){
     var dlHtml = locationDatalistHtml('fe-assign-loc-dl');
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FEM.backToRecord()">← ' + esc(_selectedCode) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">Assign to Location</h2>';
     html += '<div class="pm-mini-note">This spare will become Active at the location you choose. Start typing to pick from existing locations — Plant, Unit and Location Code come from the match automatically.</div>';
     html += locationIndexWarningHtml();
+    var prevLoc = findPreviousLocationForCode(_selectedCode);
+    if (prevLoc){
+      html += '<div class="pm-mini-note" style="margin-top:-4px">Previously at: <strong>' + esc(prevLoc) + '</strong> — '
+        + '<a href="javascript:void(0)" onclick="FEM.useSuggestedAssignLocation(' + esc(jsStr(prevLoc)) + ')">use this location</a></div>';
+    }
     var asLocVal = _pendingLocationText; _pendingLocationText = '';
     html += '<div class="pm-field"><label>Location</label><input type="text" id="fe-assign-loc" value="' + esc(asLocVal) + '"' + (dlHtml ? ' list="fe-assign-loc-dl"' : '') + ' placeholder="Start typing…" autocomplete="off">' + dlHtml + '</div>';
     if (canManageLocations()){
@@ -2204,6 +2279,10 @@
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
       + '<button type="button" class="pm-btn-next" id="fe-assign-save-btn" onclick="FEM.saveAssign(this)">Save</button></div>';
     root.innerHTML = html;
+  }
+  function useSuggestedAssignLocation(loc){
+    var el = document.getElementById('fe-assign-loc');
+    if (el) el.value = loc;
   }
   function saveAssign(btnEl){
     var btn = btnEl || document.getElementById('fe-assign-save-btn');
@@ -2807,7 +2886,9 @@
     onReturnDateChange: onReturnDateChange,
     goSwap: goSwap,
     confirmSwap: confirmSwap,
+    filterSwapList: filterSwapList,
     goAssign: goAssign,
+    useSuggestedAssignLocation: useSuggestedAssignLocation,
     saveAssign: saveAssign,
     goAddLocation: goAddLocation,
     cancelAddLocation: cancelAddLocation,
