@@ -2100,9 +2100,25 @@
     }
 
     var targetLoc = _replacementContext.oldLocation;
-    var targetLocCode = _replacementContext.oldLocationCode || '';
-    var targetPlant = _replacementContext.oldPlant;
-    var targetUnit = _replacementContext.oldUnit;
+    // Rev.3 (Issam, voice, 2026-12-14) — BUG he caught live testing:
+    // 365 ended up with a stale Location Code (pointing to its own old
+    // spot, "ground floor room 12") even though its Current Location
+    // text correctly said "room 23" — because the code was taken
+    // straight from _replacementContext.oldLocationCode, a copy of
+    // whatever the ORIGINAL out-of-service unit's own Location Code
+    // field happened to hold, with no guarantee it still matched that
+    // unit's own location text, or that the spot was even registered
+    // in the Locations tab at all (room 23 wasn't, until he added it
+    // just now). The Locations tab is the one place the Assigned Units
+    // count and the Locations Not Covered card both already trust, so
+    // it's looked up fresh here too, by name, right before writing a
+    // code anywhere — this is what actually fixes 365-at-room-12: the
+    // next spare assigned to this same spot will take room 23's real
+    // code instead of copying whatever the previous occupant had.
+    var locEntry = findLocationEntry(targetLoc);
+    var targetLocCode = locEntry ? locEntry.code : (_replacementContext.oldLocationCode || '');
+    var targetPlant = locEntry ? locEntry.plant : _replacementContext.oldPlant;
+    var targetUnit = locEntry ? locEntry.unit : _replacementContext.oldUnit;
 
     postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: spareCode }, {
       'Record Status': 'Active',
@@ -2590,12 +2606,17 @@
     s.rows.forEach(function(r){
       if (codeIdx < 0 || String(r[codeIdx]||'').trim() !== code) return;
       var type = typeIdx>-1 ? String(r[typeIdx]||'').trim() : '';
-      // Rev.2 (Issam, voice, 2026-12-14) — Report Event and Move to
-      // Spare Storage also write the same "[Taken from: ...]" marker,
-      // and Find Replacement (below) depends on this lookup finding
-      // them for a unit whose live Current Location has already been
-      // cleared.
-      if (type !== 'Repair' && type !== 'Refill' && type !== 'Event Reported' && type !== 'Moved to Spare Storage') return;
+      // Rev.3 (Issam, voice, 2026-12-14) — BUG he caught: this never
+      // actually matched a real Repair/Refill send-out. saveActivity()
+      // writes the literal _activityType value, 'Repairing' or
+      // 'Refilling' (the button labels goActivity() is called with,
+      // see renderRecord) — not 'Repair'/'Refill'. Both forms are
+      // accepted now. Report Event and Move to Spare Storage also write
+      // the same "[Taken from: ...]" marker, and Find Replacement
+      // depends on this lookup finding them for a unit whose live
+      // Current Location has already been cleared.
+      if (type !== 'Repair' && type !== 'Repairing' && type !== 'Refill' && type !== 'Refilling'
+          && type !== 'Event Reported' && type !== 'Moved to Spare Storage') return;
       var notes = notesIdx>-1 ? String(r[notesIdx]||'') : '';
       var m = /\[Taken from: (.+?)\]/.exec(notes);
       if (!m) return;
