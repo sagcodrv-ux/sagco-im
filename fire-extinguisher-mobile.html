@@ -198,6 +198,15 @@
     'Report Event':'Out of Service' };
   var OUT_STATUS_VALUES = ['Out for Refill','Out for Repair'];
   var OFFSITE_LOCATION = 'Off-Site (Service)';
+  // Rev.2 (Issam, voice, 2026-12-14) — live-tested bug he caught: a
+  // Report Event unit kept its real location even once Out of Service,
+  // so the spot showed two units once a spare was assigned (the broken
+  // one and its replacement) — right coverage count (only Active
+  // counts) but a confusing Assigned Units number. This status is set
+  // at Report Event time instead, same idea as OFFSITE_LOCATION for
+  // Repair/Refill, but worded for "still physically there, not sent
+  // anywhere yet."
+  var AWAITING_COLLECTION_LOCATION = 'Off-Site (Awaiting Collection)';
 
   var _cache = { master:{headers:[],rows:[]}, inspection:{headers:[],rows:[]}, service:{headers:[],rows:[]}, locations:{headers:[],rows:[]}, rounds:{headers:[],rows:[]} };
   var _zoneList = [];
@@ -1367,6 +1376,12 @@
       // Off-site: nothing here makes sense except bringing it back.
       html += '<div class="pm-mini-note" style="margin-bottom:10px">This unit is ' + esc(status.toLowerCase()) + ' — mark it Returned once it comes back.</div>';
       html += '<div class="pm-step-nav"><button type="button" class="pm-btn-next" onclick="FEM.goReturn()">↩ Mark as Returned</button></div>';
+      // Rev.2 (Issam, voice, 2026-12-14) — closes the gap he found live
+      // testing: "Skip replacement for now" left no way back to that
+      // same spot once a spare became available, short of starting a
+      // whole new Repair/Refill. This reopens the identical spare-
+      // selection step, for whichever spot this unit last covered.
+      html += '<div class="pm-step-nav" style="margin-top:8px"><button type="button" class="pm-btn-back" onclick="FEM.goFindReplacement()">🔁 Find Replacement for Its Old Spot</button></div>';
     } else {
       // Rev.5 (Issam, voice, 2026-12-13) — Needs Review is gone: ANY
       // failed inspection item, critical or minor, now sends the unit
@@ -1377,6 +1392,13 @@
       if (status === 'Out of Service'){
         html += '<div class="fe-action-grid" style="margin-bottom:10px">'
           + '<button type="button" class="fe-action-btn" onclick="FEM.goClearAsFine()"><span class="ic">✔️</span><span class="lb">Clear as Fine</span></button>'
+          // Rev.2 (Issam, voice, 2026-12-14) — his ask: on an Out of
+          // Service unit, a button to pick a spare for its old spot —
+          // whether it was skipped the first time (Report Event's
+          // "Finish without replacing"), or it went Out of Service via
+          // a failed inspection, which never offers a replacement step
+          // at all today.
+          + '<button type="button" class="fe-action-btn" onclick="FEM.goFindReplacement()"><span class="ic">🔁</span><span class="lb">Find Replacement</span></button>'
           + '</div>';
       }
       html += '<div class="fe-action-grid">';
@@ -1843,14 +1865,24 @@
     var noteText = reason + (notes ? ' — ' + notes : '') + ' [Taken from: ' + oldLoc + ']';
 
     if (btn){ btn.disabled = true; btn.textContent = 'Updating Unit & Logging…'; }
-    // Rev.1 — unlike Repair/Refill, location/plant/unit are left exactly
-    // as they are: the unit isn't going anywhere physically, it's just
-    // no longer trusted to cover this spot. Record Status alone flips,
-    // which is also all computeUncoveredLocations()/the Assigned Units
-    // count look at — so this spot immediately shows as not covered
-    // without needing its location fields touched.
+    // Rev.2 (Issam, voice, 2026-12-14) — BUG he caught live testing:
+    // Rev.1 left location/plant/unit untouched on the theory that the
+    // unit "isn't going anywhere physically" — but once a spare gets
+    // assigned to the same spot, that spot then shows two units (the
+    // broken one and its replacement), which reads as a doubled
+    // Assigned Units count even though coverage itself (Active units
+    // only) is still correct. Cleared to the same "awaiting collection"
+    // placeholder Repair/Refill already use for OFFSITE_LOCATION, just
+    // worded for "still sitting there, not sent out yet." The real
+    // location isn't lost — it's in the "[Taken from: ...]" marker
+    // below, same as Repair/Refill, so Find Replacement and the
+    // desktop's Locations Not Covered card can still find it.
     postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
-      'Record Status': 'Out of Service'
+      'Record Status': 'Out of Service',
+      'Current Location': AWAITING_COLLECTION_LOCATION,
+      'Location Code': '',
+      'Plant': '',
+      'Unit': ''
     }).then(function(res){
       if (res && res.status === 'error'){
         errEl.textContent = 'Master update failed: ' + (res.message || 'unknown error');
@@ -1858,9 +1890,17 @@
         if (btn){ btn.disabled = false; btn.textContent = 'Save & Find Replacement'; }
         return;
       }
-      var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL);
+      var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL),
+          locIdx = colIdx(m.headers, 'Current Location'), locCodeIdx = colIdx(m.headers, 'Location Code'),
+          plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
       var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
-      if (row && stIdx > -1) row[stIdx] = 'Out of Service';
+      if (row){
+        if (stIdx > -1) row[stIdx] = 'Out of Service';
+        if (locIdx > -1) row[locIdx] = AWAITING_COLLECTION_LOCATION;
+        if (locCodeIdx > -1) row[locCodeIdx] = '';
+        if (plantIdx > -1) row[plantIdx] = '';
+        if (unitIdx > -1) row[unitIdx] = '';
+      }
 
       var rec = buildServiceRecord({
         'FE Code': _selectedCode,
@@ -1889,6 +1929,58 @@
       errEl.style.display = 'block';
       if (btn){ btn.disabled = false; btn.textContent = 'Save & Find Replacement'; }
     });
+  }
+
+  // Rev.2 (Issam, voice, 2026-12-14) — reopens the same spare-selection
+  // step from a unit's own record, for a spot that never got a
+  // replacement the first time round: "Finish without replacing" was
+  // chosen earlier, or the unit went Out of Service through a failed
+  // Monthly Inspection, which has never offered a replacement step at
+  // all. Works out which spot to cover two ways: if the unit's own
+  // Current Location is still real (an inspection failure never clears
+  // it), use that directly; otherwise (Report Event's "awaiting
+  // collection" placeholder, or an Out for Repair/Refill unit's
+  // OFFSITE_LOCATION) fall back to the last real location recorded in
+  // its own history via the "[Taken from: ...]" marker, same lookup the
+  // Assign screen's suggested location already uses.
+  function goFindReplacement(){
+    var code = _selectedCode;
+    var u = masterRowByCode(code) || {};
+    var status = String(u[STATUS_COL] || 'Active').trim();
+    var liveLoc = String(u['Current Location'] || '').trim();
+    var usesLiveLocation = liveLoc && liveLoc !== OFFSITE_LOCATION && liveLoc !== AWAITING_COLLECTION_LOCATION;
+    var targetLoc, targetLocCode, targetPlant, targetUnit;
+    if (usesLiveLocation){
+      targetLoc = liveLoc;
+      targetLocCode = String(u['Location Code'] || '').trim();
+      targetPlant = u['Plant'] || '';
+      targetUnit = u['Unit'] || '';
+    } else {
+      var prevLocName = findPreviousLocationForCode(code);
+      if (!prevLocName){
+        alert('Could not find which location ' + code + ' was covering — nothing is recorded in its history.');
+        return;
+      }
+      var entry = findLocationEntry(prevLocName);
+      targetLoc = entry ? entry.location : prevLocName;
+      targetLocCode = entry ? entry.code : '';
+      targetPlant = entry ? entry.plant : '';
+      targetUnit = entry ? entry.unit : '';
+    }
+    _replacementContext = {
+      fromCode: code,
+      // The live status itself, not a made-up activity label — OUT_STATUS
+      // has no entry keyed by a status name, so this falls straight
+      // through to displaying the status itself, correct whichever of
+      // Out of Service/Out for Repair/Out for Refill it actually is.
+      activityType: status,
+      oldLocation: targetLoc,
+      oldLocationCode: targetLocCode,
+      oldPlant: targetPlant,
+      oldUnit: targetUnit
+    };
+    _view = 'replace_prompt';
+    render();
   }
 
   /* ── Replacement Prompt Subview ───────────────────────────────────── */
@@ -1957,7 +2049,7 @@
       candidates.forEach(function(u){
         var lastLoc = findPreviousLocationForCode(u['FE Code']);
         var search = (u['FE Code'] + ' ' + (u['Agent']||'') + ' ' + (u['Capacity']||'') + ' ' + lastLoc).toLowerCase();
-        html += '<button type="button" class="fe-unit-card fe-replace-row" data-search="' + esc(search) + '" onclick="FEM.assignReplacementUnit(' + esc(jsStr(u['FE Code'])) + ')">'
+        html += '<button type="button" class="fe-unit-card fe-replace-row" data-search="' + esc(search) + '" onclick="FEM.assignReplacementUnit(' + esc(jsStr(u['FE Code'])) + ', this)">'
           + '<div style="flex:1; min-width:0">'
           + '<div class="fe-unit-code">' + esc(u['FE Code']) + '</div>'
           + '<div class="fe-unit-loc">' + esc(u['Agent'] || 'Extinguisher') + (u['Capacity'] ? ' · ' + esc(u['Capacity']) : '') + (lastLoc ? ' · last at ' + esc(lastLoc) : '') + '</div>'
@@ -1978,10 +2070,33 @@
     });
   }
 
-  function assignReplacementUnit(spareCode){
+  // Rev.2 (Issam, voice, 2026-12-14) — BUG he caught live testing:
+  // nothing on the tapped card showed the save was running, so a slow
+  // save invited a second tap — which landed as two near-simultaneous
+  // writes and surfaced as Apps Script's own "lock busy" error. The
+  // tapped card now shows "Saving…" and the whole list is disabled the
+  // instant it's tapped, so a second tap on any card can't happen; the
+  // _assigningSpare flag below additionally guards the scan-to-replace
+  // path, which has no button/list of its own to disable.
+  var _assigningSpare = false;
+  function assignReplacementUnit(spareCode, btnEl){
+    if (_assigningSpare) return;
     if (String(spareCode).trim() === String(_replacementContext.fromCode).trim()){
       alert('You cannot replace ' + _replacementContext.fromCode + ' with the same fire extinguisher.');
       return;
+    }
+    _assigningSpare = true;
+    var listEl = document.getElementById('fe-replace-list');
+    var chipEl = btnEl ? btnEl.querySelector('.fe-unit-chip') : null;
+    var chipWas = chipEl ? chipEl.textContent : '';
+    if (btnEl) btnEl.disabled = true;
+    if (chipEl) chipEl.textContent = 'Saving…';
+    if (listEl) listEl.style.pointerEvents = 'none';
+    function unlock(){
+      _assigningSpare = false;
+      if (btnEl) btnEl.disabled = false;
+      if (chipEl) chipEl.textContent = chipWas;
+      if (listEl) listEl.style.pointerEvents = '';
     }
 
     var targetLoc = _replacementContext.oldLocation;
@@ -1998,6 +2113,7 @@
     }).then(function(res){
       if (res && res.status === 'error'){
         alert('Failed to update replacement unit status: ' + (res.message || 'Error'));
+        unlock();
         return;
       }
       var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'),
@@ -2024,11 +2140,13 @@
       postJSON('write', { tab: 'fe_service_log' }, [svcRec]).then(function(){
         _cache.service.rows.push(buildRowFromRec(_cache.service.headers, svcRec));
         _savedMsg = 'Unit ' + spareCode + ' assigned to replace ' + _replacementContext.fromCode + ' at ' + targetLoc + '.';
+        _assigningSpare = false;
         _view = 'saved';
         render();
       });
     }).catch(function(){
       alert('Network error while assigning replacement unit.');
+      unlock();
     });
   }
 
@@ -2082,7 +2200,71 @@
     html += '<div class="pm-err" id="fe-reloc-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FEM.backToRecord()">Cancel</button>'
       + '<button type="button" class="pm-btn-next" id="fe-reloc-save-btn" onclick="FEM.saveRelocate(this)">Save</button></div>';
+    // Rev.2 (Issam, voice, 2026-12-14) — his ask: an Active unit he
+    // judges is covering a low-importance spot can be pulled and parked
+    // in Spare Storage directly, with nothing wrong with it — no
+    // Repair/Refill/Scrap detour, and no second unit involved the way
+    // Swap needs. Only offered for an Active unit — Spare Storage and
+    // Out of Service/Repair/Refill units don't reach Relocate at all
+    // (see renderRecord), and Scrapped has no actions left.
+    var relocStatus = String(u[STATUS_COL] || 'Active').trim();
+    if (relocStatus === 'Active'){
+      html += '<div class="pm-step-nav" style="margin-top:10px"><button type="button" class="pm-btn-back" style="width:100%" id="fe-reloc-spare-btn" onclick="FEM.saveMoveToSpare(this)">📦 Move to Spare Storage instead</button></div>';
+    }
     root.innerHTML = html;
+  }
+  function saveMoveToSpare(btnEl){
+    var btn = btnEl || document.getElementById('fe-reloc-spare-btn');
+    var notesEl = document.getElementById('fe-reloc-notes');
+    var notes = notesEl ? notesEl.value.trim() : '';
+    var u = masterRowByCode(_selectedCode) || {};
+    var oldLoc = u['Current Location'] || '(unknown)';
+    if (!window.confirm('Move ' + _selectedCode + ' to Spare Storage?\n\nIt stops covering ' + oldLoc + ' — that spot will need its own replacement.')) return;
+    if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
+    postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, {
+      'Record Status': 'Spare Storage',
+      'Current Location': '',
+      'Location Code': '',
+      'Plant': '',
+      'Unit': ''
+    }).then(function(res){
+      if (res && res.status === 'error'){
+        alert('Could not update status: ' + (res.message || 'unknown error'));
+        if (btn){ btn.disabled = false; btn.textContent = '📦 Move to Spare Storage instead'; }
+        return;
+      }
+      var m = _cache.master, codeIdx = colIdx(m.headers, 'FE Code'), stIdx = colIdx(m.headers, STATUS_COL),
+          locIdx = colIdx(m.headers, 'Current Location'), locCodeIdx = colIdx(m.headers, 'Location Code'),
+          plantIdx = colIdx(m.headers, 'Plant'), unitIdx = colIdx(m.headers, 'Unit');
+      var row = m.rows.find(function(r){ return String(r[codeIdx] || '').trim() === _selectedCode; });
+      if (row){
+        if (stIdx > -1) row[stIdx] = 'Spare Storage';
+        if (locIdx > -1) row[locIdx] = '';
+        if (locCodeIdx > -1) row[locCodeIdx] = '';
+        if (plantIdx > -1) row[plantIdx] = '';
+        if (unitIdx > -1) row[unitIdx] = '';
+      }
+      // Same "[Taken from: ...]" marker Repair/Refill and Report Event
+      // already write, so Find Replacement and the desktop's Locations
+      // Not Covered card can both still trace this spot back to the
+      // unit that left it.
+      var rec = buildServiceRecord({
+        'FE Code': _selectedCode,
+        'Activity Type': 'Moved to Spare Storage',
+        'Notes': (notes ? notes + ' ' : '') + '[Taken from: ' + oldLoc + ']',
+        'Delivery Date': todayStr(),
+        'Return Date': todayStr()
+      });
+      return postJSON('write', { tab: 'fe_service_log' }, [rec]).then(function(){
+        _cache.service.rows.push(buildRowFromRec(_cache.service.headers, rec));
+        _savedMsg = _selectedCode + ' moved to Spare Storage — ' + oldLoc + ' is temporarily without an extinguisher.';
+        _view = 'saved';
+        render();
+      });
+    }).catch(function(){
+      alert('Could not save — check your connection.');
+      if (btn){ btn.disabled = false; btn.textContent = '📦 Move to Spare Storage instead'; }
+    });
   }
   function saveRelocate(btnEl){
     var btn = btnEl || document.getElementById('fe-reloc-save-btn');
@@ -2408,7 +2590,12 @@
     s.rows.forEach(function(r){
       if (codeIdx < 0 || String(r[codeIdx]||'').trim() !== code) return;
       var type = typeIdx>-1 ? String(r[typeIdx]||'').trim() : '';
-      if (type !== 'Repair' && type !== 'Refill') return;
+      // Rev.2 (Issam, voice, 2026-12-14) — Report Event and Move to
+      // Spare Storage also write the same "[Taken from: ...]" marker,
+      // and Find Replacement (below) depends on this lookup finding
+      // them for a unit whose live Current Location has already been
+      // cleared.
+      if (type !== 'Repair' && type !== 'Refill' && type !== 'Event Reported' && type !== 'Moved to Spare Storage') return;
       var notes = notesIdx>-1 ? String(r[notesIdx]||'') : '';
       var m = /\[Taken from: (.+?)\]/.exec(notes);
       if (!m) return;
@@ -3038,8 +3225,10 @@
     goReportEvent: goReportEvent,
     setEventReason: setEventReason,
     saveReportEvent: saveReportEvent,
+    goFindReplacement: goFindReplacement,
     filterReplacementList: filterReplacementList,
     saveRelocate: saveRelocate,
+    saveMoveToSpare: saveMoveToSpare,
     goScanForReplacement: goScanForReplacement,
     goSelectReplacement: goSelectReplacement,
     assignReplacementUnit: assignReplacementUnit,
