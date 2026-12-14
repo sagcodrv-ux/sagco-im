@@ -541,6 +541,38 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     return out;
   }
 
+  /* Location Code's own suggestion list (getSuggestions above) only
+     ever showed codes some unit's Master Inventory row already
+     carries — so a code just registered in the Locations tab (like
+     SA AF 23) never appeared until some unit actually got assigned
+     it, which is backwards: the Locations tab IS the register: every
+     code that's real belongs in the list from the moment it's added
+     there, not just once it's in use (Issam, voice, 2026-12-14 —
+     "SA AF 23 is not showing... this is the historical data... I
+     think that is better to be linked to the list of location code").
+     Registered codes come first (alphabetical); any code already in
+     use on a unit but never actually added to the Locations tab
+     still shows, just after, so a legacy/typo'd code isn't hidden. */
+  function getLocationCodeSuggestions(tKeyName){
+    var seen = {}, registered = [];
+    var locData = _cache['locations'];
+    if (locData && locData.headers && locData.rows) {
+      var lCodeIdx = colIdx(locData.headers, 'Location Code');
+      if (lCodeIdx >= 0) {
+        locData.rows.forEach(function(r){
+          var v = String(r[lCodeIdx]||'').trim();
+          if (v && !seen[v]) { seen[v] = true; registered.push(v); }
+        });
+      }
+    }
+    registered.sort();
+    var leftover = [];
+    getSuggestions(tKeyName, 'Location Code').forEach(function(v){
+      if (v && !seen[v]) { seen[v] = true; leftover.push(v); }
+    });
+    return registered.concat(leftover);
+  }
+
   function loadZoneList(){
     return fetch(SHEETS_URL + '?tab=location_zones&action=read')
       .then(function(r){ return r.json(); })
@@ -3826,7 +3858,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       if (isDateField && !v) v = todayISO();
       var vEsc = String(v).replace(/"/g,'&quot;');
       var suggestions = isDateField ? [] :
-        (f === 'Plant') ? PLANT_GROUPS : (f === 'Unit') ? UNIT_GROUPS : getSuggestions(tKeyName, f);
+        (f === 'Plant') ? PLANT_GROUPS : (f === 'Unit') ? UNIT_GROUPS :
+        (f === 'Location Code') ? getLocationCodeSuggestions(tKeyName) : getSuggestions(tKeyName, f);
       var dlId = 'fe-dl-' + fi;
       var dlHtml = '';
       if (suggestions.length){
