@@ -1108,7 +1108,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     html += '<thead><tr>';
     data.headers.forEach(function(h,i){
       if (i === statusIdx || hiddenIdxs.indexOf(i) > -1) return;
-      html += '<th>' + h + '</th>';
+      html += '<th>' + fieldLabel(h) + '</th>';
     });
     if (showStatus) html += '<th>Status</th><th>Age</th>';
     if (showExpiry) html += '<th>Insp. Expiry</th><th>Refill Expiry</th>';
@@ -3496,6 +3496,28 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (!ts || isNaN(ts)) return null;
     return (Date.now() - ts) / (365.25 * 24 * 3600 * 1000);
   }
+  /* "3 years 4 months" instead of a bare decimal — used on the
+     Assigned Units popup (Issam, voice, 2026-12-14). */
+  function formatAgeYearsMonths(ageYears){
+    if (ageYears === null || ageYears === undefined || isNaN(ageYears)) return '';
+    var totalMonths = Math.round(ageYears * 12);
+    var y = Math.floor(totalMonths / 12), mo = totalMonths % 12;
+    var parts = [];
+    if (y > 0) parts.push(y + (y===1?' year':' years'));
+    if (mo > 0 || y === 0) parts.push(mo + (mo===1?' month':' months'));
+    return parts.join(' ');
+  }
+  /* On-screen label only — the sheet column and every field key stay
+     "Start of Use Date" (Issam, voice, 2026-12-14: the dates in that
+     column were always manufacture dates, "just a wrong definition
+     from my side", so only the label people see needed to change;
+     renaming the sheet header risks silently dropping the column on
+     save, with no benefit). Call this everywhere a field name is
+     shown to the user — table headers, edit-form labels — never where
+     it's used as a data key (colIdx lookups, values{} keys, etc). */
+  function fieldLabel(f){
+    return (f === 'Start of Use Date') ? 'Manufacture Date' : f;
+  }
   function isReadyForScrapRow(row, headers, status){
     if (status === 'Scrapped') return false;
     var age = computeAgeYearsForRow(row, headers);
@@ -3654,21 +3676,26 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         if (st.toLowerCase() === 'removed') return;
         var c = mLocCodeIdx>-1 ? String(r[mLocCodeIdx]||'').trim() : '';
         if (c !== locCode) return;
+        // Age, from the Manufacture Date column (still "Start of Use
+        // Date" in the sheet) — Issam, voice, 2026-12-14, wanted this
+        // next to the other per-unit facts already shown here.
+        var ageYears = computeAgeYearsForRow(r, m.headers);
         rows.push({
           code: mCodeIdx>-1 ? r[mCodeIdx] : '',
           status: st || 'Active',
+          age: formatAgeYearsMonths(ageYears),
           ins: mInsIdx>-1 ? r[mInsIdx] : '',
           ref: mRefIdx>-1 ? r[mRefIdx] : ''
         });
       });
     }
     var rowsHtml = rows.map(function(x){
-      return '<tr><td>'+esc(x.code)+'</td><td>'+esc(x.status)+'</td><td>'+expiryBadgeHtml(x.ins)+'</td><td>'+expiryBadgeHtml(x.ref)+'</td></tr>';
+      return '<tr><td>'+esc(x.code)+'</td><td>'+esc(x.status)+'</td><td>'+(x.age?esc(x.age):'<span style="opacity:.4">No date</span>')+'</td><td>'+expiryBadgeHtml(x.ins)+'</td><td>'+expiryBadgeHtml(x.ref)+'</td></tr>';
     }).join('');
     root.innerHTML = '<div class="fe-modal-bg" id="fe-au-bg"><div class="fe-modal" style="width:560px;max-width:95vw">' +
       '<h3>Units Assigned — ' + esc(locName) + ' (' + rows.length + ')</h3>' +
       '<div style="max-height:360px;overflow:auto">' +
-      '<table class="tbl-stripe" style="width:100%"><thead><tr><th>FE Code</th><th>Status</th><th>Insp. Expiry</th><th>Refill Expiry</th></tr></thead><tbody>' + (rowsHtml || '<tr><td colspan="4" style="text-align:center;opacity:.6">No units found.</td></tr>') + '</tbody></table>' +
+      '<table class="tbl-stripe" style="width:100%"><thead><tr><th>FE Code</th><th>Status</th><th>Age</th><th>Insp. Expiry</th><th>Refill Expiry</th></tr></thead><tbody>' + (rowsHtml || '<tr><td colspan="5" style="text-align:center;opacity:.6">No units found.</td></tr>') + '</tbody></table>' +
       '</div>' +
       '<div class="fe-modal-actions"><button class="fe-btn fe-btn-cancel" id="fe-au-cancel">Close</button></div>' +
       '</div></div>';
@@ -3732,7 +3759,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (sodIdx < 0){
       panelEl.innerHTML = '<div style="background:rgba(240,104,92,.15);border-left:3px solid var(--fdw-red);' +
         'padding:8px 12px;border-radius:0 6px 6px 0;font-size:11px;margin-bottom:8px">' +
-        '⚠ This sheet tab is missing the column <strong>Start of Use Date</strong>. Age and Ready for Scrap cannot be computed until it is added.</div>';
+        '⚠ This sheet tab is missing the column <strong>Manufacture Date</strong>. Age and Ready for Scrap cannot be computed until it is added.</div>';
       return;
     }
     var missing = [];
@@ -3748,7 +3775,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     _missingStartDateList = missing;
     if (!missing.length){ panelEl.innerHTML = ''; return; }
     panelEl.innerHTML = '<div class="fe-not-inspected-panel" style="margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">' +
-      '<strong style="font-size:11px;color:var(--fdw-gold-lt)">Missing Start of Use Date: ' + missing.length + ' unit' + (missing.length===1?'':'s') + '</strong>' +
+      '<strong style="font-size:11px;color:var(--fdw-gold-lt)">Missing Manufacture Date: ' + missing.length + ' unit' + (missing.length===1?'':'s') + '</strong>' +
       '<button type="button" class="fe-btn" style="padding:4px 10px;font-size:11px" onclick="FE.openMissingStartDateModal()">Show List</button>' +
       '</div>';
   }
@@ -3759,7 +3786,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       return '<tr><td>'+esc(x.code)+'</td><td>'+esc(x.loc||'—')+'</td></tr>';
     }).join('');
     root.innerHTML = '<div class="fe-modal-bg" id="fe-msd-bg"><div class="fe-modal" style="width:420px;max-width:95vw">' +
-      '<h3>Missing Start of Use Date (' + rows.length + ')</h3>' +
+      '<h3>Missing Manufacture Date (' + rows.length + ')</h3>' +
       '<div style="max-height:360px;overflow:auto">' +
       '<table class="tbl-stripe" style="width:100%"><thead><tr><th>FE Code</th><th>Location</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
       '</div>' +
@@ -3773,11 +3800,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var rows = _missingStartDateList || [];
     var w = window.open('', '_blank');
     if (!w) { alert('Please allow pop-ups to print this list.'); return; }
-    w.document.write('<html><head><title>Missing Start of Use Date</title><style>' +
+    w.document.write('<html><head><title>Missing Manufacture Date</title><style>' +
       'body{font-family:Arial,sans-serif;padding:20px}h2{margin-bottom:14px}' +
       'table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:6px 10px;font-size:13px;text-align:left}th{background:#eee}' +
       '</style></head><body>' +
-      '<h2>Missing Start of Use Date — ' + rows.length + ' unit' + (rows.length===1?'':'s') + '</h2>' +
+      '<h2>Missing Manufacture Date — ' + rows.length + ' unit' + (rows.length===1?'':'s') + '</h2>' +
       '<table><thead><tr><th>FE Code</th><th>Location</th></tr></thead><tbody>' +
       rows.map(function(x){ return '<tr><td>'+esc(x.code)+'</td><td>'+esc(x.loc||'—')+'</td></tr>'; }).join('') +
       '</tbody></table><script>window.print();<\/script></body></html>');
@@ -3827,7 +3854,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         var state = isNotOk ? 'Not OK' : 'OK';
         var noteVal = (initialValues && initialValues[noteField] !== undefined) ? initialValues[noteField] : '';
         return '<div class="fe-field fe-check-field" data-check-wrap="'+f+'">' +
-          '<label>'+f+'</label>' +
+          '<label>'+fieldLabel(f)+'</label>' +
           '<div class="fe-check-toggle">' +
             '<button type="button" class="fe-check-btn'+(state==='OK'?' fe-check-ok-active':'')+'" data-check-btn="'+f+'" data-val="OK">OK</button>' +
             '<button type="button" class="fe-check-btn'+(state==='Not OK'?' fe-check-notok-active':'')+'" data-check-btn="'+f+'" data-val="Not OK">Not OK</button>' +
@@ -3882,7 +3909,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         }
       }
       var inputType = isDateField ? 'date' : 'text';
-      return '<div class="fe-field"><label>'+f+'</label>' +
+      return '<div class="fe-field"><label>'+fieldLabel(f)+'</label>' +
         '<input type="'+inputType+'" data-field="'+f+'" value="'+vEsc+'"' + (suggestions.length?' list="'+dlId+'"':'') + '>' +
         dlHtml + '</div>';
     }).join('');
