@@ -3830,9 +3830,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var dlId = 'fe-dl-' + fi;
       var dlHtml = '';
       if (suggestions.length){
-        dlHtml = '<datalist id="'+dlId+'">' + suggestions.map(function(s){
-          return '<option value="'+String(s).replace(/"/g,'&quot;')+'">';
-        }).join('') + '</datalist>';
+        // Location Code's history is just a bare code on its own —
+        // ambiguous once two spots share a code, or just unreadable at
+        // a glance. Show "CODE — description" so the person can tell
+        // which registered spot they're picking, while the option's
+        // value (what actually fills the field) stays the bare code
+        // (Issam, voice, 2026-12-14).
+        if (f === 'Location Code') {
+          dlHtml = '<datalist id="'+dlId+'">' + suggestions.map(function(s){
+            var desc = locationNameForCode(s);
+            var label = desc ? (s + ' — ' + desc) : s;
+            return '<option value="'+String(s).replace(/"/g,'&quot;')+'">'+esc(label)+'</option>';
+          }).join('') + '</datalist>';
+        } else {
+          dlHtml = '<datalist id="'+dlId+'">' + suggestions.map(function(s){
+            return '<option value="'+String(s).replace(/"/g,'&quot;')+'">';
+          }).join('') + '</datalist>';
+        }
       }
       var inputType = isDateField ? 'date' : 'text';
       return '<div class="fe-field"><label>'+f+'</label>' +
@@ -3932,6 +3946,27 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       return '"' + values['Location'] + '" is already in the register (Location Code ' + dupCode + ') — use that existing entry instead of adding a duplicate.';
     }
     return 'Location Code "' + values['Location Code'] + '" is already used by "' + dupName + '". Each spot needs its own code.';
+  }
+
+  /* Looks up a Location Code's registered description (its Location
+     name) from the Locations tab — the one authoritative register,
+     not whatever Current Location text a unit's own row happens to
+     carry. Used to show "CODE — description" in the Location Code
+     suggestion list below, so picking a code from history means
+     actually seeing where it points, not just a bare code that could
+     be any of several similar-looking spots (Issam, voice,
+     2026-12-14 — he found 7+ Locations rows all coded "SA A" with
+     different descriptions, which is exactly the confusion this is
+     meant to prevent going forward). Returns '' when the code isn't
+     registered. */
+  function locationNameForCode(code){
+    var data = _cache['locations'];
+    if (!data || !data.headers || !data.rows) return '';
+    var lCodeIdx = colIdx(data.headers, 'Location Code'), lLocIdx = colIdx(data.headers, 'Location');
+    if (lCodeIdx < 0 || lLocIdx < 0) return '';
+    var needle = String(code).trim().toLowerCase();
+    var row = data.rows.find(function(r){ return String(r[lCodeIdx]||'').trim().toLowerCase() === needle; });
+    return row ? String(row[lLocIdx]||'').trim() : '';
   }
 
   /* Looks up the most recently recorded Current Location for a given
