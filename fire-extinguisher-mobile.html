@@ -155,6 +155,9 @@
     'Could not save — check your connection.': 'تعذر الحفظ — يرجى التحقق من الاتصال.',
     'Date': 'التاريخ', 'Notes': 'ملاحظات', 'Notes (optional)': 'ملاحظات (اختياري)',
     'Location': 'الموقع', 'Reason': 'السبب', 'No date': 'لا يوجد تاريخ',
+    'Unit ': 'الوحدة ', ' is already Active at this same location (': ' نشطة بالفعل في نفس هذا الموقع (',
+    '). Clearing ': '). اعتماد ', ' as fine will put two active units on the same spot.': ' كسليمة سيضع وحدتين نشطتين في نفس الموقع.',
+    '\n\nContinue anyway?': '\n\nهل تريد المتابعة على أي حال؟',
 
     // Search screen
     'Fire Extinguisher': 'طفاية الحريق', 'Search or scan a unit': 'ابحث عن وحدة أو امسحها ضوئياً',
@@ -3368,6 +3371,37 @@
     var errEl = document.getElementById('fe-clear-err');
     if (!reason){ errEl.textContent = 'Please enter a reason before clearing this unit.'; errEl.style.display = 'block'; return; }
     errEl.style.display = 'none';
+
+    // Rev.8 (Issam, voice, 2026-12-15) — Clear as Fine deliberately
+    // leaves Location Code/Current Location/Plant/Unit untouched: a
+    // unit that was never sent to Spare Storage simply goes back
+    // Active at wherever it already was, by design — confirmed with
+    // Issam. The one case that design doesn't cover on its own: if a
+    // spare was already assigned to that same spot via Find
+    // Replacement while this unit was Out of Service, clearing it as
+    // fine would put two Active units on one Location Code. Warn
+    // instead of silently allowing that, rather than guessing which
+    // one should win; the person can still choose to proceed.
+    var m = _cache.master;
+    var codeIdx = colIdx(m.headers, 'FE Code'), locCodeIdx = colIdx(m.headers, 'Location Code'), stIdx = colIdx(m.headers, STATUS_COL);
+    var myRow = m.rows.find(function(r){ return String(r[codeIdx]||'').trim() === _selectedCode; });
+    var myLocCode = (myRow && locCodeIdx > -1) ? String(myRow[locCodeIdx]||'').trim() : '';
+    if (myLocCode){
+      var clashRow = m.rows.find(function(r){
+        if (String(r[codeIdx]||'').trim() === _selectedCode) return false;
+        var st = stIdx>-1 ? String(r[stIdx]||'').trim() : '';
+        if ((st || 'Active') !== 'Active') return false;
+        return locCodeIdx>-1 && String(r[locCodeIdx]||'').trim() === myLocCode;
+      });
+      if (clashRow){
+        var clashCode = String(clashRow[codeIdx]||'').trim();
+        if (!confirm(
+          I18N.t('Unit ') + clashCode + I18N.t(' is already Active at this same location (') + myLocCode + I18N.t('). Clearing ') + _selectedCode + I18N.t(' as fine will put two active units on the same spot.') +
+          I18N.t('\n\nContinue anyway?')
+        )) return;
+      }
+    }
+
     if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
     postJSON('update', { tab: 'fe_master', idCol: 'FE Code', id: _selectedCode }, { 'Record Status': 'Active' }).then(function(res){
       if (res && res.status === 'error'){
