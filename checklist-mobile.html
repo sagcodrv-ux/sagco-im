@@ -77,6 +77,8 @@
   var RECORD_ID_PARAM = params.get('recordId') || LOTO_ID_PARAM || '';
   var root = document.getElementById('pm-root');
   var _me = '';
+  var _meId = '';
+  var _meRole = '';
   var YESNO = ['Yes','No'];
   var YESNONA = ['Yes','No','N/A'];
   var OKNO = ['Ok','No'];
@@ -721,6 +723,11 @@
     'Save': 'حفظ',
     'Saving…': 'جارٍ الحفظ…',
     'Next': 'التالي',
+    // Rev.115 — records list / read-only slip chrome
+    'New': 'جديد',
+    'Edit': 'تعديل',
+    'Back to records': 'العودة إلى السجلات',
+    'No records yet — tap "+ New" to log the first one.': 'لا توجد سجلات بعد — اضغط "+ جديد" لتسجيل أول سجل.',
     'For permit': 'لتصريح رقم',
     'PTW Mobile': 'تصريح العمل (الجوال)',
     'Routine Checklists': 'قوائم الفحص الدورية',
@@ -1122,7 +1129,7 @@
     'Open': 'مفتوح', 'Closed': 'مغلق'
   };
   
-  I18N.init({ ar: AR_DICT }, function(){ if (cfg) renderStep(); });
+  I18N.init({ ar: AR_DICT }, function(){ if (cfg) renderCurrentScreen(); });
 
   var cfg = CONFIGS[TYPE];
   // Rev.101 — every type so far returns to PTW Mobile on save/cancel,
@@ -1136,6 +1143,18 @@
   var _crossRefOptions = {}; // field name -> options list, for cfg.selectFromTab (First Aid Kit's Kit ID)
   var _stepIdx = 0;
   var _values = {};
+  // Rev.115 (Issam, voice, 2026-12-15) — "same concept on every
+  // checklist": a type that creates its own records (everything except
+  // the two mode:'continue' stages, which are already opened against
+  // one specific record from elsewhere) now shows its past records
+  // first, instead of landing straight in a blank form. _screen drives
+  // which of the three views renderCurrentScreen() shows; _editRecordId
+  // is set only while editing an existing record from its read-only
+  // slip (null while creating a new one).
+  var _screen = 'form'; // 'list' | 'slip' | 'form' — continue-mode types stay on 'form' always
+  var _editRecordId = null;
+  var _slipRecordId = null; // which record the slip screen is currently showing
+  function isNormalType(){ return !cfg || cfg.mode !== 'continue'; }
   // Rev.96 — the LOTO Reference field is readonly when auto-filled
   // from &lotoId, so it never fires an 'input' event; seed _values
   // directly or the new "every field required" check would wrongly
@@ -1632,6 +1651,135 @@
     return '<div class="pm-header"><div><h1>' + esc(I18N.t(cfg.label)) + '</h1><div class="pm-sub">' + (PERMIT_ID ? esc(I18N.t('For permit')) + ' ' + esc(PERMIT_ID) : esc(_me)) + '</div></div>'
       + '<div class="pm-header-right"><div id="pm-lang-toggle"></div><a class="pm-full-link" href="' + esc(RETURN_URL) + '">' + esc(I18N.t(RETURN_LABEL)) + ' ↗</a></div></div>';
   }
+
+  // ── Rev.115: Records list + read-only slip (all non-continue types) ──
+  function renderCurrentScreen(){
+    if (!cfg) return;
+    if (_screen === 'list') renderList();
+    else if (_screen === 'slip') renderSlip();
+    else renderStep();
+  }
+  function rowToRec_(headers, row){ var rec = {}; headers.forEach(function(h,i){ rec[h] = row[i]; }); return rec; }
+  function getTypeRecords(){
+    if (!_tabData || !_tabData.headers || !_tabData.rows) return [];
+    var statusIdx = colIdx(_tabData.headers, 'Record Status');
+    return _tabData.rows
+      .filter(function(r){ return statusIdx < 0 || String(r[statusIdx]||'').trim().toLowerCase() !== 'removed'; })
+      .map(function(r){ return rowToRec_(_tabData.headers, r); });
+  }
+  // Looks for this type's own Date-like and Status/Result-like columns,
+  // so the list row can show something more useful than just the ID
+  // without needing a per-type column map maintained by hand.
+  function dateFieldFor_(rec){
+    var h = Object.keys(rec).find(function(k){ return /^date\b/i.test(k); });
+    return h ? rec[h] : '';
+  }
+  function statusFieldFor_(rec){
+    var h = Object.keys(rec).find(function(k){ return k === 'Status' || /result$/i.test(k); });
+    return h ? { label: h, value: rec[h] } : null;
+  }
+  function canEdit(rec){
+    if (!rec) return false;
+    if (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.roleAtLeast && IMS_AUTH.roleAtLeast(_meRole, 'admin')) return true;
+    return !!(_meId && rec['Created By ID'] && String(rec['Created By ID']) === String(_meId));
+  }
+  // Reverse of applyComputedFields' quantityResult packing — rebuilds
+  // the qty_<id> keys quantityGridHtml()/wireFieldEvents() read and
+  // write, from the Items Data (JSON) blob a saved record actually
+  // stores them as (see applyComputedFields() below).
+  function unpackQuantityItems_(rec){
+    if (!cfg.quantityResult) return;
+    var raw = rec[cfg.quantityResult.itemsField];
+    if (!raw) return;
+    try {
+      var items = (JSON.parse(raw).items)||[];
+      items.forEach(function(it){ _values['qty_' + it.id] = it.qty; });
+    } catch(e){ /* leave qty_ keys unset — grid just shows blank */ }
+  }
+  function loadRecordIntoValues_(rec){
+    _values = {};
+    Object.keys(rec).forEach(function(h){ if (rec[h] !== undefined && rec[h] !== '') _values[h] = rec[h]; });
+    unpackQuantityItems_(rec);
+  }
+  function renderList(){
+    var recs = getTypeRecords().slice().sort(function(a,b){ return String(b[cfg.idCol]||'').localeCompare(String(a[cfg.idCol]||'')); });
+    var rowsHtml = !recs.length
+      ? '<div class="pm-loading" style="padding:30px 10px">' + esc(I18N.t('No records yet — tap "+ New" to log the first one.')) + '</div>'
+      : recs.map(function(rec){
+          var st = statusFieldFor_(rec);
+          var meta = [dateFieldFor_(rec), rec[cfg.idCol]].filter(Boolean).join(' · ');
+          return '<div class="pm-card-row pm-live" onclick="CHKM.openRecord(\'' + esc(rec[cfg.idCol]) + '\')">'
+            + '<div class="pm-icon">📋</div>'
+            + '<div style="flex:1;min-width:0"><div class="pm-label">' + esc(rec[cfg.idCol]) + '</div><div class="pm-meta">' + esc(meta) + '</div></div>'
+            + (st ? '<div class="pm-right"><span style="font-size:11px;font-weight:700;color:var(--pdw-gold-lt)">' + esc(I18N.t(st.value||'')) + '</span></div>' : '')
+          + '</div>';
+        }).join('');
+    root.innerHTML = header()
+      + '<button type="button" class="pm-step-nav" style="margin-bottom:14px" onclick="CHKM.newRecord()"><span class="pm-btn-next" style="width:100%;text-align:center;padding:13px;border-radius:9px;display:block">+ ' + esc(I18N.t('New')) + ' ' + esc(I18N.t(cfg.label)) + '</span></button>'
+      + rowsHtml;
+    I18N.mountToggle(document.getElementById('pm-lang-toggle'));
+  }
+  function renderSlip(){
+    var rec = getTypeRecords().find(function(r){ return String(r[cfg.idCol]) === String(_slipRecordId); });
+    if (!rec){ _screen = 'list'; renderList(); return; }
+    var fields = [];
+    (cfg.steps||[]).forEach(function(step){
+      if (step.isolationGrid){
+        ENERGY_TYPES.forEach(function(type){
+          var isoF = type+' Isolated';
+          if (!String(rec[isoF]||'').trim()) return;
+          fields.push([type, rec[isoF]]);
+          fields.push([type+' Isolation Point / ID', rec[type+' Isolation Point / ID']]);
+          fields.push([type+' Lock / Tag No.', rec[type+' Lock / Tag No.']]);
+        });
+      } else if (step.quantityGrid){
+        (cfg.quantityItems||[]).forEach(function(def){
+          fields.push([def.name + (def.form?(' ('+def.form+')'):'') + ' — ' + I18N.t('Min. required:') + ' ' + def.minQty, rec['qty_'+def.id] !== undefined ? rec['qty_'+def.id] : (unpackQtyFromRec_(rec, def.id))]);
+        });
+      } else {
+        (step.fields||[]).forEach(function(f){ fields.push([f, rec[f]]); });
+      }
+    });
+    var rowsHtml = fields.map(function(pair){
+      var label = pair[0], val = pair[1];
+      if (val === undefined || val === null || val === '') return '';
+      return '<div class="pm-field" style="margin-bottom:12px"><label>' + esc(I18N.t(label)) + '</label><div style="font-size:14px">' + esc(val) + '</div></div>';
+    }).join('');
+    var st = statusFieldFor_(rec);
+    var editBtn = canEdit(rec)
+      ? '<button type="button" class="pm-btn-next" style="flex:1" onclick="CHKM.editRecord()">' + esc(I18N.t('Edit')) + '</button>'
+      : '';
+    root.innerHTML = header()
+      + '<button type="button" class="pm-back" onclick="CHKM.backToList()">← ' + esc(I18N.t('Back to records')) + '</button>'
+      + '<div class="pm-sec-title">' + esc(rec[cfg.idCol]) + '</div>'
+      + (st ? '<div class="pm-result-banner" style="background:var(--pdw-bg2);color:var(--pdw-gold-lt)">' + esc(I18N.t(st.value||'')) + '</div>' : '')
+      + rowsHtml
+      + '<div class="pm-step-nav">' + editBtn + '</div>';
+    I18N.mountToggle(document.getElementById('pm-lang-toggle'));
+  }
+  // rec here is a plain object (from rowToRec_), not window.event — kept
+  // separate from unpackQuantityItems_ (which writes into the live
+  // _values during edit) since the slip reads a record it never loads
+  // into _values at all.
+  function unpackQtyFromRec_(rec, itemId){
+    if (!cfg.quantityResult) return '';
+    var raw = rec[cfg.quantityResult.itemsField];
+    if (!raw) return '';
+    try {
+      var items = (JSON.parse(raw).items)||[];
+      var it = items.find(function(x){ return x.id === itemId; });
+      return it ? it.qty : '';
+    } catch(e){ return ''; }
+  }
+  function startNewRecord_(){
+    _values = {};
+    if (LOTO_ID_PARAM) _values['LOTO Reference'] = LOTO_ID_PARAM;
+    applyCreateDefaults_();
+    _editRecordId = null;
+    _stepIdx = 0;
+    _screen = 'form';
+    renderStep();
+  }
   function dots(){
     var html = '<div class="pm-step-dots">';
     for (var i=0;i<cfg.steps.length;i++) html += '<div class="pm-dot' + (i===_stepIdx?' pm-active':'') + '"></div>';
@@ -1928,6 +2076,36 @@
       }
       return;
     }
+    // Rev.115 — editing an existing record (reached only via its
+    // read-only slip's Edit button, itself only shown to admins/
+    // superadmins/the record's own creator) updates that SAME record
+    // instead of creating a new one — same update-by-id mechanism the
+    // continue-mode branch above already uses, just without that
+    // branch's stage-specific fields.
+    if (_editRecordId){
+      var editValues = {};
+      Object.keys(_values).forEach(function(k){ editValues[k] = _values[k]; });
+      // Never let an edit silently reassign or reopen a record: these
+      // are stamped once at creation and are not part of any step's
+      // own fields, so they'd only be in editValues if something else
+      // leaked them in.
+      delete editValues['Created By ID']; delete editValues['Created By'];
+      delete editValues['Record Status']; delete editValues[cfg.idCol];
+      var editId = _editRecordId;
+      postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: editId}, editValues).then(function(res){
+        if (res && res.status === 'error'){
+          alert(I18N.t('Could not save:') + ' ' + (res.message||'unknown error'));
+          if (btn){ btn.disabled = false; btn.textContent = I18N.t('Save'); }
+          return;
+        }
+        _editRecordId = null;
+        fetchTab(cfg.tabKey).then(function(data){ _tabData = data; _screen = 'list'; renderList(); });
+      }).catch(function(){
+        alert(I18N.t('Could not reach the server — check your connection and try again.'));
+        if (btn){ btn.disabled = false; btn.textContent = I18N.t('Save'); }
+      });
+      return;
+    }
     var tabData = _tabData;
     var idIdx = colIdx(tabData.headers, cfg.idCol);
     var newId = cfg.idYearScoped
@@ -1943,6 +2121,15 @@
     // "Reported By" — mirrors violation-register.html's own buildModal
     // exactly, rather than asking the person to type their own name.
     (cfg.autoCurrentUserFields||[]).forEach(function(f){ values[f] = _me || ''; });
+    // Rev.115 — every normal type now stamps who created it (not just
+    // the specific named fields cfg.autoCurrentUserFields lists), so
+    // the records list's read-only slip can gate its own Edit button
+    // to admins/superadmins and this one person. If the sheet doesn't
+    // have these two columns yet, writeRows() on the backend silently
+    // drops them — see ensureCreatorColumns() in the Apps Script file,
+    // a one-time setup step that adds them to every checklist tab.
+    values['Created By ID'] = _meId || '';
+    values['Created By'] = _me || '';
     values['Record Status'] = 'Active';
     if (cfg.statusDefault) values[cfg.statusDefault.col] = cfg.statusDefault.value;
     function saveCreate(){
@@ -1952,12 +2139,12 @@
           if (btn){ btn.disabled = false; btn.textContent = I18N.t('Save'); }
           return;
         }
-        // Rev.100 (Issam, voice, 2026-11-23) — mobile never hands the
-        // person back to the classic desktop register; every checklist,
-        // saved or backed out of, returns to its own card list (the PTW
-        // card list, or the Routine Checklists hub for the equipment
-        // checklists added in Rev.101).
-        window.location.href = RETURN_URL;
+        // Rev.115 — a normal type now returns to its own records list
+        // (where the just-saved entry will show up) rather than
+        // leaving the page via RETURN_URL. Permit-linked types (PTW
+        // card list) and the Routine Checklists hub are both still
+        // one tap away from there via the header's own link.
+        fetchTab(cfg.tabKey).then(function(data){ _tabData = data; _screen = 'list'; renderList(); });
       }).catch(function(){
         alert(I18N.t('Could not reach the server — check your connection and try again.'));
         if (btn){ btn.disabled = false; btn.textContent = I18N.t('Save'); }
@@ -1982,6 +2169,12 @@
   window.CHKM = {
     backStep: function(){
       if (_stepIdx === 0){
+        // Rev.115 — a normal type's form is only ever reached from its
+        // own records list now (via + New or Edit), so backing out of
+        // step 0 returns there instead of leaving the page. The two
+        // continue-mode types never show a list at all and keep their
+        // original behaviour unchanged.
+        if (isNormalType()){ _screen = 'list'; renderList(); return; }
         window.location.href = RETURN_URL;
         return;
       }
@@ -1993,6 +2186,18 @@
       var isLast = _stepIdx === cfg.steps.length - 1;
       if (isLast){ finishSave(); return; }
       _stepIdx++; renderStep();
+    },
+    newRecord: function(){ startNewRecord_(); },
+    openRecord: function(id){ _slipRecordId = id; _screen = 'slip'; renderSlip(); },
+    backToList: function(){ _screen = 'list'; renderList(); },
+    editRecord: function(){
+      var rec = getTypeRecords().find(function(r){ return String(r[cfg.idCol]) === String(_slipRecordId); });
+      if (!rec || !canEdit(rec)) return; // button shouldn't be visible otherwise, but don't trust the DOM alone
+      loadRecordIntoValues_(rec);
+      _editRecordId = rec[cfg.idCol];
+      _stepIdx = 0;
+      _screen = 'form';
+      renderStep();
     }
   };
 
@@ -2010,7 +2215,16 @@
   } else {
     IMS_AUTH.init({ onReady: function(session){
       if (!allowed(session)){ blockPage(); return; }
-      _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
+      // Rev.115 (Issam, voice, 2026-12-15) — BUG FIX: this used to call
+      // IMS_AUTH.getCurrentUserName(), a function that does not exist
+      // anywhere in auth.js, so _me silently stayed '' forever (the
+      // per-type cfg.autoCurrentUserFields auto-fill — e.g. HSE
+      // Violation's "Reported By" — never actually worked here). The
+      // onReady session object already carries everything needed, with
+      // no extra call required.
+      _me = (session && (session.name || session.username)) || '';
+      _meId = (session && session.userId) || '';
+      _meRole = (session && session.role) || '';
       var crossRefPromise = cfg.selectFromTab ? fetchTab(cfg.selectFromTab.tabKey) : Promise.resolve(null);
       // Rev.112 — permit auto-fill and roster-backed pickers need the
       // linked permit record and, for some types, the user/LOTO-auth
@@ -2058,39 +2272,55 @@
           if (TYPE === 'loto_continue' && !_values['Reinstatement Date / Time']){
             _values['Reinstatement Date / Time'] = toLocalDatetimeValue_(new Date());
           }
-        } else if (_permitRec && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline')){
-          // Rev.112 — permit auto-fill for the two create-mode types,
-          // mirroring loto-register.html's own wirePermitAutoFill_ and
-          // hot-work.html's own PTW-linked fill exactly (field-for-field,
-          // same source columns), only ever filling a currently-empty
-          // field so nothing the person already typed is clobbered.
-          if (TYPE === 'loto'){
-            if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
-            if (!_values['Department / Location']) _values['Department / Location'] = _permitRec['Area'] || _permitRec['Location'] || '';
-            if (!_values['Description of Work']) _values['Description of Work'] = _permitRec['Description of Work'] || '';
-            if (!_values['Performing Team / Contractor']) _values['Performing Team / Contractor'] = _permitRec['Contracting Company'] || '';
-          } else if (TYPE === 'hotwork'){
-            if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
-            if (!_values['Job Location']) _values['Job Location'] = _permitRec['Location'] || '';
-            if (!_values['Description of Work']) _values['Description of Work'] = _permitRec['Description of Work'] || '';
-          } else if (TYPE === 'scaffold'){
-            // Rev.114 (Issam, voice, 2026-12-03) — Date and Location of
-            // Scaffold should come from the permit automatically, same
-            // as every other permit-linked checklist's own Date/Location.
-            if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
-            if (!_values['Location of Scaffold']) _values['Location of Scaffold'] = _permitRec['Location'] || _permitRec['Area'] || '';
-          } else if (TYPE === 'crane'){
-            if (!_values['Date of Inspection']) _values['Date of Inspection'] = new Date().toISOString().slice(0,10);
-          } else if (TYPE === 'harness' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline'){
-            // These sheets carry no Location column of their own (the
-            // linked PTW Number/Permit Number is the only location
-            // reference), so only Date is auto-filled.
-            if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
-          }
+          renderStep();
+        } else {
+          // Rev.115 — normal (non-continue) types no longer jump
+          // straight into a blank form: they land on their own records
+          // list first. The permit auto-fill defaults these types used
+          // to get immediately now only apply once "+ New" is actually
+          // pressed (see startNewRecord_ / CHKM.newRecord), so the list
+          // screen itself never carries stale prefilled _values.
+          _screen = 'list';
+          renderList();
         }
-        renderStep();
       });
     }});
+  }
+
+  // Rev.115 — the permit/date auto-fill defaults a normal type used to
+  // get inline at boot, now applied fresh each time a blank record is
+  // actually started (moved out of the boot Promise so it can run again
+  // on every "+ New" click, not just once at page load).
+  function applyCreateDefaults_(){
+    if (!(_permitRec && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline'))) return;
+    // Rev.112 — permit auto-fill for the two create-mode types,
+    // mirroring loto-register.html's own wirePermitAutoFill_ and
+    // hot-work.html's own PTW-linked fill exactly (field-for-field,
+    // same source columns), only ever filling a currently-empty
+    // field so nothing the person already typed is clobbered.
+    if (TYPE === 'loto'){
+      if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
+      if (!_values['Department / Location']) _values['Department / Location'] = _permitRec['Area'] || _permitRec['Location'] || '';
+      if (!_values['Description of Work']) _values['Description of Work'] = _permitRec['Description of Work'] || '';
+      if (!_values['Performing Team / Contractor']) _values['Performing Team / Contractor'] = _permitRec['Contracting Company'] || '';
+    } else if (TYPE === 'hotwork'){
+      if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
+      if (!_values['Job Location']) _values['Job Location'] = _permitRec['Location'] || '';
+      if (!_values['Description of Work']) _values['Description of Work'] = _permitRec['Description of Work'] || '';
+    } else if (TYPE === 'scaffold'){
+      // Rev.114 (Issam, voice, 2026-12-03) — Date and Location of
+      // Scaffold should come from the permit automatically, same
+      // as every other permit-linked checklist's own Date/Location.
+      if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
+      if (!_values['Location of Scaffold']) _values['Location of Scaffold'] = _permitRec['Location'] || _permitRec['Area'] || '';
+    } else if (TYPE === 'crane'){
+      if (!_values['Date of Inspection']) _values['Date of Inspection'] = new Date().toISOString().slice(0,10);
+    } else if (TYPE === 'harness' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline'){
+      // These sheets carry no Location column of their own (the
+      // linked PTW Number/Permit Number is the only location
+      // reference), so only Date is auto-filled.
+      if (!_values['Date']) _values['Date'] = new Date().toISOString().slice(0,10);
+    }
   }
 })();
 </script>
