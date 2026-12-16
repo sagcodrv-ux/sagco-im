@@ -59,6 +59,15 @@
   .pm-mini-card{background:var(--pdw-bg3); border:1px solid var(--pdw-border); border-radius:10px; padding:12px; margin-bottom:12px}
   .pm-mini-title{font-size:12px; font-weight:700; color:var(--pdw-gold-lt); margin-bottom:8px}
   .pm-result-banner{text-align:center; padding:12px; border-radius:10px; font-weight:700; font-size:14px; margin-bottom:14px}
+  .pm-issue-live{text-align:center; padding:11px 14px; border-radius:10px; font-weight:700; font-size:13.5px; margin-bottom:14px;
+    background:rgba(240,104,92,.16); border:1px solid var(--pdw-red); color:var(--pdw-red)}
+  .pm-photo-row{display:flex; gap:10px; margin-top:4px}
+  .pm-photo-btn{flex:1; background:var(--pdw-bg3); border:1px solid var(--pdw-border); border-radius:10px; padding:10px; text-align:center;
+    font-size:12.5px; color:var(--pdw-text); cursor:pointer}
+  .pm-photo-thumb{position:relative; display:inline-block; margin-top:10px}
+  .pm-photo-thumb img{max-width:140px; max-height:140px; border-radius:10px; border:1px solid var(--pdw-border); display:block}
+  .pm-photo-remove{position:absolute; top:-8px; right:-8px; background:var(--pdw-red); color:#fff; border:none; border-radius:50%;
+    width:22px; height:22px; font-size:13px; line-height:22px; text-align:center; cursor:pointer; padding:0}
 </style>
 </head>
 <body>
@@ -431,7 +440,7 @@
       label: 'Fire Protection Systems Testing', tabKey: 'fire_protection_systems', idCol:'Inspection ID', idPrefix:'FPS-', idPad:4,
       returnTo: 'routine-checklist-mobile.html', returnLabel: 'Routine Checklists',
       steps: [
-        { title:'System Information', fields:['Date','System Type','Location / Zone','Test Type','Third-Party Company / Certificate No.'] },
+        { title:'System Information', fields:['Date','System Type','Location / Zone','Test Category','Test Type','Third-Party Company / Certificate No.'] },
         { title:'Checklist', fields:[] },
         { title:'Result', fields:['Inspected By','Remarks'] }
       ],
@@ -447,7 +456,10 @@
       ],
       segFields: {
         'System Type': ['Fire Alarm Panel / Detection','Sprinkler System','Fire Hose Reel','Special Suppression (FM200 / Foam / CO2)','Other'],
-        'Test Type': ['Weekly Functional Test','Monthly Test','Quarterly Test','Annual Third-Party Test']
+        'Test Category': ['Internal','Third Party']
+        // 'Test Type' is NOT listed here on purpose — Rev.117's
+        // TEST_CATEGORY_CFG renders it dynamically, based on the Test
+        // Category choice just above, overriding this plain lookup.
       },
       textareaFields: ['Remarks'],
       optionalFields: [],
@@ -723,6 +735,21 @@
     'Edit': 'تعديل',
     'Back to records': 'العودة إلى السجلات',
     'No records yet — tap "+ New" to log the first one.': 'لا توجد سجلات بعد — اضغط "+ جديد" لتسجيل أول سجل.',
+    'Issue found': 'تم العثور على مشكلة',
+    'item failed': 'بند فاشل',
+    'items failed': 'بنود فاشلة',
+    'Internal': 'داخلي',
+    'Third Party': 'طرف ثالث',
+    'Test Category': 'فئة الاختبار',
+    'Weekly Test': 'اختبار أسبوعي',
+    'Monthly Test': 'اختبار شهري',
+    'Six-Monthly Test': 'اختبار نصف سنوي',
+    'Annual Test': 'اختبار سنوي',
+    'Six-Monthly Third-Party Test': 'اختبار نصف سنوي بواسطة طرف ثالث',
+    'Add Photo (optional)': 'إضافة صورة (اختياري)',
+    'Take Photo': 'التقاط صورة',
+    'Choose from Gallery': 'اختيار من المعرض',
+    'Remove Photo': 'إزالة الصورة',
     // Rev.116 (routine-checklist round) — search box + Save-and-Escalate chrome
     'Search records…': 'ابحث في السجلات…',
     'No records match your search.': 'لا توجد سجلات مطابقة لبحثك.',
@@ -1151,6 +1178,25 @@
   // desktop's own Inspected By fix exactly (no permit involved here,
   // unlike SAFETY_OFFICER_LOCKED_FIELDS below, which is for the
   // permit-linked types and fills from the permit's Safety Officer).
+  // TEST_CATEGORY_CFG — Rev.117 (Issam, voice, 2026-12-16): fire
+  // protection systems testing only. A Test Category choice
+  // (Internal/Third Party) gates which Test Type options are valid and
+  // whether the Third-Party Company field even shows. Internal covers
+  // weekly/monthly/quarterly/six-monthly/annual, all done in-house, no
+  // company name needed. Third Party is six-monthly or annual only, and
+  // shows the company field — but even then it stays optional (no
+  // certificate number requirement), per Issam's own simplification.
+  var TEST_CATEGORY_CFG = {
+    fireprotection: {
+      categoryField: 'Test Category',
+      testTypeField: 'Test Type',
+      companyField: 'Third-Party Company / Certificate No.',
+      options: {
+        'Internal': ['Weekly Test','Monthly Test','Quarterly Test','Six-Monthly Test','Annual Test'],
+        'Third Party': ['Six-Monthly Third-Party Test','Annual Third-Party Test']
+      }
+    }
+  };
   var ME_LOCKED_FIELDS = {
     fireprotection: ['Inspected By'],
     eyewashshower: ['Tested By'],
@@ -1202,6 +1248,32 @@
       });
     }
     return false;
+  }
+  // liveIssueInfo_() — Rev.117 (Issam, voice, 2026-12-16): a generic,
+  // engine-wide "issue found" check used only to drive the live banner
+  // below. Deliberately separate from issueFound_() above, which stays
+  // scoped to the 5 correctiveAction/quantityResult types that gate
+  // "Save and Escalate to Action" — that save-button behavior is
+  // unchanged here. This one also covers cfg.autoResult types (the 10
+  // permit-linked checklists), so the same banner concept applies
+  // everywhere the engine already computes a pass/fail from Yes/No
+  // items, matching Issam's "all checklists that have the same engine
+  // should be applied same."
+  function liveIssueInfo_(){
+    var items = (cfg.autoResult || cfg.correctiveAction) ? (cfg.items || []) : null;
+    if (items){
+      var failCount = items.filter(function(f){ return _values[f] === 'No'; }).length;
+      return { found: failCount > 0, count: failCount };
+    }
+    if (cfg.quantityResult){
+      var badCount = (cfg.quantityItems||[]).filter(function(def){
+        var raw = _values['qty_'+def.id];
+        var qty = raw !== '' && raw != null ? Number(raw) : null;
+        return qty === null || isNaN(qty) || qty < def.minNum;
+      }).length;
+      return { found: badCount > 0, count: badCount };
+    }
+    return { found:false, count:0 };
   }
   var _stepIdx = 0;
   var _values = {};
@@ -1444,6 +1516,20 @@
   }
   function fieldHtml(f){
     var v = _values[f] || '';
+    // Rev.117 — fire protection's Test Type options depend on the Test
+    // Category choice (Internal vs Third Party) just picked above;
+    // this overrides the plain static cfg.segFields[f] lookup below.
+    var tcCfg = TEST_CATEGORY_CFG[TYPE];
+    if (tcCfg && f === tcCfg.testTypeField){
+      var catVal = _values[tcCfg.categoryField] || 'Internal';
+      var dynOpts = tcCfg.options[catVal] || tcCfg.options['Internal'];
+      return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><div class="pm-seg" data-segfield="' + esc(f) + '">'
+        + dynOpts.map(function(o){
+            var cls = segClass_(o);
+            return '<button type="button" data-val="'+esc(o)+'" class="'+(v===o?cls:'')+'">'+esc(I18N.t(o))+'</button>';
+          }).join('')
+        + '</div></div>';
+    }
     if (cfg.segFields[f]){
       var opts = cfg.segFields[f];
       return '<div class="pm-field"><label>' + labelHtml_(f) + '</label><div class="pm-seg" data-segfield="' + esc(f) + '">'
@@ -1704,6 +1790,28 @@
   // renderStep() on every keystroke would lose focus/cursor mid-type,
   // so this only patches the button's own text node.
   function updateSaveButtonLive_(){
+    // Rev.117 — refresh the live "Issue found" banner in place (no full
+    // re-render, same reasoning as the save-button update below: a
+    // full renderStep() would drop focus/cursor out of whatever text
+    // field the user is still typing in).
+    var liveIssue = liveIssueInfo_();
+    var bannerEl = document.querySelector('.pm-issue-live');
+    if (liveIssue.found){
+      var bannerHtml = '⚠ ' + esc(I18N.t('Issue found')) + ' — ' + liveIssue.count + ' '
+        + esc(I18N.t(liveIssue.count === 1 ? 'item failed' : 'items failed'));
+      if (bannerEl){ bannerEl.innerHTML = bannerHtml; }
+      else {
+        var secTitle = document.querySelector('.pm-sec-title');
+        if (secTitle){
+          var div = document.createElement('div');
+          div.className = 'pm-issue-live';
+          div.innerHTML = bannerHtml;
+          secTitle.insertAdjacentElement('afterend', div);
+        }
+      }
+    } else if (bannerEl){
+      bannerEl.remove();
+    }
     if (!isLastStep() || !ESCALATE_CFG[TYPE]) return;
     var btn = document.querySelector('.pm-step-nav .pm-btn-next');
     if (!btn) return;
@@ -1713,6 +1821,11 @@
     container.querySelectorAll('[data-field]').forEach(function(el){
       el.addEventListener('input', function(){ _values[el.getAttribute('data-field')] = el.value; });
     });
+    // Rev.118 — the two optional photo-attach inputs (camera / gallery).
+    var photoCamEl = container.querySelector('#pm-photo-cam');
+    if (photoCamEl) photoCamEl.addEventListener('change', function(){ handlePhotoFile_(this.files && this.files[0]); });
+    var photoGalEl = container.querySelector('#pm-photo-gal');
+    if (photoGalEl) photoGalEl.addEventListener('change', function(){ handlePhotoFile_(this.files && this.files[0]); });
     container.querySelectorAll('[data-qty]').forEach(function(el){
       el.addEventListener('input', function(){ _values['qty_' + el.getAttribute('data-qty')] = el.value; updateSaveButtonLive_(); });
     });
@@ -1721,6 +1834,19 @@
       segEl.querySelectorAll('button').forEach(function(btn){
         btn.onclick = function(){
           _values[f] = btn.getAttribute('data-val');
+          // Rev.117 (Issam, voice, 2026-12-16) — Test Category
+          // (Internal/Third Party) changes which Test Type options are
+          // valid and whether the Third-Party Company field even shows,
+          // so it needs a full step re-render, not the in-place update
+          // every other seg field gets. Clear a Test Type pick that no
+          // longer fits the new category.
+          var tcCfg = TEST_CATEGORY_CFG[TYPE];
+          if (tcCfg && f === tcCfg.categoryField){
+            var validOpts = tcCfg.options[_values[f]] || [];
+            if (validOpts.indexOf(_values[tcCfg.testTypeField]) === -1) _values[tcCfg.testTypeField] = '';
+            renderStep();
+            return;
+          }
           segEl.querySelectorAll('button').forEach(function(b){ b.className = ''; });
           btn.className = segClass_(btn.getAttribute('data-val'));
           updateSaveButtonLive_();
@@ -1805,6 +1931,20 @@
     _values = {};
     Object.keys(rec).forEach(function(h){ if (rec[h] !== undefined && rec[h] !== '') _values[h] = rec[h]; });
     unpackQuantityItems_(rec);
+    // Rev.117 — backfill Test Category for a fireprotection record saved
+    // before this field existed, inferring it from the old Test Type
+    // wording so editing an old "Annual Third-Party Test" record still
+    // shows Third Party (and the company field) rather than defaulting
+    // to Internal and hiding a value that's actually there.
+    var tcCfg = TEST_CATEGORY_CFG[TYPE];
+    if (tcCfg && !_values[tcCfg.categoryField]){
+      _values[tcCfg.categoryField] = /third[\s-]?party/i.test(_values[tcCfg.testTypeField] || '') ? 'Third Party' : 'Internal';
+    }
+    // Rev.118 — mirror the saved 'Photo Evidence' column into the
+    // internal _photoDataUrl key photoBlockHtml()/handlePhotoFile_()
+    // read and write, so editing a record that already has a photo
+    // shows its thumbnail instead of looking like it has none.
+    if (_values['Photo Evidence']) _values['_photoDataUrl'] = _values['Photo Evidence'];
   }
   function recMatchesSearch_(rec, needle){
     if (!needle) return true;
@@ -1861,6 +2001,14 @@
       if (val === undefined || val === null || val === '') return '';
       return '<div class="pm-field" style="margin-bottom:12px"><label>' + esc(I18N.t(label)) + '</label><div style="font-size:14px">' + esc(val) + '</div></div>';
     }).join('');
+    // Rev.118 — the optional photo isn't part of any step's named
+    // fields (it's injected into the form by photoBlockHtml()), so it
+    // needs its own row here too, or a saved photo would be invisible
+    // on the read-only slip.
+    var photoRowHtml = rec['Photo Evidence']
+      ? '<div class="pm-field" style="margin-bottom:12px"><label>' + esc(I18N.t('Photo Evidence')) + '</label>'
+        + '<div class="pm-photo-thumb"><img src="' + rec['Photo Evidence'] + '"></div></div>'
+      : '';
     var st = statusFieldFor_(rec);
     var editBtn = canEdit(rec)
       ? '<button type="button" class="pm-btn-next" style="flex:1" onclick="CHKM.editRecord()">' + esc(I18N.t('Edit')) + '</button>'
@@ -1870,6 +2018,7 @@
       + '<div class="pm-sec-title">' + esc(rec[cfg.idCol]) + '</div>'
       + (st ? '<div class="pm-result-banner" style="background:var(--pdw-bg2);color:var(--pdw-gold-lt)">' + esc(I18N.t(st.value||'')) + '</div>' : '')
       + rowsHtml
+      + photoRowHtml
       + '<div class="pm-step-nav">' + editBtn + '</div>';
     I18N.mountToggle(document.getElementById('pm-lang-toggle'));
   }
@@ -1901,10 +2050,65 @@
     for (var i=0;i<cfg.steps.length;i++) html += '<div class="pm-dot' + (i===_stepIdx?' pm-active':'') + '"></div>';
     return html + '</div>';
   }
+  // Rev.118 (Issam, voice, 2026-12-16) — true for the 7 "routine
+  // checklist" types reachable from routine-checklist-mobile.html's
+  // hub (fireprotection, eyewashshower, machinesafeguard,
+  // compressedgas, forklift, firstaidkit, violation), the same group
+  // the prior round's search/date/location/escalate changes applied
+  // to. Identified by cfg.returnTo rather than a hardcoded type list,
+  // so a routine checklist added later picks this up automatically too.
+  function isRoutineType_(){ return cfg.returnTo === 'routine-checklist-mobile.html'; }
+  // photoBlockHtml() — optional photo evidence, added to the Result
+  // step's own fields (never required — only Remarks becomes required
+  // when an issue is found; the photo stays optional either way).
+  // Compressed client-side to a small JPEG data URL before it's ever
+  // stored in _values, so a phone photo of several MB doesn't blow
+  // past Google Sheets' ~50,000-character per-cell limit (see
+  // ensurePhotoEvidenceColumn() in the .gs file for the column itself).
+  function photoBlockHtml(){
+    var existing = _values['_photoDataUrl'] || '';
+    var thumbHtml = existing
+      ? '<div class="pm-photo-thumb"><img src="' + existing + '"><button type="button" class="pm-photo-remove" onclick="CHKM.removePhoto()">×</button></div>'
+      : '';
+    return '<div class="pm-field">'
+      + '<label>' + esc(I18N.t('Add Photo (optional)')) + '</label>'
+      + '<input type="file" accept="image/*" capture="environment" id="pm-photo-cam" style="display:none">'
+      + '<input type="file" accept="image/*" id="pm-photo-gal" style="display:none">'
+      + '<div class="pm-photo-row">'
+        + '<div class="pm-photo-btn" onclick="document.getElementById(\'pm-photo-cam\').click()">📷 ' + esc(I18N.t('Take Photo')) + '</div>'
+        + '<div class="pm-photo-btn" onclick="document.getElementById(\'pm-photo-gal\').click()">🖼 ' + esc(I18N.t('Choose from Gallery')) + '</div>'
+      + '</div>'
+      + thumbHtml
+      + '</div>';
+  }
+  // Shrinks a picked photo to a small JPEG data URL (max 640px on the
+  // long edge, quality 0.55 — comfortably under the sheet cell limit
+  // for a typical phone photo) before it's stored, then re-renders the
+  // step so the thumbnail/remove button appear.
+  function handlePhotoFile_(file){
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function(e){
+      var img = new Image();
+      img.onload = function(){
+        var maxDim = 640;
+        var scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        var w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
+        var canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        _values['_photoDataUrl'] = canvas.toDataURL('image/jpeg', 0.55);
+        renderStep();
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
   function renderStep(){
     var step = cfg.steps[_stepIdx];
     var isLast = isLastStep();
-    var bodyHtml = step.isolationGrid ? isolationGridHtml() : step.quantityGrid ? quantityGridHtml() : step.fields.map(fieldHtml).join('');
+    var bodyHtml = step.isolationGrid ? isolationGridHtml() : step.quantityGrid ? quantityGridHtml() : step.fields.filter(fieldVisible_).map(fieldHtml).join('');
+    if (isLast && isRoutineType_()) bodyHtml += photoBlockHtml();
     var noteHtml = (_stepIdx===0 && cfg.note) ? '<div style="font-size:11px;color:var(--pdw-text-muted);margin-bottom:14px">' + esc(I18N.t(cfg.note)) + '</div>' : '';
     // Arrow direction flips with reading direction — pointing toward
     // the start of the step list in both languages.
@@ -1919,10 +2123,20 @@
     var saveBtnHtml = escalateOnly
       ? '<button type="button" class="pm-btn-next" onclick="CHKM.nextStep()">' + esc(I18N.t('Save and Escalate to Action')) + '</button>'
       : '<button type="button" class="pm-btn-next" onclick="CHKM.nextStep()">' + (isLast ? esc(I18N.t('Save')) : esc(I18N.t('Next')) + ' ' + fwdArrow) + '</button>';
+    // Rev.117 (Issam, voice, 2026-12-16) — live "Issue found" banner,
+    // engine-wide: shown on every step once any item is answered No,
+    // clears the moment every No is changed back. Purely informational
+    // (the actual save-blocking/escalate behavior is unchanged above).
+    var liveIssue = liveIssueInfo_();
+    var issueBannerHtml = liveIssue.found
+      ? '<div class="pm-issue-live">⚠ ' + esc(I18N.t('Issue found')) + ' — ' + liveIssue.count + ' '
+        + esc(I18N.t(liveIssue.count === 1 ? 'item failed' : 'items failed')) + '</div>'
+      : '';
     root.innerHTML = header()
       + '<button type="button" class="pm-back" onclick="CHKM.backStep()">' + backArrow + ' ' + esc(I18N.t(_stepIdx===0 ? 'Cancel' : 'Back')) + '</button>'
       + dots()
       + '<div class="pm-sec-title">' + esc(I18N.t(step.title)) + '</div>'
+      + issueBannerHtml
       + noteHtml
       + bodyHtml
       + '<div class="pm-err" id="pm-err"></div>'
@@ -1953,10 +2167,23 @@
   // A No or N/A answer counts as filled, same as Yes — it's still an
   // answer. Target Close Date has been removed outright (the permit's
   // own 12-hour expiry already covers that).
+  // Rev.117 — a field hidden by TEST_CATEGORY_CFG (the Third-Party
+  // Company field, when Test Category is Internal) is skipped entirely
+  // — not rendered, not counted as missing.
+  function fieldVisible_(f){
+    var tcCfg = TEST_CATEGORY_CFG[TYPE];
+    if (tcCfg && f === tcCfg.companyField) return (_values[tcCfg.categoryField] || 'Internal') === 'Third Party';
+    return true;
+  }
   function isOptionalField(f){
     if (f === 'Comment') return true;
     if (f === 'Failed Harness Tag(s) / Notes') return true;
     if (/^Remarks\b/.test(f)) return true;
+    // Rev.117 — the Third-Party Company field stays optional even when
+    // Test Category is Third Party and the field is shown: no
+    // certificate-number requirement, per Issam's own simplification.
+    var tcCfg = TEST_CATEGORY_CFG[TYPE];
+    if (tcCfg && f === tcCfg.companyField) return true;
     if (cfg && cfg.optionalFields && cfg.optionalFields.indexOf(f) > -1) return true;
     return false;
   }
@@ -1967,7 +2194,7 @@
     // conditional/strict rule exactly, not the blanket "every field
     // required" rule the create-stage checklists use.
     if (cfg.mode === 'continue') return [];
-    return (step.fields||[]).filter(function(f){
+    return (step.fields||[]).filter(fieldVisible_).filter(function(f){
       if (isOptionalField(f)) return false;
       return !String(_values[f]||'').trim();
     });
@@ -2252,6 +2479,9 @@
       // leaked them in.
       delete editValues['Created By ID']; delete editValues['Created By'];
       delete editValues['Record Status']; delete editValues[cfg.idCol];
+      // Rev.118 — _photoDataUrl is the internal key the photo UI reads
+      // and writes; the real sheet column is 'Photo Evidence'.
+      if (editValues['_photoDataUrl'] !== undefined){ editValues['Photo Evidence'] = editValues['_photoDataUrl']; delete editValues['_photoDataUrl']; }
       var editId = _editRecordId;
       postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: editId}, editValues).then(function(res){
         if (res && res.status === 'error'){
@@ -2274,6 +2504,8 @@
       : nextSequentialId(tabData, cfg.idCol, cfg.idPrefix, cfg.idPad);
     var values = {};
     Object.keys(_values).forEach(function(k){ values[k] = _values[k]; });
+    // Rev.118 — same remap as the edit path above.
+    if (values['_photoDataUrl'] !== undefined){ values['Photo Evidence'] = values['_photoDataUrl']; delete values['_photoDataUrl']; }
     values[cfg.idCol] = newId;
     if (PERMIT_ID) values[cfg.permitField] = PERMIT_ID;
     if (LOTO_ID_PARAM && TYPE === 'cs') values['LOTO Reference'] = LOTO_ID_PARAM;
@@ -2364,7 +2596,8 @@
       _stepIdx = 0;
       _screen = 'form';
       renderStep();
-    }
+    },
+    removePhoto: function(){ delete _values['_photoDataUrl']; renderStep(); }
   };
 
   function allowed(s){ return !!s; }

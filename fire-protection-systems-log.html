@@ -160,12 +160,23 @@ table.fp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     "No Visible Leaks, Corrosion or Physical Damage"
   ];
   var PASS = "Satisfactory", FAIL = "Unsatisfactory";
-  var FIELDS = ["Inspection ID","Date","System Type","Location / Zone","Test Type","Third-Party Company / Certificate No."]
+  var FIELDS = ["Inspection ID","Date","System Type","Location / Zone","Test Category","Test Type","Third-Party Company / Certificate No."]
     .concat(ITEMS)
     .concat(["Overall Result","Corrective Action Required","Corrective Action Details","Target Close Date","Inspected By","Remarks","Status"]);
+  // Rev.118 (Issam, voice, 2026-12-16) — Test Category (Internal/Third
+  // Party) gates which Test Type options are valid, mirroring
+  // checklist-mobile.html's own TEST_CATEGORY_CFG exactly so a record
+  // saved from either page uses the same wording. Internal is
+  // weekly/monthly/quarterly/six-monthly/annual, done in-house; Third
+  // Party is six-monthly or annual only, and shows the company field
+  // (kept optional either way — no certificate-number requirement).
+  var TEST_CATEGORY_OPTIONS = {
+    'Internal': ['Weekly Test','Monthly Test','Quarterly Test','Six-Monthly Test','Annual Test'],
+    'Third Party': ['Six-Monthly Third-Party Test','Annual Third-Party Test']
+  };
   var SELECT_FIELDS = {
     "System Type": ["Fire Alarm Panel / Detection","Sprinkler System","Fire Hose Reel","Special Suppression (FM200 / Foam / CO2)","Other"],
-    "Test Type": ["Weekly Functional Test","Monthly Test","Quarterly Test","Annual Third-Party Test"],
+    "Test Category": ["Internal","Third Party"],
     "Corrective Action Required": ["Yes","No"],
     "Status": ["Open","Closed"]
   };
@@ -299,19 +310,48 @@ table.fp-tbl{width:100%;border-collapse:collapse;font-size:11px}
 
   function showModal(title, initialValues, onSubmit){
     var root = document.getElementById('fp-modal-root');
-    var headerFields = ["Inspection ID","Date","System Type","Location / Zone","Test Type","Third-Party Company / Certificate No."];
+    var headerFields = ["Inspection ID","Date","System Type","Location / Zone","Test Category","Test Type","Third-Party Company / Certificate No."];
     var tailFields = ["Overall Result","Corrective Action Required","Corrective Action Details","Target Close Date","Inspected By","Remarks","Status"];
     var fullWidthFields = {"Corrective Action Details":1, "Remarks":1};
+
+    // Rev.118 — backfill Test Category for a record saved before this
+    // field existed, same inference checklist-mobile.html uses, so
+    // editing an old "Annual Third-Party Test" entry still shows Third
+    // Party rather than defaulting to Internal.
+    var _testCategory = (initialValues && initialValues['Test Category']) || '';
+    if (!_testCategory){
+      _testCategory = /third[\s-]?party/i.test((initialValues && initialValues['Test Type']) || '') ? 'Third Party' : 'Internal';
+    }
 
     function fieldHtml(f){
       var v = (initialValues && initialValues[f] !== undefined) ? initialValues[f] : '';
       var vEscV = vEsc(v);
       var cls = 'fp-field' + (fullWidthFields[f] ? ' full' : '');
-      if (SELECT_FIELDS[f]){
-        var opts = '<option value=""></option>' + SELECT_FIELDS[f].map(function(o){
+      // Rev.118 — Test Type's options depend on the Test Category
+      // field right above it (Internal: weekly/monthly/quarterly/
+      // six-monthly/annual; Third Party: six-monthly/annual only).
+      // Rebuilt live by onTestCategoryChange() below on every change.
+      if (f === 'Test Type'){
+        var ttOpts = TEST_CATEGORY_OPTIONS[_testCategory || 'Internal'] || TEST_CATEGORY_OPTIONS['Internal'];
+        var ttOptsHtml = '<option value=""></option>' + ttOpts.map(function(o){
           return '<option value="'+vEsc(o)+'"'+(o===v?' selected':'')+'>'+o+'</option>';
         }).join('');
-        return '<div class="'+cls+'"><label>'+f+'</label><select data-field="'+f+'">'+opts+'</select></div>';
+        return '<div class="'+cls+'" id="fp-fld-TestType"><label>'+f+'</label><select data-field="'+f+'" id="fp-input-TestType">'+ttOptsHtml+'</select></div>';
+      }
+      // Rev.118 — only shown (and even then, stays optional — no
+      // certificate-number requirement) when Test Category is Third
+      // Party; hidden entirely for Internal.
+      if (f === 'Third-Party Company / Certificate No.'){
+        var hideStyle = (_testCategory === 'Third Party') ? '' : ' style="display:none"';
+        return '<div class="'+cls+'" id="fp-fld-ThirdPartyCo"'+hideStyle+'><label>'+f+'</label><input type="text" data-field="'+f+'" value="'+vEscV+'"></div>';
+      }
+      if (SELECT_FIELDS[f]){
+        var selVal = (f === 'Test Category') ? _testCategory : v;
+        var opts = '<option value=""></option>' + SELECT_FIELDS[f].map(function(o){
+          return '<option value="'+vEsc(o)+'"'+(o===selVal?' selected':'')+'>'+o+'</option>';
+        }).join('');
+        var extraAttrs = (f === 'Test Category') ? ' id="fp-input-TestCategory" onchange="window.__fpOnTestCategoryChange()"' : '';
+        return '<div class="'+cls+'"><label>'+f+'</label><select data-field="'+f+'"'+extraAttrs+'>'+opts+'</select></div>';
       }
       if (fullWidthFields[f]){
         return '<div class="'+cls+'"><label>'+f+'</label><textarea data-field="'+f+'">'+String(v).replace(/</g,'&lt;')+'</textarea></div>';
@@ -334,6 +374,25 @@ table.fp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       var inputType = fLower.indexOf('date') > -1 ? 'date' : 'text';
       return '<div class="'+cls+'"><label>'+f+'</label><input type="'+inputType+'" data-field="'+f+'" value="'+vEscV+'"></div>';
     }
+
+    // Rev.118 — live Test Category change: rebuild Test Type's options
+    // (clearing a pick that no longer fits) and toggle the Third-Party
+    // Company field's visibility, without closing/reopening the modal.
+    window.__fpOnTestCategoryChange = function(){
+      var sel = document.getElementById('fp-input-TestCategory');
+      _testCategory = sel ? sel.value : '';
+      var ttOpts = TEST_CATEGORY_OPTIONS[_testCategory || 'Internal'] || TEST_CATEGORY_OPTIONS['Internal'];
+      var ttSel = document.getElementById('fp-input-TestType');
+      if (ttSel){
+        var curVal = ttSel.value;
+        var stillValid = ttOpts.indexOf(curVal) > -1;
+        ttSel.innerHTML = '<option value=""></option>' + ttOpts.map(function(o){
+          return '<option value="'+vEsc(o)+'"'+(stillValid && o===curVal?' selected':'')+'>'+o+'</option>';
+        }).join('');
+      }
+      var coField = document.getElementById('fp-fld-ThirdPartyCo');
+      if (coField) coField.style.display = (_testCategory === 'Third Party') ? '' : 'none';
+    };
 
     // Rev.39 (Issam, voice, 2026-11-15) — aligned to the same
     // shaded-section / 2-column form layout the rest of this project's
