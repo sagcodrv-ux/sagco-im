@@ -209,7 +209,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Using/drinking bottles from production line/finish good',
       'Mixing bottles at production lines',
       'Fix wrong tag on the pallet'
-    ]
+    ],
+    // Rev.119 (Issam, voice, 2026-12-16) — "Other" as its own
+    // Violation Category, distinct from Reason's existing free-type
+    // picker. Picking it reveals a required "Other (explain)" field
+    // (viw-other-explain below) describing what the category actually
+    // is — no preset Reason list of its own, so Reason just offers
+    // "Type new reason".
+    'Other': []
   };
   /* Escalation by offense number within a category (1st..5th+), same
      progression table as the reference sheet. */
@@ -535,7 +542,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + '<h3>' + (isEdit?'Edit':'New') + ' HSE Violation — ' + vEsc(ref) + '</h3>'
       + '<div class="viw-hdr-grid">'
         + '<div><label>Date</label><input type="date" id="viw-date" value="' + vEsc(r['Date']||new Date().toISOString().slice(0,10)) + '"></div>'
-        + '<div><label>Time</label><input type="time" id="viw-time" value="' + vEsc(r['Time']||'') + '"></div>'
+        // Rev.119 (Issam, voice, 2026-12-16) — defaults to the current
+        // time for a brand-new record only; an existing record's own
+        // Time is never overwritten on edit.
+        + '<div><label>Time</label><input type="time" id="viw-time" value="' + vEsc(r['Time'] || (isEdit ? '' : (function(){ var d=new Date(); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); })())) + '"></div>'
         // Rev.32 (Issam, voice, 2026-11-12) — Reported By is no
         // longer typed. For a new record it's the logged-in user,
         // filled in automatically; for an existing one it stays as
@@ -566,6 +576,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + pickerFieldHtml('viw-reason-select', 'viw-reason-new', 'Reason',
             reasonChoicesForCategory(r['Violation Category']||'High Risk'),
             r['Reason']==='Other' ? (r['Reason Other']||'') : (r['Reason']||''), 'Type new reason')
+      + '</div>'
+      // Rev.119 — shown only when Violation Category is "Other";
+      // onCategoryChange() toggles this on category change.
+      + '<div class="viw-field" id="viw-other-explain-wrap" style="display:' + ((r['Violation Category']||'')==='Other' ? 'block' : 'none') + '">'
+        + '<label>Other (explain)</label><textarea id="viw-other-explain">' + vEsc(r['Violation Category Other']||'') + '</textarea>'
       + '</div>'
       + '<div id="viw-hist-box"></div>'
       + '<div class="viw-field"><label>Description of Incident</label><textarea id="viw-description">' + vEsc(r['Description']||'') + '</textarea></div>'
@@ -687,6 +702,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     wrap.outerHTML = pickerFieldHtml('viw-reason-select', 'viw-reason-new', 'Reason', reasonChoicesForCategory(category), '', 'Type new reason');
     document.getElementById('viw-reason-select').addEventListener('change', updateHistBoxGlobal_);
     updateHistBoxGlobal_();
+    // Rev.119 — show/hide the "Other (explain)" field with the
+    // category pick; clear it when navigating away from "Other" so a
+    // stale explanation never ships under a different category.
+    var otherWrap = document.getElementById('viw-other-explain-wrap');
+    if (otherWrap){
+      if (category === 'Other'){
+        otherWrap.style.display = 'block';
+      } else {
+        otherWrap.style.display = 'none';
+        var otherEl = document.getElementById('viw-other-explain');
+        if (otherEl) otherEl.value = '';
+      }
+    }
   }
   var updateHistBoxGlobal_ = function(){}; // replaced per-modal inside buildModal below
 
@@ -836,6 +864,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Photo File ID': document.getElementById('viw-photo-fileid').value,
       'Photo': document.getElementById('viw-photo-url').value ? 'Yes' : 'No',
       'Violation Category': document.getElementById('viw-category').value,
+      'Violation Category Other': (document.getElementById('viw-category').value === 'Other' && document.getElementById('viw-other-explain')) ? document.getElementById('viw-other-explain').value.trim() : '',
       'Reason': pickerValue('viw-reason-select', 'viw-reason-new'),
       'Reason Other': '',
       'Description': document.getElementById('viw-description').value.trim(),
@@ -847,6 +876,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Remarks': document.getElementById('viw-remarks').value.trim()
     };
     if (!values['Employee Name']){ alert('Employee Name is required.'); reenable(); return; }
+    // Rev.119 — "Other" category needs its explanation before saving.
+    if (values['Violation Category'] === 'Other' && !values['Violation Category Other']){
+      alert('Please explain what "Other" means for this violation before saving.'); reenable(); return;
+    }
     if (isEdit){
       postJSON('update', {tab: VIOLATION.tabKey, idCol: VIOLATION.idCol, id: ref}, values).then(function(res){
         if (res && res.status==='error'){ alert('Save failed: '+(res.message||'unknown error')); reenable(); return; }

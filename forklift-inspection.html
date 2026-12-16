@@ -205,6 +205,20 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // Inspection's own Print Inspection Checklist.
       hasPrintFI: true,
       displayCols: ['Inspection ID','Month','Equipment ID','Operator Name','Tag Status','Final Status','Status'],
+      // Rev.119 (Issam, voice, 2026-12-16) — "all fields related to
+      // corrective action, that one should not be there... whatever
+      // after the checklist, directly we will have save and escalate,
+      // and that's all": Corrective Action Required (Y/N), Proposed
+      // Corrective Action, Responsible Person and Target Close Date
+      // are gone entirely. Tag Status / Final Status / Status are no
+      // longer picked by the inspector either — computeForkliftResult_()
+      // below derives all three straight from the 13-item checklist
+      // (same Ok/No scan every other migrated checklist uses), so they
+      // come out of selectFields/fields and are set in code at save
+      // time instead. Escalation is automatic on save when any item
+      // fails — see openAdd/openEdit below — not a separate manual
+      // toolbar step; hasEscalate below now only gates showing "already
+      // escalated" state, never a clickable manual trigger.
       fields: [
         'Inspection ID','Month','Manufacturer','Model','Equipment ID','Operator Name',
         // The 13-item checklist, in the source form's own order —
@@ -227,9 +241,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         // whole inspection (the source form has a single Remarks
         // column per row, not a separate block per item, so this
         // stays one field rather than 13 near-empty ones).
-        'Tag Status','Corrective Action Required (Y/N)','Proposed Corrective Action',
-        'Responsible Person','Target Close Date',
-        'Inspected By','Reviewed By','Final Status','Status','Remarks','Action Reference'
+        'Inspected By','Reviewed By','Remarks'
       ],
       selectFields: {
         'Fork — Unloading Device (Ok/No)': OKNO,
@@ -244,14 +256,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         'Inspection & Fit — 3rd Party Certification (Ok/No)': OKNO,
         'Operator/Driver Competency (Ok/No)': OKNO,
         'Fire Extinguisher (Ok/No)': OKNO,
-        'Others — Steering, Gauges, Seat Belt, Fluids (Ok/No)': OKNO,
-        'Tag Status': ['Green — Safe to Operate','Red — Unsafe, Do Not Operate'],
-        'Corrective Action Required (Y/N)': YESNO,
-        'Final Status': ['Pass','Fail'],
-        'Status': ['Open','Closed']
+        'Others — Steering, Gauges, Seat Belt, Fluids (Ok/No)': OKNO
       },
       textareaFields: [
-        'Proposed Corrective Action','Remarks'
+        'Remarks'
       ],
       // Suggest Equipment ID from past inspections, so repeat monthly
       // inspections of the same forklift are easy to log consistently.
@@ -355,7 +363,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function buildForkliftPrintHtml(rec){
     var printedAt = new Date().toLocaleString();
     var inspectionId = rec['Inspection ID'] || '';
-    var carRequired = pfYes(rec['Corrective Action Required (Y/N)']);
+    // Rev.119 — Corrective Action Required (Y/N) no longer exists;
+    // Final Status (Fail) is the equivalent now.
+    var failedFL = String(rec['Final Status']||'').trim().toLowerCase() === 'fail';
     var tagStatus = String(rec['Tag Status']||'').trim();
     var tagIsRed = /red/i.test(tagStatus);
 
@@ -430,12 +440,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + '</div>'
       + (tagStatus ? '<div class="pf-tag '+(tagIsRed?'pf-tag-red':'pf-tag-grn')+'">'+pfEsc(tagStatus)+'</div>' : '')
 
-      + (carRequired ?
-          '<div class="pf-field" style="margin-top:6px"><span class="pf-label">Proposed corrective action:</span><span class="pf-value">'+pfEsc(rec['Proposed Corrective Action'])+'</span></div>'
-          + '<div class="pf-grid3">'
-            + pfField('Responsible Person', rec['Responsible Person'])
-            + pfField('Target Close Date', rec['Target Close Date'])
-            + pfField('Action Reference', rec['Action Reference'])
+      + (failedFL ?
+          '<div class="pf-grid3">'
+            + pfField('Action Reference', rec['Action Reference'] || '— pending —')
           + '</div>'
         : '')
 
@@ -468,12 +475,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       toolbarHtml += '<button class="fi-btn" id="fi-tb-print-'+tKeyName+'"'+disabledAttr+' onclick="FI.printInspection(FI.getSelected(\''+tKeyName+'\'))">🖨️ Print Inspection Checklist</button>';
     }
     if (cfg.hasEscalate){
-      var carVal = String(getFieldOfSelected(tKeyName, 'Corrective Action Required (Y/N)')||'').trim().toLowerCase();
+      // Rev.119 — escalation is automatic on save now (see openAdd/
+      // openEdit above), so this toolbar button is only a fallback
+      // for a Fail record that, for whatever reason, never got
+      // escalated (an older pre-migration row, a popup that was
+      // blocked, etc.) — gated on Final Status rather than the now-
+      // removed Corrective Action Required (Y/N) field.
+      var finalStatusVal = String(getFieldOfSelected(tKeyName, 'Final Status')||'').trim().toLowerCase();
       var existingRef = String(getFieldOfSelected(tKeyName, 'Action Reference')||'').trim();
       if (existingRef){
         toolbarHtml += '<button class="fi-btn" disabled title="Already escalated — see the Action Register">✓ Escalated → '+existingRef+'</button>';
       } else {
-        var canEscalate = sel && carVal === 'yes';
+        var canEscalate = sel && finalStatusVal === 'fail';
         toolbarHtml += '<button class="fi-btn fi-btn-add" id="fi-tb-escalate-'+tKeyName+'"'+(canEscalate?'':' disabled')+' onclick="FI.escalateToAction(\''+tKeyName+'\', FI.getSelected(\''+tKeyName+'\'))">⚡ Escalate to Action</button>';
       }
     }
@@ -530,15 +543,16 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var st = statusIdx >= 0 ? String(row[statusIdx]||'').trim().toLowerCase() : '';
     return tag.indexOf(colour) === 0 && st !== 'closed';
   }
-  // A corrective action finding is "open" when it was required and the
-  // record itself hasn't been closed out yet — same pattern as LOTO's
-  // hasOpenFinding.
+  // A corrective action finding is "open" when the inspection failed
+  // and the record itself hasn't been closed out yet — same pattern
+  // as LOTO's hasOpenFinding. Rev.119 — gated on Final Status (Fail)
+  // now that Corrective Action Required (Y/N) no longer exists.
   function hasOpenFinding(row, headers){
-    var carIdx = colIdx(headers, 'Corrective Action Required (Y/N)');
+    var fsIdx = colIdx(headers, 'Final Status');
     var statusIdx = colIdx(headers, 'Status');
-    var car = carIdx >= 0 ? String(row[carIdx]||'').trim().toLowerCase() : '';
+    var fs = fsIdx >= 0 ? String(row[fsIdx]||'').trim().toLowerCase() : '';
     var st = statusIdx >= 0 ? String(row[statusIdx]||'').trim().toLowerCase() : '';
-    return car === 'yes' && st !== 'closed';
+    return fs === 'fail' && st !== 'closed';
   }
 
   function renderTableArea(tKeyName){
@@ -789,6 +803,45 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   /* ── Modal (shared by Add + Edit) — same shell as loto-register.html,
      extended with <select> rendering for selectFields and <textarea>
      for textareaFields. ─────────────────────────────────────────── */
+  // Rev.119 (Issam, voice, 2026-12-16) — the 13-item checklist, used
+  // both to render the Ok/No fields (already in TABLES.inspection.
+  // selectFields) and here to compute Tag Status / Final Status /
+  // Status straight from the answers, same "any item No = issue" rule
+  // every other migrated checklist uses. Kept as its own list (not
+  // re-derived from cfg.fields) so it can never accidentally pick up
+  // a header/result field that isn't actually a checklist item.
+  var FORKLIFT_ITEMS = [
+    'Fork — Unloading Device (Ok/No)','Truck, Wheel/Tire (Ok/No)','Propane Cylinder (Ok/No)',
+    'Controller & Brake (Ok/No)','Rear View Mirror & Alarm (Ok/No)','Hydraulic Device & Cylinder (Ok/No)',
+    'Lamp (Ok/No)','Counter Weight (Ok/No)','Lift System (Ok/No)',
+    'Inspection & Fit — 3rd Party Certification (Ok/No)','Operator/Driver Competency (Ok/No)',
+    'Fire Extinguisher (Ok/No)','Others — Steering, Gauges, Seat Belt, Fluids (Ok/No)'
+  ];
+  // Sets Tag Status / Final Status / Status on `values` straight from
+  // the checklist answers (no more manual Corrective Action Required
+  // toggle driving this) and returns true if any item failed, so the
+  // caller knows whether to auto-escalate.
+  function applyForkliftComputedFields_(tKeyName, values){
+    if (tKeyName !== 'inspection') return false;
+    var anyNo = FORKLIFT_ITEMS.some(function(f){ return values[f] === 'No'; });
+    values['Tag Status'] = anyNo ? 'Red — Unsafe, Do Not Operate' : 'Green — Safe to Operate';
+    values['Final Status'] = anyNo ? 'Fail' : 'Pass';
+    values['Status'] = anyNo ? 'Open' : 'Closed';
+    return anyNo;
+  }
+  // Same hand-off escalateToAction() below already builds manually —
+  // called automatically right after a failed save instead of from a
+  // separate toolbar click.
+  function escalateForklift_(idVal, values){
+    var descParts = ['Forklift Inspection: ' + idVal];
+    if (values['Equipment ID']) descParts.push('Equipment ID: ' + values['Equipment ID']);
+    descParts.push('Tag Status: ' + values['Tag Status']);
+    if (values['Remarks']) descParts.push('Remarks: ' + values['Remarks']);
+    var ctx = { inspectionId: idVal, description: descParts.join('\n'), date: new Date().toISOString().slice(0,10) };
+    try { sessionStorage.setItem('incomingForkliftContext', JSON.stringify(ctx)); } catch(e){ /* not fatal */ }
+    window.open('action-register.html?fromForklift=' + encodeURIComponent(idVal) + '&lane=ACT', '_blank');
+  }
+
   function showModal(tKeyName, title, fields, initialValues, onSubmit){
     var root = document.getElementById('fi-modal-root');
     var cfg = TABLES[tKeyName];
@@ -906,10 +959,20 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         var fiSession = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
         initial['Inspected By'] = (fiSession && (fiSession.name || fiSession.username)) || '';
       }
+      // Rev.119 (Issam, voice, 2026-12-16) — Month pre-fills with the
+      // current month (YYYY-MM, same format monthLabel() above already
+      // parses), staying editable — same as every other checklist's
+      // Date auto-fill, just not re-applied on every keystroke.
+      if (tKeyName === 'inspection'){
+        var _now = new Date();
+        initial['Month'] = _now.getFullYear() + '-' + String(_now.getMonth()+1).padStart(2,'0');
+      }
       showModal(tKeyName, 'Add ' + cfg.label, cfg.fields, initial, function(values, close){
         values[STATUS_COL] = 'Active';
+        var failedFL = applyForkliftComputedFields_(tKeyName, values);
         postJSON('write', {tab: cfg.tabKey}, [values]).then(function(res){
           close(); reloadAll();
+          if (failedFL) escalateForklift_(values[cfg.idCol], values);
         }).catch(function(){ alert('Could not save — check your connection.'); if (window._siReenableModalSave) window._siReenableModalSave(); });
       });
     },
@@ -942,9 +1005,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var idIdx = colIdx(data.headers, cfg.idCol);
       var row = data.rows.find(function(r){ return String(r[idIdx]) === String(idVal); });
       if (!row) return alert('Record not found — try refreshing.');
-      var carIdx = colIdx(data.headers, 'Corrective Action Required (Y/N)');
-      if (carIdx < 0 || String(row[carIdx]||'').trim().toLowerCase() !== 'yes'){
-        return alert('This inspection is not flagged as requiring corrective action.');
+      // Rev.119 — gated on Final Status (Fail) now; Corrective Action
+      // Required (Y/N) no longer exists (see TABLES.inspection.fields
+      // above). This manual path is a fallback only — see the toolbar
+      // button's own comment above.
+      var fsIdx = colIdx(data.headers, 'Final Status');
+      if (fsIdx < 0 || String(row[fsIdx]||'').trim().toLowerCase() !== 'fail'){
+        return alert('This inspection did not fail any checklist item.');
       }
       var refIdx = colIdx(data.headers, 'Action Reference');
       if (refIdx >= 0 && String(row[refIdx]||'').trim()){
@@ -952,19 +1019,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       }
       var equipIdx = colIdx(data.headers, 'Equipment ID');
       var tagIdx = colIdx(data.headers, 'Tag Status');
-      var pcaIdx = colIdx(data.headers, 'Proposed Corrective Action');
-      // Bundle the equipment reference, tag result, and proposed
-      // corrective action from this one inspection into a single
-      // action-plan description, per the one-inspection-one-Action
-      // design — nothing here should need a second escalation later.
+      var remIdx = colIdx(data.headers, 'Remarks');
       var descParts = [];
       descParts.push('Forklift Inspection: ' + idVal);
       if (equipIdx >= 0 && row[equipIdx]) descParts.push('Equipment ID: ' + row[equipIdx]);
       if (tagIdx >= 0 && row[tagIdx]) descParts.push('Tag Status: ' + row[tagIdx]);
-      if (pcaIdx >= 0 && row[pcaIdx]) descParts.push('Proposed corrective action: ' + row[pcaIdx]);
+      if (remIdx >= 0 && row[remIdx]) descParts.push('Remarks: ' + row[remIdx]);
       var ctx = {
         inspectionId: idVal,
-        description: descParts.join('\n') || ('Corrective action required — Forklift Inspection ' + idVal),
+        description: descParts.join('\n') || ('Failed checklist — Forklift Inspection ' + idVal),
         date: new Date().toISOString().slice(0,10)
       };
       try { sessionStorage.setItem('incomingForkliftContext', JSON.stringify(ctx)); } catch(e){ /* not fatal — the destination still opens, just without pre-fill */ }
@@ -981,6 +1044,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var initial = {};
       data.headers.forEach(function(h,i){ initial[h] = row[i]; });
       showModal(tKeyName, 'Edit ' + cfg.label + ' — ' + idVal, cfg.fields, initial, function(values, close){
+        var failedFL = applyForkliftComputedFields_(tKeyName, values);
+        var alreadyEscalated = !!(initial['Action Reference'] && String(initial['Action Reference']).trim());
         postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: idVal}, values).then(function(res){
           if (res && res.status === 'error'){
             alert('Save failed: ' + (res.message || 'unknown error') + '\n\nYour changes were NOT saved — please try again.');
@@ -988,6 +1053,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
             return;
           }
           close(); reloadAll();
+          if (failedFL && !alreadyEscalated) escalateForklift_(idVal, values);
         }).catch(function(){ alert('Could not save — check your connection.'); if (window._siReenableModalSave) window._siReenableModalSave(); });
       });
     },

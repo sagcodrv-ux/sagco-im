@@ -61,6 +61,8 @@
   .pm-result-banner{text-align:center; padding:12px; border-radius:10px; font-weight:700; font-size:14px; margin-bottom:14px}
   .pm-issue-live{text-align:center; padding:11px 14px; border-radius:10px; font-weight:700; font-size:13.5px; margin-bottom:14px;
     background:rgba(240,104,92,.16); border:1px solid var(--pdw-red); color:var(--pdw-red)}
+  .pm-issue-clear{text-align:center; padding:11px 14px; border-radius:10px; font-weight:700; font-size:13.5px; margin-bottom:14px;
+    background:rgba(79,203,158,.16); border:1px solid var(--pdw-grn); color:var(--pdw-grn)}
   .pm-photo-row{display:flex; gap:10px; margin-top:4px}
   .pm-photo-btn{flex:1; background:var(--pdw-bg3); border:1px solid var(--pdw-border); border-radius:10px; padding:10px; text-align:center;
     font-size:12.5px; color:var(--pdw-text); cursor:pointer}
@@ -564,20 +566,25 @@
     // Rev.102 (Issam, voice, 2026-11-29) — Routine Checklists / Shop
     // Floor / Machines & Vehicles: Forklift Inspection. Mirrors
     // forklift-inspection.html's own field list and 13-item checklist
-    // exactly (same tab, same column names). Unlike the four
-    // equipment checklists above, Tag Status and Final Status are
-    // picked by the inspector themselves on the real desktop page
-    // (no auto-compute there), so this keeps that — the only
-    // computed thing here is Status defaulting to Open, same as
-    // scaffold's own statusDefault.
+    // exactly (same tab, same column names).
+    // Rev.119 (Issam, voice, 2026-12-16) — migrated onto the same
+    // correctiveAction mechanism as the 4 equipment checklists above:
+    // Tag Status / Final Status / Status are no longer picked by the
+    // inspector (Corrective Action Required (Y/N), Proposed Corrective
+    // Action, Responsible Person and Target Close Date are gone
+    // entirely) — all three are now computed straight from the 13-item
+    // checklist by applyComputedFields(), matching forklift-
+    // inspection.html's own desktop computeForkliftResult_() exactly.
+    // Month now pre-fills with the current month (see
+    // applyCreateDefaults_ below), same as every type's own Date field.
     forklift: {
       label: 'Forklift Inspection', tabKey: 'forklift_inspection', idCol:'Inspection ID', idPrefix:'FLI-', idPad:3,
       returnTo: 'routine-checklist-mobile.html', returnLabel: 'Routine Checklists',
-      statusDefault: { col:'Status', value:'Open' },
+      statusDefault: null,
       steps: [
         { title:'Forklift Information', fields:['Month','Manufacturer','Model','Equipment ID','Operator Name'] },
         { title:'Checklist', fields:[] },
-        { title:'Result', fields:['Tag Status','Corrective Action Required (Y/N)','Proposed Corrective Action','Responsible Person','Target Close Date','Inspected By','Final Status','Remarks'] }
+        { title:'Result', fields:['Inspected By','Remarks'] }
       ],
       items: [
         'Fork — Unloading Device (Ok/No)',
@@ -594,16 +601,17 @@
         'Fire Extinguisher (Ok/No)',
         'Others — Steering, Gauges, Seat Belt, Fluids (Ok/No)'
       ],
-      segFields: {
-        'Tag Status': ['Green — Safe to Operate','Red — Unsafe, Do Not Operate'],
-        'Corrective Action Required (Y/N)': YESNO,
-        'Final Status': ['Pass','Fail']
-      },
-      textareaFields: ['Proposed Corrective Action','Remarks'],
-      optionalFields: ['Proposed Corrective Action','Responsible Person','Target Close Date','Remarks'],
-      conditionalRequireField: [
-        { trigger:'Corrective Action Required (Y/N)', value:'Yes', target:'Proposed Corrective Action' }
-      ],
+      segFields: {},
+      textareaFields: ['Remarks'],
+      optionalFields: [],
+      correctiveAction: { requiredField:null, detailsField:null,
+        resultField:'Final Status', resultPass:'Pass', resultFail:'Fail',
+        statusField:'Status', statusOpen:'Open', statusClosed:'Closed',
+        // Rev.119 — forklift's own third status field (physical tag
+        // colour), set alongside resultField/statusField above from
+        // the exact same issueFound_() scan; no other migrated type
+        // needs a third field, so this stays forklift-only.
+        extraField:'Tag Status', extraPass:'Green — Safe to Operate', extraFail:'Red — Unsafe, Do Not Operate' },
       note: 'This covers the monthly inspection itself. Review sign-off and Action Register escalation happen on the full site (desktop).'
     },
     // Rev.102 (Issam, voice, 2026-11-29) — Routine Checklists / Shop
@@ -675,11 +683,18 @@
     // ensureEmergencyReadinessSheet() in the .gs file, a one-time step
     // (same reason as ensureCreatorColumns() etc.) that creates it with
     // the right header row the first time it's run.
+    // Rev.119 (Issam, voice, 2026-12-16) — "Monthly" dropped from the
+    // label (this check isn't always monthly), and a required
+    // Frequency field added instead so the form itself states, each
+    // time, whether this particular check is Weekly / Monthly /
+    // Six-Monthly / Annual. Not defaulted on purpose — the inspector
+    // picks it every time, same as Issam's own "I'd make it required,
+    // so nobody saves without choosing."
     emergencyreadiness: {
-      label: 'Emergency Preparedness — Monthly Readiness Check', tabKey: 'emergency_readiness', idCol:'Inspection ID', idPrefix:'ERC-', idPad:4,
+      label: 'Emergency Preparedness Readiness Check', tabKey: 'emergency_readiness', idCol:'Inspection ID', idPrefix:'ERC-', idPad:4,
       returnTo: 'routine-checklist-mobile.html', returnLabel: 'Routine Checklists',
       steps: [
-        { title:'Checklist Information', fields:['Date','Location / Area','Inspected By'] },
+        { title:'Checklist Information', fields:['Frequency','Date','Location / Area','Inspected By'] },
         { title:'Checklist', fields:[] },
         { title:'Result', fields:['Remarks'] }
       ],
@@ -691,7 +706,9 @@
         'Spill Kits Fully Stocked and Accessible',
         'Emergency Contact List Posted and Current'
       ],
-      segFields: {},
+      segFields: {
+        'Frequency': ['Weekly','Monthly','Six-Monthly','Annual']
+      },
       textareaFields: ['Remarks'],
       optionalFields: [],
       statusDefault: null,
@@ -715,13 +732,18 @@
       autoCurrentUserFields: ['Reported By'],
       steps: [
         { title:'Who & When', fields:['Date','Time','Employee Name','Position','Card No.'] },
-        { title:'Violation', fields:['Violation Category','Reason','Department','Location'] },
+        // Rev.119 (Issam, voice, 2026-12-16) — "Other (explain)" is
+        // always listed as a field here so missingFieldsInStep/
+        // fieldHtml can require/render it, but fieldVisible_ below
+        // hides it (and drops the requirement) unless Violation
+        // Category is actually "Other".
+        { title:'Violation', fields:['Violation Category','Violation Category Other','Reason','Department','Location'] },
         { title:'Details', fields:['Description','Witnesses','Rules Violated','Remarks'] }
       ],
       segFields: {
-        'Violation Category': ['High Risk','Forklift','Safety','Behavioral','Food Safety']
+        'Violation Category': ['High Risk','Forklift','Safety','Behavioral','Food Safety','Other']
       },
-      textareaFields: ['Description','Remarks'],
+      textareaFields: ['Description','Remarks','Violation Category Other'],
       optionalFields: ['Position','Card No.','Department','Location','Witnesses','Rules Violated','Remarks'],
       statusDefault: null,
       note: 'This raises the violation with the facts of what happened. The reprimand decision and the Safety Controller → Supervisor → Manager approval happen on the full site (desktop).'
@@ -785,7 +807,7 @@
     'Edit': 'تعديل',
     'Back to records': 'العودة إلى السجلات',
     'No records yet — tap "+ New" to log the first one.': 'لا توجد سجلات بعد — اضغط "+ جديد" لتسجيل أول سجل.',
-    'Issue found': 'تم العثور على مشكلة',
+    'Issue found': 'تم العثور على مشكلة', 'Clear so far': 'سليم حتى الآن',
     'item failed': 'بند فاشل',
     'items failed': 'بنود فاشلة',
     'Internal': 'داخلي',
@@ -1199,7 +1221,7 @@
     'Department': 'القسم', 'Location': 'الموقع / المنطقة', 'Details': 'التفاصيل', 'Description': 'الوصف',
     'Witnesses': 'الشهود', 'Rules Violated': 'القواعد المخالَفة',
     'High Risk': 'خطورة عالية', 'Forklift': 'رافعة شوكية', 'Safety': 'سلامة', 'Behavioral': 'سلوكي',
-    'Food Safety': 'سلامة الغذاء',
+    'Food Safety': 'سلامة الغذاء', 'Other': 'أخرى', 'Violation Category Other': 'أخرى (يرجى التوضيح)',
     'This raises the violation with the facts of what happened. The reprimand decision and the Safety Controller → Supervisor → Manager approval happen on the full site (desktop).':
       'هذا يرفع المخالفة بالوقائع كما حدثت. يتم اتخاذ قرار التوبيخ واعتماد مراقب السلامة ← المشرف ← المدير على الموقع الكامل (سطح المكتب).',
   
@@ -1207,7 +1229,12 @@
     'Open': 'مفتوح', 'Closed': 'مغلق'
   };
   
-  I18N.init({ ar: AR_DICT }, function(){ if (cfg) renderCurrentScreen(); });
+  // Rev.119 — 'Violation Category Other' is the sheet column name
+  // (matches violation-register.html's own desktop column exactly,
+  // so both write to the same place); this English override keeps
+  // the on-screen label reading "Other (explain)" rather than the
+  // raw column name.
+  I18N.init({ en: { 'Violation Category Other': 'Other (explain)' }, ar: AR_DICT }, function(){ if (cfg) renderCurrentScreen(); });
 
   var cfg = CONFIGS[TYPE];
   // Rev.101 — every type so far returns to PTW Mobile on save/cancel,
@@ -1284,7 +1311,17 @@
     machinesafeguard: { key:'incomingMachineSafeguardContext', param:'fromMachineSafeguard' },
     compressedgas: { key:'incomingCompressedGasContext', param:'fromCompressedGas' },
     firstaidkit: { key:'incomingFirstAidKitContext', param:'fromFirstAidKit' },
-    emergencyreadiness: { key:'incomingEmergencyReadinessContext', param:'fromEmergencyReadiness' }
+    emergencyreadiness: { key:'incomingEmergencyReadinessContext', param:'fromEmergencyReadiness' },
+    // Rev.119 — reuses the EXACT SAME key/param forklift-inspection.html's
+    // own desktop manual escalate button already established (and
+    // capa-wizard.js already has a matching openFromForklift handler
+    // for), so a mobile-raised escalation and a desktop-raised one are
+    // indistinguishable once they land in the Action Register. See the
+    // forklift-specific ctx shape in doEscalateRoutine_ below — it uses
+    // {inspectionId,...}, not the generic {recordId,...} the other 4
+    // correctiveAction types use, because that's what the existing
+    // desktop handler expects.
+    forklift: { key:'incomingForkliftContext', param:'fromForklift' }
   };
   // issueFound_() — true once there's something to escalate: any
   // checklist item answered No (the 4 correctiveAction types) or any
@@ -1294,10 +1331,20 @@
   function issueFound_(){
     if (cfg.correctiveAction) return (cfg.items||[]).some(function(f){ return _values[f] === 'No'; });
     if (cfg.quantityResult){
+      // Rev.119 (Issam, voice, 2026-12-16) — a blank quantity means
+      // "not answered yet", not a shortage: a fresh, untouched form
+      // must never show every item as failed before anyone has typed
+      // anything. Only a quantity that was ACTUALLY entered and comes
+      // in below the minimum counts as an issue here. The separate
+      // "every quantity must be filled before saving" rule (the
+      // quantityGrid step's own missingQty check in validateStep) is
+      // unchanged — this only affects the live banner / escalate-
+      // gating, never what's required to actually save.
       return (cfg.quantityItems||[]).some(function(def){
         var raw = _values['qty_'+def.id];
-        var qty = raw !== '' && raw != null ? Number(raw) : null;
-        return qty === null || isNaN(qty) || qty < def.minNum;
+        if (raw === '' || raw == null) return false;
+        var qty = Number(raw);
+        return isNaN(qty) || qty < def.minNum;
       });
     }
     return false;
@@ -1319,10 +1366,15 @@
       return { found: failCount > 0, count: failCount };
     }
     if (cfg.quantityResult){
+      // Rev.119 — same blank-is-not-yet-answered fix as issueFound_()
+      // above, so the live banner and the final computed result never
+      // disagree (and neither ever counts an untouched field as a
+      // shortage).
       var badCount = (cfg.quantityItems||[]).filter(function(def){
         var raw = _values['qty_'+def.id];
-        var qty = raw !== '' && raw != null ? Number(raw) : null;
-        return qty === null || isNaN(qty) || qty < def.minNum;
+        if (raw === '' || raw == null) return false;
+        var qty = Number(raw);
+        return isNaN(qty) || qty < def.minNum;
       }).length;
       return { found: badCount > 0, count: badCount };
     }
@@ -1847,12 +1899,16 @@
     // re-render, same reasoning as the save-button update below: a
     // full renderStep() would drop focus/cursor out of whatever text
     // field the user is still typing in).
+    // Rev.119 — also keeps the green "Clear so far" state in sync as
+    // quantities are typed (same bounded set of types as renderStep()'s
+    // own issueBannerHtml — see hasLiveIssueTracking there).
     var liveIssue = liveIssueInfo_();
-    var bannerEl = document.querySelector('.pm-issue-live');
+    var hasLiveIssueTracking = !!(cfg.autoResult || cfg.correctiveAction || cfg.quantityResult);
+    var bannerEl = document.querySelector('.pm-issue-live, .pm-issue-clear');
     if (liveIssue.found){
       var bannerHtml = '⚠ ' + esc(I18N.t('Issue found')) + ' — ' + liveIssue.count + ' '
         + esc(I18N.t(liveIssue.count === 1 ? 'item failed' : 'items failed'));
-      if (bannerEl){ bannerEl.innerHTML = bannerHtml; }
+      if (bannerEl){ bannerEl.className = 'pm-issue-live'; bannerEl.innerHTML = bannerHtml; }
       else {
         var secTitle = document.querySelector('.pm-sec-title');
         if (secTitle){
@@ -1860,6 +1916,18 @@
           div.className = 'pm-issue-live';
           div.innerHTML = bannerHtml;
           secTitle.insertAdjacentElement('afterend', div);
+        }
+      }
+    } else if (hasLiveIssueTracking){
+      var clearHtml = '✓ ' + esc(I18N.t('Clear so far'));
+      if (bannerEl){ bannerEl.className = 'pm-issue-clear'; bannerEl.innerHTML = clearHtml; }
+      else {
+        var secTitle2 = document.querySelector('.pm-sec-title');
+        if (secTitle2){
+          var div2 = document.createElement('div');
+          div2.className = 'pm-issue-clear';
+          div2.innerHTML = clearHtml;
+          secTitle2.insertAdjacentElement('afterend', div2);
         }
       }
     } else if (bannerEl){
@@ -1897,6 +1965,15 @@
           if (tcCfg && f === tcCfg.categoryField){
             var validOpts = tcCfg.options[_values[f]] || [];
             if (validOpts.indexOf(_values[tcCfg.testTypeField]) === -1) _values[tcCfg.testTypeField] = '';
+            renderStep();
+            return;
+          }
+          // Rev.119 — HSE Violation's Violation Category also needs a
+          // full step re-render: picking "Other" reveals the required
+          // "Other (explain)" field, and picking away from "Other"
+          // must hide it again (and clear whatever was typed there).
+          if (TYPE === 'violation' && f === 'Violation Category'){
+            if (_values[f] !== 'Other') _values['Violation Category Other'] = '';
             renderStep();
             return;
           }
@@ -2180,11 +2257,20 @@
     // engine-wide: shown on every step once any item is answered No,
     // clears the moment every No is changed back. Purely informational
     // (the actual save-blocking/escalate behavior is unchanged above).
+    // Rev.119 — extended to a green "Clear so far" state (Issam, voice:
+    // "the banner in the top banner, it will show clear so far... once
+    // the quantity will be less than required for one item, in that
+    // case the issue will be highlighted" / "Yes, exactly. Yes, you can
+    // do it."), scoped to the same bounded set of types liveIssueInfo_()
+    // already tracks (autoResult/correctiveAction/quantityResult) —
+    // every other type (LOTO's isolation grid, permit continuation
+    // steps, etc.) shows no banner at all, same as before.
     var liveIssue = liveIssueInfo_();
+    var hasLiveIssueTracking = !!(cfg.autoResult || cfg.correctiveAction || cfg.quantityResult);
     var issueBannerHtml = liveIssue.found
       ? '<div class="pm-issue-live">⚠ ' + esc(I18N.t('Issue found')) + ' — ' + liveIssue.count + ' '
         + esc(I18N.t(liveIssue.count === 1 ? 'item failed' : 'items failed')) + '</div>'
-      : '';
+      : (hasLiveIssueTracking ? '<div class="pm-issue-clear">✓ ' + esc(I18N.t('Clear so far')) + '</div>' : '');
     root.innerHTML = header()
       + '<button type="button" class="pm-back" onclick="CHKM.backStep()">' + backArrow + ' ' + esc(I18N.t(_stepIdx===0 ? 'Cancel' : 'Back')) + '</button>'
       + dots()
@@ -2226,6 +2312,10 @@
   function fieldVisible_(f){
     var tcCfg = TEST_CATEGORY_CFG[TYPE];
     if (tcCfg && f === tcCfg.companyField) return (_values[tcCfg.categoryField] || 'Internal') === 'Third Party';
+    // Rev.119 — HSE Violation's "Other (explain)" field only shows
+    // (and is only required — see missingFieldsInStep/isOptionalField
+    // below) once "Other" is actually picked for Violation Category.
+    if (TYPE === 'violation' && f === 'Violation Category Other') return (_values['Violation Category'] || '') === 'Other';
     return true;
   }
   function isOptionalField(f){
@@ -2422,15 +2512,24 @@
       var caIssue = issueFound_();
       _values[ca.resultField] = caIssue ? ca.resultFail : ca.resultPass;
       _values[ca.statusField] = caIssue ? ca.statusOpen : ca.statusClosed;
+      // Rev.119 — forklift's Tag Status, the only type using this.
+      if (ca.extraField) _values[ca.extraField] = caIssue ? ca.extraFail : ca.extraPass;
     }
     if (cfg.quantityResult){
       var qr = cfg.quantityResult;
       var items = [], count = 0, parts = [];
+      // Rev.119 — same blank-is-not-yet-answered fix as issueFound_()/
+      // liveIssueInfo_() above. In practice every qty_ is already
+      // filled by the time this runs (the quantityGrid step's own
+      // missingQty check blocks saving otherwise), so this rarely
+      // changes the outcome here — fixed anyway so this can never
+      // disagree with the two live checks above it.
       (cfg.quantityItems||[]).forEach(function(def){
         var raw = _values['qty_'+def.id];
-        var qty = raw !== '' && raw != null ? Number(raw) : null;
         items.push({ id: def.id, qty: raw });
-        if (qty === null || isNaN(qty) || qty < def.minNum){
+        if (raw === '' || raw == null) return;
+        var qty = Number(raw);
+        if (isNaN(qty) || qty < def.minNum){
           count++; parts.push(def.id + ' (' + def.name + (def.form?(' — '+def.form):'') + ')');
         }
       });
@@ -2465,6 +2564,21 @@
         date: new Date().toISOString().slice(0,10)
       };
       try { sessionStorage.setItem(esc.key, JSON.stringify(ctx)); } catch(e){}
+      window.open('action-register.html?' + esc.param + '=' + encodeURIComponent(idVal) + '&lane=ACT', '_blank');
+      return;
+    }
+    if (TYPE === 'forklift'){
+      // Rev.119 — ctx shape matches forklift-inspection.html's own
+      // existing desktop escalateToAction() exactly ({inspectionId,...}),
+      // not the generic {recordId,...} below, so capa-wizard.js's
+      // existing openFromForklift handler (built for the desktop
+      // button) picks this up correctly from a mobile save too.
+      var flDescParts = ['Forklift Inspection: ' + idVal];
+      if (values['Equipment ID']) flDescParts.push('Equipment ID: ' + values['Equipment ID']);
+      if (values['Tag Status']) flDescParts.push('Tag Status: ' + values['Tag Status']);
+      if (values['Remarks']) flDescParts.push('Remarks: ' + values['Remarks']);
+      var flCtx = { inspectionId: idVal, description: flDescParts.join('\n'), date: new Date().toISOString().slice(0,10) };
+      try { sessionStorage.setItem(esc.key, JSON.stringify(flCtx)); } catch(e){}
       window.open('action-register.html?' + esc.param + '=' + encodeURIComponent(idVal) + '&lane=ACT', '_blank');
       return;
     }
@@ -2779,11 +2893,35 @@
     // any type's own date-like field (matched generically, not by a
     // hardcoded name, so this never needs touching again for a future
     // type) defaults to today if unset. Matches only a field literally
-    // named "Date" (case-insensitive) — forklift's 'Month' field never
-    // matches, so it's correctly left alone.
+    // named "Date" (case-insensitive) — forklift's 'Month' field is
+    // handled separately just below, since it needs YYYY-MM, not a
+    // full date.
     if (cfg.steps && cfg.steps[0] && cfg.steps[0].fields){
       var dateField_ = cfg.steps[0].fields.filter(function(f){ return /^date$/i.test(f); })[0];
       if (dateField_ && !_values[dateField_]) _values[dateField_] = new Date().toISOString().slice(0,10);
+    }
+    // Rev.119 (Issam, voice, 2026-12-16) — same idea for a field
+    // literally named "Month" (forklift's own, YYYY-MM to match
+    // forklift-inspection.html's desktop format exactly): pre-fills
+    // with the current month, staying editable.
+    if (cfg.steps && cfg.steps[0] && cfg.steps[0].fields){
+      var monthField_ = cfg.steps[0].fields.filter(function(f){ return /^month$/i.test(f); })[0];
+      if (monthField_ && !_values[monthField_]){
+        var _nowM = new Date();
+        _values[monthField_] = _nowM.getFullYear() + '-' + String(_nowM.getMonth()+1).padStart(2,'0');
+      }
+    }
+    // Rev.119 (Issam, voice, 2026-12-16) — same generic rule as Date
+    // above, for a field literally named "Time" (case-insensitive):
+    // defaults to the current time (HH:MM) when the form opens.
+    // Currently only hse_violation's own 'Time' field matches, but
+    // this is name-driven, not hardcoded, so any future type with a
+    // plain "Time" field gets this for free too.
+    var timeField_ = null;
+    cfg.steps && cfg.steps.forEach(function(st){ if (!timeField_ && st.fields) timeField_ = st.fields.filter(function(f){ return /^time$/i.test(f); })[0] || null; });
+    if (timeField_ && !_values[timeField_]){
+      var _now = new Date();
+      _values[timeField_] = String(_now.getHours()).padStart(2,'0') + ':' + String(_now.getMinutes()).padStart(2,'0');
     }
     if (!(_permitRec && (TYPE === 'loto' || TYPE === 'hotwork' || TYPE === 'scaffold' || TYPE === 'harness' || TYPE === 'crane' || TYPE === 'painting' || TYPE === 'civilwork' || TYPE === 'pipeline'))) return;
     // Rev.112 — permit auto-fill for the two create-mode types,

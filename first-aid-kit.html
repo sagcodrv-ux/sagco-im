@@ -117,6 +117,16 @@ table.fkw-entry-grid input.fkw-qty{width:64px;background:var(--fkw-bg);border:1p
 .fkw-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
 .fkw-note{font-size:10.5px;color:var(--fkw-amb);background:rgba(232,179,57,.1);border-left:3px solid var(--fkw-amb);
   padding:8px 10px;border-radius:6px;margin-bottom:12px;line-height:1.5}
+.fkw-issue-banner{text-align:center;padding:10px 14px;border-radius:8px;font-weight:700;font-size:13px;margin-bottom:12px;
+  background:rgba(240,104,92,.16);border:1px solid var(--fkw-red);color:var(--fkw-red)}
+.fkw-issue-banner.fkw-issue-clear{background:rgba(79,203,158,.16);border-color:var(--fkw-grn);color:var(--fkw-grn)}
+.fkw-photo-row{display:flex;gap:10px;margin-top:6px}
+.fkw-photo-btn{flex:1;background:var(--fkw-bg3);border:1px solid var(--fkw-border);border-radius:7px;padding:8px;
+  text-align:center;font-size:11.5px;color:var(--fkw-text);cursor:pointer}
+.fkw-photo-thumb{position:relative;display:inline-block;margin-top:8px}
+.fkw-photo-thumb img{max-width:120px;max-height:120px;border-radius:7px;border:1px solid var(--fkw-border);display:block}
+.fkw-photo-remove{position:absolute;top:-7px;right:-7px;background:var(--fkw-red);color:#fff;border:none;border-radius:50%;
+  width:20px;height:20px;font-size:12px;line-height:20px;text-align:center;cursor:pointer;padding:0}
 </style>
 </head><body><div class="fak-dark-wrap">
 <div class="back-row"><a href="proc-c8.html" class="back-link">← L2-IMS-800-P-05</a><a href="oc01-safety.html" class="back-link">← OC-01 Safety &amp; Emergency</a><a href="first-aid-records.html" class="back-link">↔ First Aid Treatment Log</a></div>
@@ -250,12 +260,20 @@ table.fkw-entry-grid input.fkw-qty{width:64px;background:var(--fkw-bg);border:1p
   }
 
   /* ── Deficiency logic ─────────────────────────────────────────── */
+  // Rev.119 (Issam, voice, 2026-12-16) — a blank/unanswered quantity
+  // means "not checked yet", not a shortage: a fresh form must never
+  // show every item as a deficiency before anyone has typed a single
+  // number. Only a quantity that was ACTUALLY entered and comes in
+  // below the minimum counts here. Saving still requires every
+  // quantity to be filled in (unchanged, enforced elsewhere) — this
+  // only affects the live banner / Compliant-Non-Compliant result.
   function computeResult(items){
     var count = 0, parts = [];
     CHECKLIST_ITEMS.forEach(function(def){
       var it = (items||[]).find(function(x){ return x.id === def.id; });
-      var qty = it && it.qty !== '' && it.qty != null ? Number(it.qty) : null;
-      if (qty === null || isNaN(qty) || qty < def.minNum){
+      if (!it || it.qty === '' || it.qty == null) return;
+      var qty = Number(it.qty);
+      if (isNaN(qty) || qty < def.minNum){
         count++; parts.push(def.id + ' (' + def.name + (def.form?(' — '+def.form):'') + ')');
       }
     });
@@ -593,12 +611,42 @@ table.fkw-entry-grid input.fkw-qty{width:64px;background:var(--fkw-bg);border:1p
     }).join('');
     var gridHtml = '<div class="fkw-grid-wrap"><table class="fkw-entry-grid"><thead><tr><th>Supply Item</th><th>Min. Req. Qty.</th><th>Qty Found</th></tr></thead><tbody>' + gridRows + '</tbody></table></div>';
 
+    // Rev.118 (Issam, voice, 2026-12-16) — brings this desktop page in
+    // line with checklist-mobile.html's own Rev.117/118 additions to
+    // the same first-aid-kit engine on mobile: a live "Issue found"
+    // banner (same wording/styling as the mobile one), a Remarks field
+    // that becomes required once an item is below minimum (optional
+    // on a clean pass), and an optional photo attachment to justify a
+    // shortage. The existing live result bar / strong post-save
+    // escalate prompt (Rev.13, this session) are unchanged.
+    var remarksVal = existingRec ? (existingRec['Remarks']||'') : '';
+    var existingPhoto = existingRec ? (existingRec['Photo Evidence']||'') : '';
+    var photoThumbHtml = existingPhoto
+      ? '<div class="fkw-photo-thumb" id="fkm-chk-photo-thumb"><img src="' + existingPhoto + '"><button type="button" class="fkw-photo-remove" id="fkm-chk-photo-remove">×</button></div>'
+      : '<div id="fkm-chk-photo-thumb"></div>';
+    var remarksPhotoHtml = '<div class="fkw-field" style="margin:14px 0"><label>Remarks <span id="fkm-chk-remarks-req" style="color:var(--fkw-red);display:none">*</span></label>'
+      + '<textarea id="fkm-chk-remarks" rows="2" style="width:100%;background:var(--fkw-bg3);border:1px solid var(--fkw-border);color:var(--fkw-text);border-radius:7px;padding:7px 9px;font-size:12px">' + fkEsc(remarksVal) + '</textarea></div>'
+      + '<div class="fkw-field" style="margin-bottom:14px"><label>Photo Evidence (optional)</label>'
+      + '<input type="file" accept="image/*" capture="environment" id="fkm-chk-photo-cam" style="display:none">'
+      + '<input type="file" accept="image/*" id="fkm-chk-photo-gal" style="display:none">'
+      + '<div class="fkw-photo-row">'
+        + '<div class="fkw-photo-btn" onclick="document.getElementById(\'fkm-chk-photo-cam\').click()">📷 Take Photo</div>'
+        + '<div class="fkw-photo-btn" onclick="document.getElementById(\'fkm-chk-photo-gal\').click()">🖼 Choose from Gallery</div>'
+      + '</div>' + photoThumbHtml + '</div>';
+
     root.innerHTML = '<div class="fkw-modal-bg" id="fkm-bg"><div class="fkw-modal">'
       + '<h3>' + (isEdit?'Edit':'New') + ' Inspection — ' + fkEsc(entryId) + ' · HSE-FRM-14</h3>'
-      + hdrHtml + gridHtml
+      + hdrHtml
+      + '<div class="fkw-issue-banner" id="fkm-chk-issuebanner" style="display:none"></div>'
+      + gridHtml
       + '<div class="fkw-result-bar" id="fkm-chk-resultbar">Result: — &nbsp;|&nbsp; Status: —</div>'
+      + remarksPhotoHtml
       + '<div class="fkw-modal-actions"><button class="fkw-btn" id="fkm-chk-cancel">Cancel</button><button class="fkw-btn fkw-btn-add" id="fkm-chk-save">Save</button></div>'
     + '</div></div>';
+
+    // _photoDataUrl mirrors checklist-mobile.html's own internal key —
+    // remapped to the real 'Photo Evidence' column at save time below.
+    var _photoDataUrl = existingPhoto || '';
 
     function refreshResultBar(){
       var curItems = readGridItems(root);
@@ -607,13 +655,58 @@ table.fkw-entry-grid input.fkw-qty{width:64px;background:var(--fkw-bg);border:1p
       bar.innerHTML = 'Result: <span style="color:' + (res.overall==='Compliant'?'var(--fkw-grn)':'var(--fkw-red)') + '">' + res.overall + '</span>'
         + ' &nbsp;|&nbsp; Status: <span style="color:' + (res.status==='Open'?'var(--fkw-amb)':'var(--fkw-blue)') + '">' + res.status + '</span>'
         + (res.count>0 ? ' &nbsp;|&nbsp; ' + res.count + ' item(s) below minimum' : '');
+      // Rev.119 (Issam, voice, 2026-12-16) — banner starts green
+      // "Clear so far" and switches to red only once an actually-
+      // entered quantity comes in below minimum (computeResult() above
+      // now excludes blank/unanswered items from the count, so a fresh
+      // form never opens already showing every item as failed).
+      var banner = document.getElementById('fkm-chk-issuebanner');
+      banner.style.display = '';
+      if (res.count > 0){
+        banner.className = 'fkw-issue-banner';
+        banner.textContent = '⚠ Issue found — ' + res.count + ' ' + (res.count===1?'item failed':'items failed');
+      } else {
+        banner.className = 'fkw-issue-banner fkw-issue-clear';
+        banner.textContent = '✓ Clear so far';
+      }
+      var reqMark = document.getElementById('fkm-chk-remarks-req');
+      if (reqMark) reqMark.style.display = res.count > 0 ? '' : 'none';
     }
     root.querySelectorAll('input.fkw-qty').forEach(function(inp){ inp.addEventListener('input', refreshResultBar); });
     refreshResultBar();
 
+    function handlePhoto_(file){
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function(e){
+        var img = new Image();
+        img.onload = function(){
+          var maxDim = 640;
+          var scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          var w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
+          var canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          _photoDataUrl = canvas.toDataURL('image/jpeg', 0.55);
+          document.getElementById('fkm-chk-photo-thumb').innerHTML =
+            '<div class="fkw-photo-thumb" id="fkm-chk-photo-thumb-inner"><img src="' + _photoDataUrl + '"><button type="button" class="fkw-photo-remove" id="fkm-chk-photo-remove">×</button></div>';
+          wirePhotoRemove_();
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+    function wirePhotoRemove_(){
+      var rmBtn = document.getElementById('fkm-chk-photo-remove');
+      if (rmBtn) rmBtn.onclick = function(){ _photoDataUrl = ''; document.getElementById('fkm-chk-photo-thumb').innerHTML = ''; };
+    }
+    document.getElementById('fkm-chk-photo-cam').addEventListener('change', function(){ handlePhoto_(this.files && this.files[0]); });
+    document.getElementById('fkm-chk-photo-gal').addEventListener('change', function(){ handlePhoto_(this.files && this.files[0]); });
+    wirePhotoRemove_();
+
     document.getElementById('fkm-chk-cancel').onclick = function(){ root.innerHTML=''; };
     document.getElementById('fkm-bg').onclick = function(e){ if (e.target.id==='fkm-bg') root.innerHTML=''; };
-    document.getElementById('fkm-chk-save').onclick = function(){ saveChk(entryId, isEdit); };
+    document.getElementById('fkm-chk-save').onclick = function(){ saveChk(entryId, isEdit, function(){ return _photoDataUrl; }); };
   }
   function readGridItems(root){
     return CHECKLIST_ITEMS.map(function(def){
@@ -621,13 +714,27 @@ table.fkw-entry-grid input.fkw-qty{width:64px;background:var(--fkw-bg);border:1p
       return { id: def.id, qty: inp ? inp.value : '' };
     });
   }
-  function saveChk(entryId, isEdit){
+  function saveChk(entryId, isEdit, getPhoto){
     var root = document.getElementById('fk-modal-root');
     var btn = document.getElementById('fkm-chk-save'); btn.disabled = true;
     var kitId = document.getElementById('fkm-chk-kit').value;
     if (!kitId){ alert('Select the kit this inspection is for.'); btn.disabled = false; return; }
     var items = readGridItems(root);
     var res = computeResult(items);
+    // Rev.118 (Issam, voice, 2026-12-16) — mirrors checklist-mobile.html's
+    // own validateStep() exactly: Remarks becomes required once an item
+    // is below minimum (stays optional on a clean pass). This does NOT
+    // reopen the Rev.13 "never block on Approved By / corrective action"
+    // decision above — the inspection record itself still always saves;
+    // this only asks for a one-line reason when there's a shortage to
+    // describe, same as every other routine checklist on this engine.
+    var remarksVal = document.getElementById('fkm-chk-remarks').value.trim();
+    if (res.count > 0 && !remarksVal){
+      alert('An issue was found — please describe it in "Remarks" before saving.');
+      btn.disabled = false;
+      return;
+    }
+    var photoDataUrl = getPhoto ? (getPhoto() || '') : '';
     var values = {
       'Entry ID': entryId,
       'Date': document.getElementById('fkm-chk-date').value,
@@ -637,6 +744,8 @@ table.fkw-entry-grid input.fkw-qty{width:64px;background:var(--fkw-bg);border:1p
       'Deficiency Summary': res.summary,
       'Overall Result': res.overall,
       'Inspected By': document.getElementById('fkm-chk-inspector').value.trim(),
+      'Remarks': remarksVal,
+      'Photo Evidence': photoDataUrl,
       // Rev.13 — Approved By dropped from this form: the inspection must
       // not be held up waiting on a sign-off. Approval, if the process
       // still needs one, happens as a separate later stage, not here.
