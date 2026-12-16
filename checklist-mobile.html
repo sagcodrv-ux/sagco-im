@@ -620,7 +620,17 @@
       selectFromTab: { field:'Kit ID', tabKey:'fak_register', col:'Kit ID' },
       steps: [
         { title:'Kit Information', fields:['Date','Kit ID','Inspected By'] },
-        { title:'Supply Check', quantityGrid:true, fields:[] }
+        { title:'Supply Check', quantityGrid:true, fields:[] },
+        // Rev.118 (Issam, voice, 2026-12-16) — brings mobile in line with
+        // the desktop first-aid-kit.html fix this same round: Remarks
+        // didn't exist as a field anywhere in this type before (only
+        // the quantity grid), so there was nowhere to require it when a
+        // shortage is found, and no field for the new optional photo
+        // (appended after this step's own field by renderStep()'s
+        // generic isRoutineType_() check) to sit near. validateStep()'s
+        // new quantityResult-on-a-non-grid-last-step branch below
+        // requires it only when issueFound_() is true.
+        { title:'Result', fields:['Remarks'] }
       ],
       quantityItems: [
         {id:'I1',  name:'Betadine',          form:'Solution', minQty:'1 pc',    minNum:1},
@@ -644,9 +654,49 @@
         statusField:'Status', statusOpen:'Open', statusClosed:'Closed'
       },
       segFields: {},
-      textareaFields: [],
+      textareaFields: ['Remarks'],
       optionalFields: [],
       statusDefault: null,
+      note: null
+    },
+    // Rev.118 (Issam, voice, 2026-12-16) — Emergency Preparedness
+    // Monthly Readiness Check. routine-checklist-mobile.html's hub has
+    // always linked to this (key 'emerg', type 'emergencyreadiness',
+    // meta "Alarm points, lighting, exit signs, assembly points, spill
+    // kits, contact list"), but no CFG entry for it ever existed here —
+    // tapping it just showed "Unknown checklist type". Built fresh,
+    // matching the current (post-Rev.116/117) shape of the other 4
+    // correctiveAction routine checklists exactly: no manual
+    // corrective-action fields, auto-computed Overall Result/Status,
+    // Save-and-Escalate-only-on-issue, Remarks required only when an
+    // issue is found, optional photo, live issue banner, location
+    // dropdown from the shared fe_locations register, Inspected By
+    // locked to the signed-in user. New sheet — see
+    // ensureEmergencyReadinessSheet() in the .gs file, a one-time step
+    // (same reason as ensureCreatorColumns() etc.) that creates it with
+    // the right header row the first time it's run.
+    emergencyreadiness: {
+      label: 'Emergency Preparedness — Monthly Readiness Check', tabKey: 'emergency_readiness', idCol:'Inspection ID', idPrefix:'ERC-', idPad:4,
+      returnTo: 'routine-checklist-mobile.html', returnLabel: 'Routine Checklists',
+      steps: [
+        { title:'Checklist Information', fields:['Date','Location / Area','Inspected By'] },
+        { title:'Checklist', fields:[] },
+        { title:'Result', fields:['Remarks'] }
+      ],
+      items: [
+        'Fire Alarm Call Points Accessible and Unobstructed',
+        'Emergency / Escape Lighting Functional',
+        'Exit Signs Illuminated and Clearly Visible',
+        'Assembly Point Signage Clear and Unobstructed',
+        'Spill Kits Fully Stocked and Accessible',
+        'Emergency Contact List Posted and Current'
+      ],
+      segFields: {},
+      textareaFields: ['Remarks'],
+      optionalFields: [],
+      statusDefault: null,
+      correctiveAction: { resultField:'Overall Result', resultPass:'Satisfactory', resultFail:'Unsatisfactory',
+        statusField:'Status', statusOpen:'Open', statusClosed:'Closed' },
       note: null
     },
     // Rev.102 (Issam, voice, 2026-11-29) — Routine Checklists / Shop
@@ -1203,7 +1253,8 @@
     machinesafeguard: ['Inspected By'],
     compressedgas: ['Inspected By'],
     forklift: ['Inspected By'],
-    firstaidkit: ['Inspected By']
+    firstaidkit: ['Inspected By'],
+    emergencyreadiness: ['Inspected By']
   };
   // LOCATION_FIELD — that type's plant-location field, sourced from the
   // single fe_locations register (same tab fire-extinguisher-log.html
@@ -1217,7 +1268,8 @@
     fireprotection: 'Location / Zone',
     machinesafeguard: 'Location / Department',
     compressedgas: 'Storage Location / Area',
-    violation: 'Location'
+    violation: 'Location',
+    emergencyreadiness: 'Location / Area'
   };
   var _locationsOptions = []; // [{code, desc}, ...] from fe_locations, shared across every type above
   // ESCALATE_CFG — the sessionStorage key + URL param each type's
@@ -1231,7 +1283,8 @@
     eyewashshower: { key:'incomingEyewashShowerContext', param:'fromEyewashShower' },
     machinesafeguard: { key:'incomingMachineSafeguardContext', param:'fromMachineSafeguard' },
     compressedgas: { key:'incomingCompressedGasContext', param:'fromCompressedGas' },
-    firstaidkit: { key:'incomingFirstAidKitContext', param:'fromFirstAidKit' }
+    firstaidkit: { key:'incomingFirstAidKitContext', param:'fromFirstAidKit' },
+    emergencyreadiness: { key:'incomingEmergencyReadinessContext', param:'fromEmergencyReadiness' }
   };
   // issueFound_() — true once there's something to escalate: any
   // checklist item answered No (the 4 correctiveAction types) or any
@@ -2314,6 +2367,16 @@
       if (missingQty.length) return I18N.t('Please enter a quantity for every item before saving:') + '\n- ' + missingQty.map(function(d){ return I18N.t(d.name) + (d.form?(' ('+I18N.t(d.form)+')'):''); }).join('\n- ');
       return '';
     }
+    // Rev.118 — firstaidkit's new Result step (Remarks), reached after
+    // the quantity grid above: same Remarks-required-only-when-an-
+    // issue-was-found rule as the 4 correctiveAction types, using
+    // issueFound_()'s own quantityResult branch (below-minimum items).
+    if (cfg.quantityResult && isLastStep() && !cfg.steps[_stepIdx].quantityGrid){
+      if (issueFound_() && !String(_values['Remarks']||'').trim()){
+        return I18N.t('An issue was found — please describe it in') + ' "' + I18N.t('Remarks') + '" ' + I18N.t('before saving.');
+      }
+      return '';
+    }
     // Rev.102 (Issam, voice, 2026-11-29) — generic version of the same
     // idea for configs with their own field names (Forklift's
     // "Corrective Action Required (Y/N)" gating "Proposed Corrective
@@ -2391,9 +2454,14 @@
     if (!esc) return;
     var idVal = values[cfg.idCol];
     if (TYPE === 'firstaidkit'){
+      // Rev.118 — Remarks now exists on this type (see the new Result
+      // step above); appended to the hand-off description, same as
+      // every other routine checklist's descParts below, when filled.
+      var fakDesc = 'First Aid Kit Inspection ' + idVal + ' (' + (values['Kit ID']||'') + ') — ' + (values['Date']||'') + '. Shortage found: ' + (values['Deficiency Summary']||'');
+      if (values['Remarks']) fakDesc += '\nRemarks: ' + values['Remarks'];
       var ctx = {
         entryId: idVal,
-        description: 'First Aid Kit Inspection ' + idVal + ' (' + (values['Kit ID']||'') + ') — ' + (values['Date']||'') + '. Shortage found: ' + (values['Deficiency Summary']||''),
+        description: fakDesc,
         date: new Date().toISOString().slice(0,10)
       };
       try { sessionStorage.setItem(esc.key, JSON.stringify(ctx)); } catch(e){}

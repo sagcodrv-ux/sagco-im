@@ -307,16 +307,6 @@
       sourceHeatStressLogId: '', /* Rev.07 — set when this ACT record was forwarded from the Heat Stress / WBGT Log's "Escalate to Action" button. Mutually exclusive with the other source-* fields in practice. */
       sourceScaffoldInspectionId: '', /* Rev.08 — set when this ACT record was forwarded from the Scaffold Inspection Register's "Escalate to Action" button. Mutually exclusive with the other source-* fields in practice. */
       sourceFirePumpLogId: '', /* Rev.09 — set when this ACT record was forwarded from the Fire Pump Test Log's "Escalate to Action" button. Mutually exclusive with the other source-* fields in practice. */
-      sourceFireProtectionSystemsId: '', /* Rev.131 (Issam, text chat, 2026-12-05) — set when this ACT record was forwarded from the Fire Protection System Testing Log's "Escalate to Action" button (keyed by 'Inspection ID'). The checklist page already called window.open('action-register.html?fromFireProtectionSystems=...'), but this wizard had no handler for it at all — confirmed-missing gap, fixed to mirror Fire Pump exactly. Mutually exclusive with the other source-* fields in practice. */
-      sourceEyewashShowerId: '', /* Rev.132 (Issam, voice+text, 2026-12-05 — "apply the same adjustment for all webpages on group a,b and c") — same confirmed-missing-handler gap as Fire Protection Systems: eyewash-shower-testing.html already called window.open('action-register.html?fromEyewashShower=...'), keyed by 'Inspection ID' on the eyewash_shower_testing tab. Mutually exclusive with the other source-* fields in practice. */
-      sourceCompressedGasId: '', /* Rev.132 — same gap: compressed-gas-inspection.html already called window.open('action-register.html?fromCompressedGas=...'), keyed by 'Inspection ID' on the compressed_gas_inspection tab. Mutually exclusive with the other source-* fields in practice. */
-      sourceMachineSafeguardingId: '', /* Rev.132 — same gap: machine-safeguarding.html already called window.open('action-register.html?fromMachineSafeguarding=...'), keyed by 'Inspection ID' on the machine_safeguarding tab. Mutually exclusive with the other source-* fields in practice. */
-      sourceVehiclePreuseId: '', /* Rev.132 — same gap: vehicle-preuse-inspection.html already called window.open('action-register.html?fromVehiclePreuse=...'), keyed by 'Inspection ID' on the vehicle_preuse_inspection tab. Mutually exclusive with the other source-* fields in practice. */
-      sourceFireExtinguisherInspectionId: '', /* Rev.132 — a SECOND, separate confirmed-missing gap on fire-extinguisher-log.html: its per-unit FE Inspection Log table (tab fe_inspection_log, idCol 'Inspection ID') also calls window.open('action-register.html?fromFireExtinguisher=...') — distinct from the already-wired fromFireExtinguisherRound (the grouped-round hand-off). Mutually exclusive with the other source-* fields in practice. */
-      sourceSecurityPatrolId: '', /* Rev.132 — a bonus finding outside Group A/B/C proper, caught by the same sweep: security-patrol-log.html (tab security_patrol, idCol 'Patrol ID') calls window.open('action-register.html?fromSecurityPatrol=...'), which is a DIFFERENT feature from sourcePatrolId above (that one is the Security Operations Hub's Patrol Tour, security-hub.html, keyed by a different 'patrolId' ctx shape) — this register's own escalate button had no handler at all. Mutually exclusive with the other source-* fields in practice. */
-      sourcePpeIssuanceId: '', /* Rev.132 (Issam, voice+text, 2026-12-05 — "apply the same adjustment... start on the 5 pages that have none yet") — Group B's PPE Issuance (ppe-issuance.html, Individual Issuance table, tab ppe_issuance_indiv, idCol 'Record ID') had no escalate button on the page at all; one was added, wired here for the first time. Mutually exclusive with the other source-* fields in practice. */
-      sourceAreaInspectionId: '', /* Rev.132 — Group C's Area Shift Inspection (area-inspection.html + area-inspection-mobile.html, tab area_inspection, idCol 'Record ID') had no escalate button on either version at all; one was added to both, wired here for the first time. Mutually exclusive with the other source-* fields in practice. */
-      sourceEmergencyReadinessId: '', /* Rev.133 (Issam, voice, 2026-12-05 — "build the page... monthly readiness check") — the second, previously-missing half of Group C's Emergency Preparedness item: a brand-new Monthly Readiness Check register (emergency-readiness-check.html + checklist-mobile.html's 'emergencyreadiness' type, tab emergency_readiness_check, idCol 'Check ID'), distinct from the Mock Drill Register (sourceDrillId above), which covers the periodic drill rather than this monthly equipment walk. Mutually exclusive with the other source-* fields in practice. */
       sourceCraneLiftingId: '', /* Rev.10 — set when this ACT record was forwarded from the Crane & Lifting Pre-Use Inspection Checklist's "Escalate to Action" button. Mutually exclusive with the other source-* fields in practice. */
       sourceFirstAidKitId: '', /* Rev.11 — set when this ACT record was forwarded from the First Aid Kit Monthly Inspection's "Escalate to Action" button. Mutually exclusive with the other source-* fields in practice. */
       sourceContractorComplianceId: '', /* Rev.12 (Issam, 2026-10-15) — set when this ACT record was forwarded from the Contractor Compliance Log's "Escalate to Action" button. Mutually exclusive with the other source-* fields in practice. */
@@ -331,8 +321,12 @@
       sourcePaintingId: '', /* Rev.21 (Issam, voice, 2026-11-17) — set when this ACT record was forwarded from the Painting Checklist's "Escalate to Action" button (keyed by 'Checklist ID'). Mutually exclusive with the other source-* fields in practice. */
       sourceCivilWorkId: '', /* Rev.22 (Issam, voice, 2026-11-17) — set when this ACT record was forwarded from the Civil Work Checklist's "Escalate to Action" button (keyed by 'Checklist ID'). Mutually exclusive with the other source-* fields in practice. */
       sourcePipelineId: '', /* Rev.23 (Issam, voice, 2026-11-17) — set when this ACT record was forwarded from the Pipeline (LPG / Oil) Checklist's "Escalate to Action" button (keyed by 'Checklist ID'). Mutually exclusive with the other source-* fields in practice. */
-      sourceElectricalId: '', /* Rev.130 (Issam, text chat, 2026-12-05) — set when this ACT record was forwarded from the Electrical Work Checklist's "Escalate to Action" button (keyed by 'Checklist ID'), same pattern as Painting/Civil Work/Pipeline above. Mutually exclusive with the other source-* fields in practice. */
       sourcePatrolId: '', /* Rev.24 (Issam, voice, 2026-11-24) — set when this ACT record was forwarded from the Security Operations Hub's Patrol Tour "📋 Action" button (security-hub.html), keyed by the Patrol ID the item was answered on. Mutually exclusive with the other source-* fields in practice. */
+      sourceFireProtectionId: '', /* Rev.118 (Issam, voice, 2026-12-16) — set when this ACT record was forwarded from checklist-mobile.html's Fire Protection Systems Testing "Save and Escalate to Action" button, keyed by its Inspection ID. Mutually exclusive with the other source-* fields in practice. */
+      sourceEyewashShowerId: '', /* Rev.118 — same, for Eyewash & Shower Flush Testing. */
+      sourceMachineSafeguardId: '', /* Rev.118 — same, for Machine Safeguarding Inspection. */
+      sourceCompressedGasId: '', /* Rev.118 — same, for Compressed Gas Inspection. */
+      sourceEmergencyReadinessId: '', /* Rev.118 — same, for the new Emergency Preparedness Monthly Readiness Check (checklist-mobile.html's own emergencyreadiness type, previously missing entirely). */
       residualLevel: '', /* Point 4 — RA Residual Level, required before an incident-linked ACT/CAPA record can be set to Closed; see actionFormHtml()/onSaveAction(). */
       residualComment: '',
       likelihood: '', /* Rev.121 — ACT lane's mandatory Risk Rating pick (1-5); see ratingFieldHTML()/onSaveAction(). */
@@ -479,7 +473,7 @@
     if (state.lane === 'ACT') {
       mount.innerHTML = wrapShell(actionFormHtml() + actionFooterHTML());
       bindShellEvents();
-      bindStepEvents(); /* owner-select/manual-toggle AND (Rev.157) evidence-add/remove bindings — only the #cw-score listener is a no-op here, that element isn't in this form */
+      bindStepEvents(); /* owner-select/manual-toggle bindings — score/evidence listeners no-op, those elements aren't in this form */
       wireActionRating_(); /* Rev.121 — live Risk Score/Severity recompute as Likelihood/Consequence are picked */
       var saveBtn = document.getElementById('cw-act-save');
       if (saveBtn) saveBtn.addEventListener('click', onSaveAction);
@@ -534,9 +528,7 @@
                 ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Scaffold Inspection <strong>' + esc(state.sourceScaffoldInspectionId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
                 : (state.sourceFirePumpLogId
                   ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Fire Pump Test Log <strong>' + esc(state.sourceFirePumpLogId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that log sheet too.</div>'
-                  : (state.sourceFireProtectionSystemsId
-                    ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Fire Protection System Testing <strong>' + esc(state.sourceFireProtectionSystemsId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
-                    : (state.sourceCraneLiftingId
+                  : (state.sourceCraneLiftingId
                     ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Crane &amp; Lifting Inspection <strong>' + esc(state.sourceCraneLiftingId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection entry too.</div>'
                     : (state.sourceCraneInspectionId
                       ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Crane Inspection <strong>' + esc(state.sourceCraneInspectionId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection entry too.</div>'
@@ -564,31 +556,28 @@
                                             ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Civil Work Checklist <strong>' + esc(state.sourceCivilWorkId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
                                             : (state.sourcePipelineId
                                               ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Pipeline (LPG / Oil) Checklist <strong>' + esc(state.sourcePipelineId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
-                                              : (state.sourceElectricalId
-                                                ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Electrical Work Checklist <strong>' + esc(state.sourceElectricalId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
-                                                : (state.sourcePatrolId
-                                                  ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Security Patrol Tour <strong>' + esc(state.sourcePatrolId) + '</strong> — a plain Action: no root cause analysis, no approval gate.</div>'
-                                                  : (state.sourceFireExtinguisherRoundId
-                                                    ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Fire Extinguisher Round <strong>' + esc(state.sourceFireExtinguisherRoundId) + '</strong> — one Action covering every unit with a finding in that round (Monthly Inspection or Annual Service): no root cause analysis, no approval gate. Closing this Action automatically closes that round too.</div>'
+                                              : (state.sourcePatrolId
+                                                ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Security Patrol Tour <strong>' + esc(state.sourcePatrolId) + '</strong> — a plain Action: no root cause analysis, no approval gate.</div>'
+                                                : (state.sourceFireExtinguisherRoundId
+                                                  ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Fire Extinguisher Round <strong>' + esc(state.sourceFireExtinguisherRoundId) + '</strong> — one Action covering every unit with a finding in that round (Monthly Inspection or Annual Service): no root cause analysis, no approval gate. Closing this Action automatically closes that round too.</div>'
+                                                  /* Rev.118 (Issam, voice, 2026-12-16) — the 4 routine checklists'
+                                                     own "Save and Escalate to Action" button on checklist-mobile.html
+                                                     (fireprotection/eyewashshower/machinesafeguard/compressedgas)
+                                                     had no matching hand-off here at all, so the wizard never
+                                                     opened and Issam just saw the plain register. Same neutral
+                                                     banner/no-RCA/no-approval-gate pattern as every other routine
+                                                     checklist above. */
+                                                  : (state.sourceFireProtectionId
+                                                    ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Fire Protection Systems Testing <strong>' + esc(state.sourceFireProtectionId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that test record too.</div>'
                                                     : (state.sourceEyewashShowerId
-                                                      ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Eyewash and Shower Testing <strong>' + esc(state.sourceEyewashShowerId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
-                                                      : (state.sourceCompressedGasId
-                                                        ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Compressed Gas Inspection <strong>' + esc(state.sourceCompressedGasId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
-                                                        : (state.sourceMachineSafeguardingId
-                                                          ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Machine Safeguarding Inspection <strong>' + esc(state.sourceMachineSafeguardingId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
-                                                          : (state.sourceVehiclePreuseId
-                                                            ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Vehicle Pre-Use Inspection <strong>' + esc(state.sourceVehiclePreuseId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
-                                                            : (state.sourceFireExtinguisherInspectionId
-                                                              ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Fire Extinguisher Inspection <strong>' + esc(state.sourceFireExtinguisherInspectionId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
-                                                              : (state.sourceSecurityPatrolId
-                                                                ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Security Patrol Log <strong>' + esc(state.sourceSecurityPatrolId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that patrol record too.</div>'
-                                                                : (state.sourcePpeIssuanceId
-                                                                  ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from PPE Issuance <strong>' + esc(state.sourcePpeIssuanceId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that issuance record too.</div>'
-                                                                  : (state.sourceAreaInspectionId
-                                                                    ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Area Shift Inspection <strong>' + esc(state.sourceAreaInspectionId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
-                                                                    : (state.sourceEmergencyReadinessId
-                                                                      ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Emergency Preparedness Monthly Readiness Check <strong>' + esc(state.sourceEmergencyReadinessId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that readiness check too.</div>'
-                                                                      : '')))))))))))))))))))))))))))))))));
+                                                      ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Eyewash &amp; Shower Flush Testing <strong>' + esc(state.sourceEyewashShowerId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that test record too.</div>'
+                                                      : (state.sourceMachineSafeguardId
+                                                        ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Machine Safeguarding Inspection <strong>' + esc(state.sourceMachineSafeguardId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
+                                                        : (state.sourceCompressedGasId
+                                                          ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Compressed Gas Inspection <strong>' + esc(state.sourceCompressedGasId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
+                                                          : (state.sourceEmergencyReadinessId
+                                                            ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Emergency Preparedness Monthly Readiness Check <strong>' + esc(state.sourceEmergencyReadinessId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
+                                                            : '')))))))))))))))))))))))))));
     /* Point 4 — RA Residual Level, required before closing an
        incident-linked Action. Shown whenever this record is linked to
        an incident (sourceIncidentId set) — not just when Status is
@@ -611,25 +600,10 @@
       ? '<div class="cw-field" style="margin-top:6px"><label>Progress updates</label></div>'
         + '<div id="cw-act-progress-area"><div class="cw-hint">Loading progress log…</div></div>'
       : '';
-    // Rev.157 (Issam, voice, 2026-12-06 — "the evidence field should
-    // appear from the time of the starting form of the action... the
-    // photo which is existing on the evidence is the photo which is
-    // loaded on the checklist"): this lightweight ACT lane never showed
-    // an Evidence field at all until the Action already had an ID (see
-    // progressHtml above, and renderActionProgressArea's own separate
-    // "Add progress update" evidence file) — so a checklist's forwarded
-    // photo links (applyForwardedEvidence_()) had nowhere to appear on
-    // first raise. Reuses the exact same evidenceFieldHTML() the full
-    // CAPA lane's Step 1 already uses (same 📎 preview links, same "Add
-    // Evidence" upload button for attaching more by hand) rather than
-    // building a second, parallel evidence UI — never locked here, since
-    // an Action's evidence isn't gated behind any approval step the way
-    // a CAPA's Step 1 can be.
     return fromHint
       + ratingFieldHTML()
       + '<div class="cw-field"><label>Action description</label>'
       + '<textarea id="cw-act-desc" placeholder="What needs to be done">' + esc(state.caAction || state.description) + '</textarea></div>'
-      + evidenceFieldHTML(false)
       + ownerFieldHTML(false)
       + '<div class="cw-field"><label>Due date</label>'
       + '<input type="date" id="cw-act-due" value="' + esc(state.caDueDate) + '"></div>'
@@ -801,7 +775,6 @@
               notifyHeatStressLogActionCompleted();
               notifyScaffoldInspectionActionCompleted();
               notifyFirePumpActionCompleted();
-              notifyFireProtectionSystemsActionCompleted();
               notifyCraneLiftingActionCompleted();
               notifyCraneInspectionActionCompleted();
               notifyFirstAidKitActionCompleted();
@@ -811,15 +784,6 @@
               notifyForkliftInspectionActionCompleted();
               notifyLotoJobActionCompleted();
               notifyFireExtinguisherRoundActionCompleted();
-              notifyEyewashShowerActionCompleted();
-              notifyCompressedGasActionCompleted();
-              notifyMachineSafeguardingActionCompleted();
-              notifyVehiclePreuseActionCompleted();
-              notifyFireExtinguisherInspectionActionCompleted();
-              notifySecurityPatrolActionCompleted();
-              notifyPpeIssuanceActionCompleted();
-              notifyAreaInspectionActionCompleted();
-              notifyEmergencyReadinessActionCompleted();
               alert(state.capaId + ' marked Closed.'); closeWizard(); if (global.reloadLive) reloadLive();
             })
             .catch(function (err) { restoreButtons(); alert('Log saved, but status update failed to reach the live sheet: ' + err); });
@@ -1259,16 +1223,6 @@
       'Source Heat Stress Log ID': state.sourceHeatStressLogId || '',
       'Source Scaffold Inspection ID': state.sourceScaffoldInspectionId || '',
       'Source Fire Pump Log ID': state.sourceFirePumpLogId || '',
-      'Source Fire Protection Systems ID': state.sourceFireProtectionSystemsId || '',
-      'Source Eyewash Shower ID': state.sourceEyewashShowerId || '',
-      'Source Compressed Gas ID': state.sourceCompressedGasId || '',
-      'Source Machine Safeguarding ID': state.sourceMachineSafeguardingId || '',
-      'Source Vehicle Preuse ID': state.sourceVehiclePreuseId || '',
-      'Source Fire Extinguisher Inspection ID': state.sourceFireExtinguisherInspectionId || '',
-      'Source Security Patrol ID': state.sourceSecurityPatrolId || '',
-      'Source PPE Issuance ID': state.sourcePpeIssuanceId || '',
-      'Source Area Inspection ID': state.sourceAreaInspectionId || '',
-      'Source Emergency Readiness ID': state.sourceEmergencyReadinessId || '',
       'Source Crane Lifting ID': state.sourceCraneLiftingId || '',
       'Source Crane Inspection ID': state.sourceCraneInspectionId || '',
       'Source First Aid Kit ID': state.sourceFirstAidKitId || '',
@@ -1283,8 +1237,12 @@
       'Source Painting Checklist ID': state.sourcePaintingId || '',
       'Source Civil Work Checklist ID': state.sourceCivilWorkId || '',
       'Source Pipeline Checklist ID': state.sourcePipelineId || '',
-      'Source Electrical Checklist ID': state.sourceElectricalId || '',
       'Source Patrol ID': state.sourcePatrolId || '',
+      'Source Fire Protection ID': state.sourceFireProtectionId || '',
+      'Source Eyewash Shower ID': state.sourceEyewashShowerId || '',
+      'Source Machine Safeguard ID': state.sourceMachineSafeguardId || '',
+      'Source Compressed Gas ID': state.sourceCompressedGasId || '',
+      'Source Emergency Readiness ID': state.sourceEmergencyReadinessId || '',
       'RA Residual Level': state.residualLevel || '',
       'RA Residual Comment': state.residualComment || '',
       /* Point (Issam, 2026-10-10): this used to be hardcoded to 'Low'
@@ -1358,16 +1316,6 @@
       [state.sourceHeatStressLogId, 'Heat Stress / WBGT Log ' + state.sourceHeatStressLogId],
       [state.sourceScaffoldInspectionId, 'Scaffold Inspection ' + state.sourceScaffoldInspectionId],
       [state.sourceFirePumpLogId, 'Fire Pump Test Log ' + state.sourceFirePumpLogId],
-      [state.sourceFireProtectionSystemsId, 'Fire Protection System Testing ' + state.sourceFireProtectionSystemsId],
-      [state.sourceEyewashShowerId, 'Eyewash and Shower Testing ' + state.sourceEyewashShowerId],
-      [state.sourceCompressedGasId, 'Compressed Gas Inspection ' + state.sourceCompressedGasId],
-      [state.sourceMachineSafeguardingId, 'Machine Safeguarding Inspection ' + state.sourceMachineSafeguardingId],
-      [state.sourceVehiclePreuseId, 'Vehicle Pre-Use Inspection ' + state.sourceVehiclePreuseId],
-      [state.sourceFireExtinguisherInspectionId, 'Fire Extinguisher Inspection ' + state.sourceFireExtinguisherInspectionId],
-      [state.sourceSecurityPatrolId, 'Security Patrol Log ' + state.sourceSecurityPatrolId],
-      [state.sourcePpeIssuanceId, 'PPE Issuance ' + state.sourcePpeIssuanceId],
-      [state.sourceAreaInspectionId, 'Area Shift Inspection ' + state.sourceAreaInspectionId],
-      [state.sourceEmergencyReadinessId, 'Emergency Preparedness Monthly Readiness Check ' + state.sourceEmergencyReadinessId],
       [state.sourceCraneLiftingId, 'Crane & Lifting Inspection ' + state.sourceCraneLiftingId],
       [state.sourceCraneInspectionId, 'Crane Inspection ' + state.sourceCraneInspectionId],
       [state.sourceFirstAidKitId, 'First Aid Kit Inspection ' + state.sourceFirstAidKitId],
@@ -1382,7 +1330,6 @@
       [state.sourcePaintingId, 'Painting Checklist ' + state.sourcePaintingId],
       [state.sourceCivilWorkId, 'Civil Work Checklist ' + state.sourceCivilWorkId],
       [state.sourcePipelineId, 'Pipeline (LPG / Oil) Checklist ' + state.sourcePipelineId],
-      [state.sourceElectricalId, 'Electrical Work Checklist ' + state.sourceElectricalId],
       [state.sourcePatrolId, 'Security Patrol Tour ' + state.sourcePatrolId],
       [state.sourceFireExtinguisherRoundId, 'Fire Extinguisher Round ' + state.sourceFireExtinguisherRoundId],
     ];
@@ -1706,186 +1653,6 @@
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
   }
 
-  /* Rev.131 (Issam, text chat, 2026-12-05) — mirrors notifySourceFirePump()
-     exactly, for Fire Protection System Testing: writes the durable
-     "Action Reference" back to the one inspection row that escalated
-     it. fire-protection-systems-log.html's own Escalate button already
-     expected this hand-off to exist — it didn't, until now. */
-  function notifySourceFireProtectionSystems() {
-    if (!state.sourceFireProtectionSystemsId) return;
-    fetch(SHEETS_URL + '?action=update&tab=fire_protection_systems&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceFireProtectionSystemsId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 (Issam, voice+text, 2026-12-05 — "apply the same adjustment
-     for all webpages on group a,b and c") — mirrors
-     notifySourceFireProtectionSystems() exactly, for Eyewash and Shower
-     Testing: writes the durable "Action Reference" back to the one
-     inspection row that escalated it. eyewash-shower-testing.html's own
-     Escalate button already expected this hand-off to exist — it
-     didn't, until now. */
-  function notifySourceEyewashShower() {
-    if (!state.sourceEyewashShowerId) return;
-    fetch(SHEETS_URL + '?action=update&tab=eyewash_shower_testing&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceEyewashShowerId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — same gap, for Compressed Gas Inspection: writes
-     "Action Reference" back to the compressed_gas_inspection tab. */
-  function notifySourceCompressedGas() {
-    if (!state.sourceCompressedGasId) return;
-    fetch(SHEETS_URL + '?action=update&tab=compressed_gas_inspection&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceCompressedGasId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — same gap, for Machine Safeguarding Inspection: writes
-     "Action Reference" back to the machine_safeguarding tab. */
-  function notifySourceMachineSafeguarding() {
-    if (!state.sourceMachineSafeguardingId) return;
-    fetch(SHEETS_URL + '?action=update&tab=machine_safeguarding&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceMachineSafeguardingId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — same gap, for Vehicle Pre-Use Inspection: writes
-     "Action Reference" back to the vehicle_preuse_inspection tab. */
-  function notifySourceVehiclePreuse() {
-    if (!state.sourceVehiclePreuseId) return;
-    fetch(SHEETS_URL + '?action=update&tab=vehicle_preuse_inspection&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceVehiclePreuseId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — a SECOND, separate confirmed-missing gap on
-     fire-extinguisher-log.html itself: its per-unit FE Inspection Log
-     table (distinct from the already-wired Fire Extinguisher Round)
-     also calls the escalate hand-off. Writes "Action Reference" back
-     to the fe_inspection_log tab, keyed by 'Inspection ID'. */
-  function notifySourceFireExtinguisherInspection() {
-    if (!state.sourceFireExtinguisherInspectionId) return;
-    fetch(SHEETS_URL + '?action=update&tab=fe_inspection_log&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceFireExtinguisherInspectionId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — a bonus finding outside Group A/B/C proper: writes
-     "Action Reference" back to the security_patrol tab (distinct from
-     the Security Hub Patrol Tour's own notifySourcePatrol, which is
-     a different feature keyed on a different ctx shape). */
-  function notifySourceSecurityPatrol() {
-    if (!state.sourceSecurityPatrolId) return;
-    fetch(SHEETS_URL + '?action=update&tab=security_patrol&idCol=' + encodeURIComponent('Patrol ID') + '&id=' + encodeURIComponent(state.sourceSecurityPatrolId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 (Issam, voice+text, 2026-12-05) — new hand-off for Group B's
-     PPE Issuance (ppe-issuance.html, Individual Issuance table): writes
-     "Action Reference" back to the ppe_issuance_indiv tab, keyed by
-     'Record ID'. */
-  function notifySourcePpeIssuance() {
-    if (!state.sourcePpeIssuanceId) return;
-    fetch(SHEETS_URL + '?action=update&tab=ppe_issuance_indiv&idCol=' + encodeURIComponent('Record ID') + '&id=' + encodeURIComponent(state.sourcePpeIssuanceId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Storage Conditions
-     hand-off (chemical-inventory.html, Storage Conditions table, build
-     item 4): writes "Action Reference" back to the
-     chemical_storage_conditions tab, keyed by 'Inspection Ref'. */
-  function notifySourceChemicalStorage() {
-    if (!state.sourceChemicalStorageId) return;
-    fetch(SHEETS_URL + '?action=update&tab=chemical_storage_conditions&idCol=' + encodeURIComponent('Inspection Ref') + '&id=' + encodeURIComponent(state.sourceChemicalStorageId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Spill Records hand-off
-     (chemical-inventory.html, Spill Records table, build item 15): writes
-     "CAPA Ref" back to the chemical_spill_records tab, keyed by
-     'Spill Ref'. (The Incident Register's own, separate, fromChemicalSpill
-     hand-off writes "Incident Ref" back to the same row — see
-     incident-register.html.) */
-  function notifySourceChemicalSpill() {
-    if (!state.sourceChemicalSpillId) return;
-    fetch(SHEETS_URL + '?action=update&tab=chemical_spill_records&idCol=' + encodeURIComponent('Spill Ref') + '&id=' + encodeURIComponent(state.sourceChemicalSpillId), {
-      method: 'POST',
-      body: JSON.stringify({ 'CAPA Ref': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Water Quality Lab Register hand-off (Issam, voice, 2026-12-08):
-     writes "Action Reference" back to the water_quality tab, keyed by
-     'Record ID'. */
-  function notifySourceWaterQuality() {
-    if (!state.sourceWaterQualityId) return;
-    fetch(SHEETS_URL + '?action=update&tab=water_quality&idCol=' + encodeURIComponent('Record ID') + '&id=' + encodeURIComponent(state.sourceWaterQualityId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.176 (Issam, voice, 2026-12-09) — Cooling & Process Water Treatment
-     Log hand-off: writes "Action Reference" back to the
-     cooling_process_water tab, keyed by 'Record ID'. Built once spec
-     limits existed for this log (see water-quality.html's WQSpecLimits). */
-  function notifySourceCoolingProcessWater() {
-    if (!state.sourceCoolingProcessWaterId) return;
-    fetch(SHEETS_URL + '?action=update&tab=cooling_process_water&idCol=' + encodeURIComponent('Record ID') + '&id=' + encodeURIComponent(state.sourceCoolingProcessWaterId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.176 (Issam, voice, 2026-12-09) — Drinking Water — REDA/ALS
-     hand-off: writes "Action Reference" back to the drinking_water_reda
-     tab, keyed by 'Record ID'. */
-  function notifySourceDrinkingWaterReda() {
-    if (!state.sourceDrinkingWaterRedaId) return;
-    fetch(SHEETS_URL + '?action=update&tab=drinking_water_reda&idCol=' + encodeURIComponent('Record ID') + '&id=' + encodeURIComponent(state.sourceDrinkingWaterRedaId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — new hand-off for Group C's Area Shift Inspection
-     (area-inspection.html / area-inspection-mobile.html): writes
-     "Action Reference" back to the area_inspection tab, keyed by
-     'Record ID'. */
-  function notifySourceAreaInspection() {
-    if (!state.sourceAreaInspectionId) return;
-    fetch(SHEETS_URL + '?action=update&tab=area_inspection&idCol=' + encodeURIComponent('Record ID') + '&id=' + encodeURIComponent(state.sourceAreaInspectionId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.133 — new hand-off for the brand-new Emergency Preparedness
-     Monthly Readiness Check (emergency-readiness-check.html / the
-     'emergencyreadiness' checklist-mobile.html type): writes "Action
-     Reference" back to the emergency_readiness_check tab, keyed by
-     'Check ID'. */
-  function notifySourceEmergencyReadiness() {
-    if (!state.sourceEmergencyReadinessId) return;
-    fetch(SHEETS_URL + '?action=update&tab=emergency_readiness_check&idCol=' + encodeURIComponent('Check ID') + '&id=' + encodeURIComponent(state.sourceEmergencyReadinessId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
   /* Rev.10 (Issam, 2026-10-14) — mirrors notifySourceFirePump() exactly,
      for the Crane & Lifting Pre-Use Inspection Checklist: writes the
      durable "Action Reference" back to the one checklist entry that
@@ -1996,6 +1763,48 @@
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
   }
 
+  /* Rev.118 (Issam, voice, 2026-12-16) — mirrors notifySourceForkliftInspection()
+     exactly, for the 4 routine checklists whose checklist-mobile.html
+     "Save and Escalate to Action" hand-off had no matching code here at
+     all (see the banner block and openFromX functions below for the
+     same fix). Writes the durable "Action Reference" back to the one
+     checklist entry that escalated it. Only fires on first save. */
+  function notifySourceFireProtection() {
+    if (!state.sourceFireProtectionId) return;
+    fetch(SHEETS_URL + '?action=update&tab=fire_protection_systems&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceFireProtectionId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+  function notifySourceEyewashShower() {
+    if (!state.sourceEyewashShowerId) return;
+    fetch(SHEETS_URL + '?action=update&tab=eyewash_shower_testing&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceEyewashShowerId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+  function notifySourceMachineSafeguard() {
+    if (!state.sourceMachineSafeguardId) return;
+    fetch(SHEETS_URL + '?action=update&tab=machine_safeguarding&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceMachineSafeguardId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+  function notifySourceCompressedGas() {
+    if (!state.sourceCompressedGasId) return;
+    fetch(SHEETS_URL + '?action=update&tab=compressed_gas_inspection&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceCompressedGasId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+  function notifySourceEmergencyReadiness() {
+    if (!state.sourceEmergencyReadinessId) return;
+    fetch(SHEETS_URL + '?action=update&tab=emergency_readiness&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceEmergencyReadinessId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+
   /* Rev.16 (Issam, 2026-11-02) — mirrors notifyScaffoldInspectionActionCompleted()
      exactly, for the Forklift Inspection Register: once this ACT-lane
      record reaches Closed, the one inspection that escalated it has
@@ -2100,13 +1909,6 @@
       body: JSON.stringify({ 'Action Reference': state.capaId }),
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
   }
-  function notifySourceElectrical() {
-    if (!state.sourceElectricalId) return;
-    fetch(SHEETS_URL + '?action=update&tab=electrical_checklist&idCol=' + encodeURIComponent('Checklist ID') + '&id=' + encodeURIComponent(state.sourceElectricalId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Action Reference': state.capaId }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
 
   /* Rev.09 (Issam, 2026-10-14) — mirrors notifyScaffoldInspectionActionCompleted()
      exactly, for the Fire Pump Test Log: once this ACT-lane record
@@ -2115,107 +1917,6 @@
   function notifyFirePumpActionCompleted() {
     if (!state.sourceFirePumpLogId || state.lane !== 'ACT' || state.status !== 'Closed') return;
     fetch(SHEETS_URL + '?action=update&tab=fire_pump_log&idCol=' + encodeURIComponent('Log ID') + '&id=' + encodeURIComponent(state.sourceFirePumpLogId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Status': 'Closed' }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.131 (Issam, text chat, 2026-12-05) — mirrors
-     notifyFirePumpActionCompleted() exactly, for Fire Protection System
-     Testing: once this ACT-lane record reaches Closed, the one
-     inspection row that escalated it has its own Status set to Closed
-     too. Fire-and-forget and idempotent. */
-  function notifyFireProtectionSystemsActionCompleted() {
-    if (!state.sourceFireProtectionSystemsId || state.lane !== 'ACT' || state.status !== 'Closed') return;
-    fetch(SHEETS_URL + '?action=update&tab=fire_protection_systems&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceFireProtectionSystemsId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Status': 'Closed' }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 (Issam, voice+text, 2026-12-05) — mirrors
-     notifyFireProtectionSystemsActionCompleted() exactly, for Eyewash
-     and Shower Testing. Fire-and-forget and idempotent. */
-  function notifyEyewashShowerActionCompleted() {
-    if (!state.sourceEyewashShowerId || state.lane !== 'ACT' || state.status !== 'Closed') return;
-    fetch(SHEETS_URL + '?action=update&tab=eyewash_shower_testing&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceEyewashShowerId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Status': 'Closed' }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — same pattern, for Compressed Gas Inspection. */
-  function notifyCompressedGasActionCompleted() {
-    if (!state.sourceCompressedGasId || state.lane !== 'ACT' || state.status !== 'Closed') return;
-    fetch(SHEETS_URL + '?action=update&tab=compressed_gas_inspection&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceCompressedGasId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Status': 'Closed' }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — same pattern, for Machine Safeguarding Inspection. */
-  function notifyMachineSafeguardingActionCompleted() {
-    if (!state.sourceMachineSafeguardingId || state.lane !== 'ACT' || state.status !== 'Closed') return;
-    fetch(SHEETS_URL + '?action=update&tab=machine_safeguarding&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceMachineSafeguardingId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Status': 'Closed' }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — same pattern, for Vehicle Pre-Use Inspection. */
-  function notifyVehiclePreuseActionCompleted() {
-    if (!state.sourceVehiclePreuseId || state.lane !== 'ACT' || state.status !== 'Closed') return;
-    fetch(SHEETS_URL + '?action=update&tab=vehicle_preuse_inspection&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceVehiclePreuseId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Status': 'Closed' }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — same pattern, for the fe_inspection_log second gap. Note:
-     this table's sheet has no formal 'Status' lifecycle column (it's a
-     per-unit check table, not a pass/fail register) — this write is a
-     harmless no-op there, kept only for consistency with every other
-     notify*ActionCompleted() function. */
-  function notifyFireExtinguisherInspectionActionCompleted() {
-    if (!state.sourceFireExtinguisherInspectionId || state.lane !== 'ACT' || state.status !== 'Closed') return;
-    fetch(SHEETS_URL + '?action=update&tab=fe_inspection_log&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceFireExtinguisherInspectionId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Status': 'Closed' }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — same pattern, for Security Patrol Log. */
-  function notifySecurityPatrolActionCompleted() {
-    if (!state.sourceSecurityPatrolId || state.lane !== 'ACT' || state.status !== 'Closed') return;
-    fetch(SHEETS_URL + '?action=update&tab=security_patrol&idCol=' + encodeURIComponent('Patrol ID') + '&id=' + encodeURIComponent(state.sourceSecurityPatrolId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Status': 'Closed' }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — same pattern, for PPE Issuance. */
-  function notifyPpeIssuanceActionCompleted() {
-    if (!state.sourcePpeIssuanceId || state.lane !== 'ACT' || state.status !== 'Closed') return;
-    fetch(SHEETS_URL + '?action=update&tab=ppe_issuance_indiv&idCol=' + encodeURIComponent('Record ID') + '&id=' + encodeURIComponent(state.sourcePpeIssuanceId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Status': 'Closed' }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.132 — same pattern, for Area Shift Inspection. */
-  function notifyAreaInspectionActionCompleted() {
-    if (!state.sourceAreaInspectionId || state.lane !== 'ACT' || state.status !== 'Closed') return;
-    fetch(SHEETS_URL + '?action=update&tab=area_inspection&idCol=' + encodeURIComponent('Record ID') + '&id=' + encodeURIComponent(state.sourceAreaInspectionId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Status': 'Closed' }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
-  }
-
-  /* Rev.133 — same pattern, for the Emergency Preparedness Monthly
-     Readiness Check. */
-  function notifyEmergencyReadinessActionCompleted() {
-    if (!state.sourceEmergencyReadinessId || state.lane !== 'ACT' || state.status !== 'Closed') return;
-    fetch(SHEETS_URL + '?action=update&tab=emergency_readiness_check&idCol=' + encodeURIComponent('Check ID') + '&id=' + encodeURIComponent(state.sourceEmergencyReadinessId), {
       method: 'POST',
       body: JSON.stringify({ 'Status': 'Closed' }),
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
@@ -2329,7 +2030,6 @@
             notifySourceHeatStressLog();
             notifySourceScaffoldInspection();
             notifySourceFirePump();
-            notifySourceFireProtectionSystems();
             notifySourceCraneLifting();
             notifySourceCraneInspection();
             notifySourceFirstAidKit();
@@ -2338,28 +2038,18 @@
             notifySourceChemicalSds();
             notifySourceViolation();
             notifySourceForkliftInspection();
+            notifySourceFireProtection();
+            notifySourceEyewashShower();
+            notifySourceMachineSafeguard();
+            notifySourceCompressedGas();
+            notifySourceEmergencyReadiness();
             notifySourceLotoJob();
             notifySourceHarness();
             notifySourceHotWork();
             notifySourcePainting();
             notifySourceCivilWork();
             notifySourcePipeline();
-            notifySourceElectrical();
             notifySourceFireExtinguisherRound();
-            notifySourceEyewashShower();
-            notifySourceCompressedGas();
-            notifySourceMachineSafeguarding();
-            notifySourceVehiclePreuse();
-            notifySourceFireExtinguisherInspection();
-            notifySourceSecurityPatrol();
-            notifySourcePpeIssuance();
-            notifySourceChemicalStorage();
-            notifySourceChemicalSpill();
-            notifySourceWaterQuality();
-            notifySourceCoolingProcessWater();
-            notifySourceDrinkingWaterReda();
-            notifySourceAreaInspection();
-            notifySourceEmergencyReadiness();
             notifyIncidentActionCompleted();
             notifyIncidentResidual();
             notifyLotoAuditActionCompleted();
@@ -2367,7 +2057,6 @@
             notifyHeatStressLogActionCompleted();
             notifyScaffoldInspectionActionCompleted();
             notifyFirePumpActionCompleted();
-            notifyFireProtectionSystemsActionCompleted();
             notifyCraneLiftingActionCompleted();
             notifyCraneInspectionActionCompleted();
             notifyFirstAidKitActionCompleted();
@@ -2377,31 +2066,10 @@
             notifyForkliftInspectionActionCompleted();
             notifyLotoJobActionCompleted();
             notifyFireExtinguisherRoundActionCompleted();
-            notifyEyewashShowerActionCompleted();
-            notifyCompressedGasActionCompleted();
-            notifyMachineSafeguardingActionCompleted();
-            notifyVehiclePreuseActionCompleted();
-            notifyFireExtinguisherInspectionActionCompleted();
-            notifySecurityPatrolActionCompleted();
-            notifyPpeIssuanceActionCompleted();
-            notifyAreaInspectionActionCompleted();
-            notifyEmergencyReadinessActionCompleted();
             carryOverObservationPhoto(state.capaId, state.sourceObservationCaseId);
-            /* Rev.157 (Issam, voice, 2026-12-06) — persistAction() (this
-               lightweight ACT lane) never called uploadInitialEvidence()
-               at all before, so a checklist's forwarded photo links
-               (applyForwardedEvidence_(), above) would show in the
-               Evidence field while the form was open but vanish on
-               save, never actually written to the 'Initial Evidence'
-               column. Mirrors the full CAPA lane's own first-save call
-               just above exactly. */
-            function finishActSave_() {
-              alert(state.capaId + ' saved.');
-              closeWizard();
-              if (global.reloadLive) reloadLive();
-            }
-            if (state.initialEvidenceFiles.length || state.initialEvidenceUrls.length) uploadInitialEvidence(finishActSave_);
-            else finishActSave_();
+            alert(state.capaId + ' saved.');
+            closeWizard();
+            if (global.reloadLive) reloadLive();
           } else {
             alert('Save did not confirm success: ' + JSON.stringify(result));
             render();
@@ -2432,7 +2100,6 @@
             notifyHeatStressLogActionCompleted();
             notifyScaffoldInspectionActionCompleted();
             notifyFirePumpActionCompleted();
-            notifyFireProtectionSystemsActionCompleted();
             notifyCraneLiftingActionCompleted();
             notifyCraneInspectionActionCompleted();
             notifyFirstAidKitActionCompleted();
@@ -2442,24 +2109,9 @@
             notifyForkliftInspectionActionCompleted();
             notifyLotoJobActionCompleted();
             notifyFireExtinguisherRoundActionCompleted();
-            notifyEyewashShowerActionCompleted();
-            notifyCompressedGasActionCompleted();
-            notifyMachineSafeguardingActionCompleted();
-            notifyVehiclePreuseActionCompleted();
-            notifyFireExtinguisherInspectionActionCompleted();
-            notifySecurityPatrolActionCompleted();
-            notifyPpeIssuanceActionCompleted();
-            notifyAreaInspectionActionCompleted();
-            notifyEmergencyReadinessActionCompleted();
-            // Rev.157 — same evidence-persist call as the first-save
-            // branch above, for a later update to an existing Action.
-            function finishActSaveUpdate_() {
-              alert(state.capaId + ' saved.');
-              closeWizard();
-              if (global.reloadLive) reloadLive();
-            }
-            if (state.initialEvidenceFiles.length || state.initialEvidenceUrls.length) uploadInitialEvidence(finishActSaveUpdate_);
-            else finishActSaveUpdate_();
+            alert(state.capaId + ' saved.');
+            closeWizard();
+            if (global.reloadLive) reloadLive();
           } else {
             alert('Save did not confirm success: ' + JSON.stringify(result));
             render();
@@ -2528,9 +2180,9 @@
           /* Wait for evidence to finish uploading (if any) BEFORE
              notifying the owner, so the email can include real links
              rather than firing before the links even exist. */
-          if (state.initialEvidenceFiles.length || state.initialEvidenceUrls.length) uploadInitialEvidence(notifyNewCapaOwner);
+          if (state.initialEvidenceFiles.length) uploadInitialEvidence(notifyNewCapaOwner);
           else notifyNewCapaOwner();
-        } else if (state.initialEvidenceFiles.length || state.initialEvidenceUrls.length) {
+        } else if (state.initialEvidenceFiles.length) {
           uploadInitialEvidence(); /* not the first save — no owner-notification tied to this one */
         }
         if (finishing) {
@@ -2582,66 +2234,47 @@
         });
     }
 
-    doWrite();
-  }
+    /* Uploads every pending Step 1 evidence file (there can be several)
+       using the same mechanism already built for ML-01 evidence, one
+       at a time — sequential, not parallel, to avoid hammering the
+       Drive-upload endpoint with a burst of simultaneous requests.
+       Once all succeed, writes the FULL combined list (whatever was
+       already attached, plus the newly uploaded ones) to the sheet in
+       a single update — never overwrites earlier evidence, only adds
+       to it. Needs a real CAPA ID first, which doesn't exist until
+       after the first successful save, so this always runs AFTER
+       doWrite() succeeds, never before or during it. Takes an optional
+       callback, run once the sheet update completes (or immediately,
+       if nothing actually uploaded) — used to sequence the owner
+       notification after evidence, not before. */
+    function uploadInitialEvidence(cb) {
+      var pending = state.initialEvidenceFiles.slice();
+      var newUrls = [];
 
-  /* Uploads every pending Step 1/Action evidence file (there can be
-     several) using the same mechanism already built for ML-01
-     evidence, one at a time — sequential, not parallel, to avoid
-     hammering the Drive-upload endpoint with a burst of simultaneous
-     requests. Once all succeed, writes the FULL combined list
-     (whatever was already attached, plus the newly uploaded ones) to
-     the sheet in a single update — never overwrites earlier evidence,
-     only adds to it. Needs a real CAPA ID first, which doesn't exist
-     until after the first successful save, so this always runs AFTER
-     a save succeeds, never before or during it. Takes an optional
-     callback, run once the sheet update completes (or immediately, if
-     nothing actually uploaded) — used to sequence the owner
-     notification after evidence, not before.
-     Rev.157 (Issam, voice, 2026-12-06) — hoisted out of persist()'s
-     own closure (where it lived alone, full-CAPA-lane only) to this
-     module scope, so persistAction() (the lightweight ACT lane) can
-     call it too — needed once ACT-lane Actions could also carry
-     forwarded checklist evidence via applyForwardedEvidence_(). */
-  function uploadInitialEvidence(cb) {
-    var pending = state.initialEvidenceFiles.slice();
-    var newUrls = [];
-
-    function next() {
-      if (!pending.length) {
-        if (newUrls.length) state.initialEvidenceUrls = state.initialEvidenceUrls.concat(newUrls);
-        state.initialEvidenceFiles = [];
-        /* This used to only ever write the 'Initial Evidence' column
-           when newUrls.length (i.e. a NEW file was actually uploaded
-           just now). That left a silent gap: links that arrive
-           already-known — openFromIncident's own async incident-photo
-           carry-over, and now the mobile checklists' forwarded
-           ctx.attachmentLinks via applyForwardedEvidence_() — show up
-           fine in the Evidence field while the form is open (straight
-           from state.initialEvidenceUrls), but were NEVER actually
-           saved to the sheet unless the person also happened to attach
-           one more file by hand. Checked here on
-           state.initialEvidenceUrls.length instead (which already
-           includes any carried-over links), so those persist on the
-           very first save, not only when something new is added on
-           top. */
-        if (state.initialEvidenceUrls.length) {
-          fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
-            method: 'POST', body: JSON.stringify({ 'Initial Evidence': state.initialEvidenceUrls.join('\n') }),
-          })
-            .then(function () { if (global.reloadLive) reloadLive(); if (cb) cb(); })
-            .catch(function (err) { console.warn('Could not attach evidence links to ' + state.capaId + ': ' + err); if (cb) cb(); });
-        } else if (cb) cb();
-        return;
+      function next() {
+        if (!pending.length) {
+          if (newUrls.length) {
+            state.initialEvidenceUrls = state.initialEvidenceUrls.concat(newUrls);
+            state.initialEvidenceFiles = [];
+            fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
+              method: 'POST', body: JSON.stringify({ 'Initial Evidence': state.initialEvidenceUrls.join('\n') }),
+            })
+              .then(function () { if (global.reloadLive) reloadLive(); if (cb) cb(); })
+              .catch(function (err) { console.warn('Could not attach evidence links to ' + state.capaId + ': ' + err); if (cb) cb(); });
+          } else if (cb) cb();
+          return;
+        }
+        var file = pending.shift();
+        uploadEvidence(file, state.capaId, function (url) {
+          if (url) newUrls.push(url);
+          else console.warn('Evidence upload failed for ' + file.name + ' on ' + state.capaId + ' — CAPA itself was still saved successfully.');
+          next();
+        });
       }
-      var file = pending.shift();
-      uploadEvidence(file, state.capaId, function (url) {
-        if (url) newUrls.push(url);
-        else console.warn('Evidence upload failed for ' + file.name + ' on ' + state.capaId + ' — CAPA itself was still saved successfully.');
-        next();
-      });
+      next();
     }
-    next();
+
+    doWrite();
   }
 
   function setButtonsSaving(isSaving) {
@@ -2751,16 +2384,6 @@
     state.sourceHeatStressLogId = col('Source Heat Stress Log ID');
     state.sourceScaffoldInspectionId = col('Source Scaffold Inspection ID');
     state.sourceFirePumpLogId = col('Source Fire Pump Log ID');
-    state.sourceFireProtectionSystemsId = col('Source Fire Protection Systems ID');
-    state.sourceEyewashShowerId = col('Source Eyewash Shower ID');
-    state.sourceCompressedGasId = col('Source Compressed Gas ID');
-    state.sourceMachineSafeguardingId = col('Source Machine Safeguarding ID');
-    state.sourceVehiclePreuseId = col('Source Vehicle Preuse ID');
-    state.sourceFireExtinguisherInspectionId = col('Source Fire Extinguisher Inspection ID');
-    state.sourceSecurityPatrolId = col('Source Security Patrol ID');
-    state.sourcePpeIssuanceId = col('Source PPE Issuance ID');
-    state.sourceAreaInspectionId = col('Source Area Inspection ID');
-    state.sourceEmergencyReadinessId = col('Source Emergency Readiness ID');
     state.sourceCraneLiftingId = col('Source Crane Lifting ID');
     state.sourceCraneInspectionId = col('Source Crane Inspection ID');
     state.sourceFirstAidKitId = col('Source First Aid Kit ID');
@@ -2775,8 +2398,12 @@
     state.sourcePaintingId = col('Source Painting Checklist ID');
     state.sourceCivilWorkId = col('Source Civil Work Checklist ID');
     state.sourcePipelineId = col('Source Pipeline Checklist ID');
-    state.sourceElectricalId = col('Source Electrical Checklist ID');
     state.sourcePatrolId = col('Source Patrol ID');
+    state.sourceFireProtectionId = col('Source Fire Protection ID');
+    state.sourceEyewashShowerId = col('Source Eyewash Shower ID');
+    state.sourceMachineSafeguardId = col('Source Machine Safeguard ID');
+    state.sourceCompressedGasId = col('Source Compressed Gas ID');
+    state.sourceEmergencyReadinessId = col('Source Emergency Readiness ID');
     state.residualLevel = col('RA Residual Level');
     state.residualComment = col('RA Residual Comment');
 
@@ -3403,35 +3030,6 @@
   /* ── Public entry points ──────────────────────────────────── */
   function openNew() { injectStyles(); resetState(); currentStep = 1; loadUserDirectory(render); }
 
-  /* Rev.157 (Issam, voice, 2026-12-06 — "the evidence field should
-     appear from the time of the starting form of the action... the
-     photo which is existing on the evidence is the photo which is
-     loaded on the checklist"): the mobile checklist hand-off (Rev.156)
-     only ever put the attachment links as plain text inside
-     ctx.description — useful to read, but not an actual Evidence
-     entry, so the Evidence field itself stayed empty until someone
-     manually attached something. checklist-mobile.html/
-     vehicle-preuse-mobile.html/area-inspection-mobile.html's escalate
-     hand-offs now ALSO send the raw list of already-uploaded Drive
-     links as ctx.attachmentLinks (the exact same links, no re-upload —
-     this only ever reads them, never writes). Folding them straight
-     into state.initialEvidenceUrls (BEFORE the first render(), not via
-     an async fetch like openFromIncident's own incident-photo
-     carry-over above) means evidenceFieldHTML() shows them, each as a
-     clickable 📎 preview link, the instant the new Action form opens —
-     exactly the "visible from the start of the form" behavior asked
-     for, reusing the SAME Evidence field/column every other evidence
-     attachment (manual or incident-carried) already goes through, so
-     nothing downstream (save, CAPA completion email, etc.) needed to
-     change. Called right after resetState() (which already zeroes
-     initialEvidenceUrls) in every checklist-type escalate handler
-     below, so it only ever appends onto a fresh array. */
-  function applyForwardedEvidence_(ctx) {
-    if (ctx.attachmentLinks && ctx.attachmentLinks.length) {
-      state.initialEvidenceUrls = (state.initialEvidenceUrls || []).concat(ctx.attachmentLinks);
-    }
-  }
-
   /* Raised from the Incident Register's "Decide" panel — never a
      freestanding user choice. lane is 'CAPA' or 'ACT', already decided
      over there from the incident's RA Level (isCapaEligible); this
@@ -3612,7 +3210,6 @@
     state.description = ctx.description || '';
     state.source = 'Confined Space Entry';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3648,7 +3245,6 @@
     state.description = ctx.description || '';
     state.source = 'Scaffold Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -3690,271 +3286,6 @@
     loadUserDirectory(render);
   }
 
-  /* Rev.131 (Issam, text chat, 2026-12-05) — Fire Protection System
-     Testing hand-off — action-register.html?fromFireProtectionSystems=
-     FPS-00XX&lane=ACT, opened by fire-protection-systems-log.html's own
-     escalateToAction(), which stores { inspectionId, description, date }
-     in sessionStorage as incomingFireProtectionSystemsContext. Mirrors
-     openFromFirePump() exactly; this handler simply didn't exist before. */
-  function openFromFireProtectionSystems(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceFireProtectionSystemsId = ctx.inspectionId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Fire Protection System Testing';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.132 (Issam, voice+text, 2026-12-05) — Eyewash and Shower Testing
-     hand-off — action-register.html?fromEyewashShower=<id>&lane=ACT,
-     opened by eyewash-shower-testing.html's own escalateToAction(),
-     which stores { inspectionId, description, date } in sessionStorage
-     as incomingEyewashShowerContext. Mirrors openFromFireProtectionSystems()
-     exactly; this handler simply didn't exist before. */
-  function openFromEyewashShower(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceEyewashShowerId = ctx.inspectionId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Eyewash and Shower Testing';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.132 — Compressed Gas Inspection hand-off —
-     action-register.html?fromCompressedGas=<id>&lane=ACT, opened by
-     compressed-gas-inspection.html's escalateToAction(), storing
-     incomingCompressedGasContext. Same gap, same fix. */
-  function openFromCompressedGas(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceCompressedGasId = ctx.inspectionId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Compressed Gas Inspection';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.132 — Machine Safeguarding Inspection hand-off —
-     action-register.html?fromMachineSafeguarding=<id>&lane=ACT, opened
-     by machine-safeguarding.html's escalateToAction(), storing
-     incomingMachineSafeguardingContext. Same gap, same fix. */
-  function openFromMachineSafeguarding(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceMachineSafeguardingId = ctx.inspectionId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Machine Safeguarding Inspection';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.132 — Vehicle Pre-Use Inspection hand-off —
-     action-register.html?fromVehiclePreuse=<id>&lane=ACT, opened by
-     vehicle-preuse-inspection.html's escalateToAction(), storing
-     incomingVehiclePreuseContext. Same gap, same fix. */
-  function openFromVehiclePreuse(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceVehiclePreuseId = ctx.inspectionId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Vehicle Pre-Use Inspection';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.132 — a SECOND, separate hand-off on fire-extinguisher-log.html
-     itself: action-register.html?fromFireExtinguisher=<id>&lane=ACT,
-     opened by the per-unit FE Inspection Log table's own
-     escalateToAction() (distinct from the already-wired
-     fromFireExtinguisherRound grouped-round hand-off), storing
-     incomingFireExtinguisherContext. */
-  function openFromFireExtinguisherInspection(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceFireExtinguisherInspectionId = ctx.inspectionId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Fire Extinguisher Inspection';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.132 — a bonus finding outside Group A/B/C proper: Security
-     Patrol Log hand-off — action-register.html?fromSecurityPatrol=
-     <id>&lane=ACT, opened by security-patrol-log.html's own
-     escalateToAction(), storing incomingSecurityPatrolContext. NOT the
-     same feature as openFromPatrol() above (the Security Operations
-     Hub's Patrol Tour, security-hub.html) — this is this register's
-     own, separate, previously-unhandled escalate button. */
-  function openFromSecurityPatrol(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceSecurityPatrolId = ctx.inspectionId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Security Patrol Log';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.132 (Issam, voice+text, 2026-12-05) — PPE Issuance hand-off —
-     action-register.html?fromPpeIssuance=<id>&lane=ACT, opened by
-     ppe-issuance.html's new escalateIndivSelected() button, storing
-     incomingPpeIssuanceContext. No capa-wizard.js handler existed for
-     this before — built fresh for the first time. */
-  function openFromPpeIssuance(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourcePpeIssuanceId = ctx.recordId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'PPE Issuance';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Storage Conditions
-     hand-off — action-register.html?fromChemicalStorage=<id>&lane=ACT,
-     opened by chemical-inventory.html's new escalateStoSelected()
-     button (build item 4), storing incomingChemicalStorageContext. */
-  function openFromChemicalStorage(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceChemicalStorageId = ctx.inspectionId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Chemical Storage Inspection';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Spill Records hand-off
-     — action-register.html?fromChemicalSpill=<id>&lane=ACT, opened by
-     chemical-inventory.html's new escalateSplToAction() button (build
-     item 15), storing incomingChemicalSpillContext. */
-  function openFromChemicalSpill(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceChemicalSpillId = ctx.inspectionId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Chemical Spill Record';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    loadUserDirectory(render);
-  }
-
-  /* Water Quality Lab Register hand-off (Issam, voice, 2026-12-08) —
-     action-register.html?fromWaterQuality=<id>&lane=ACT, opened by
-     water-quality.html's escalateToAction(), storing
-     incomingWaterQualityContext. One action per record (not per
-     out-of-spec parameter), covering every parameter the record has
-     out of spec together — including a stronger note when a
-     microbiological detection is among them. */
-  function openFromWaterQuality(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceWaterQualityId = ctx.recordId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Water Quality Lab Register';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.176 (Issam, voice, 2026-12-09) — Cooling & Process Water
-     Treatment Log hand-off — action-register.html?fromCoolingProcessWater=<id>&lane=ACT,
-     opened by water-quality.html's CPW.escalateToAction(), storing
-     incomingCoolingProcessWaterContext. */
-  function openFromCoolingProcessWater(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceCoolingProcessWaterId = ctx.recordId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Cooling & Process Water Treatment Log';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.176 (Issam, voice, 2026-12-09) — Drinking Water — REDA/ALS
-     hand-off — action-register.html?fromDrinkingWaterReda=<id>&lane=ACT,
-     opened by water-quality.html's DWR.escalateToAction(), storing
-     incomingDrinkingWaterRedaContext. */
-  function openFromDrinkingWaterReda(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceDrinkingWaterRedaId = ctx.recordId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Drinking Water — REDA/ALS';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.132 — Area Shift Inspection hand-off —
-     action-register.html?fromAreaInspection=<id>&lane=ACT, opened by
-     the new escalateToAction()/escalateSaved() buttons just added to
-     area-inspection.html and area-inspection-mobile.html, storing
-     incomingAreaInspectionContext. No capa-wizard.js handler existed
-     for this before — built fresh for the first time. */
-  function openFromAreaInspection(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceAreaInspectionId = ctx.recordId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Area Shift Inspection';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
-    loadUserDirectory(render);
-  }
-
-  /* Rev.133 (Issam, voice, 2026-12-05) — Emergency Preparedness Monthly
-     Readiness Check hand-off —
-     action-register.html?fromEmergencyReadiness=<id>&lane=ACT, opened
-     by the new escalateToAction() button on emergency-readiness-check.html
-     and the generalized Save & Escalate button on checklist-mobile.html's
-     'emergencyreadiness' type (both via TYPE_ESCALATE_MAP_ there),
-     storing incomingEmergencyReadinessContext. Brand new — built fresh. */
-  function openFromEmergencyReadiness(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceEmergencyReadinessId = ctx.checkId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Emergency Preparedness Monthly Readiness Check';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
-    loadUserDirectory(render);
-  }
-
   /* Rev.10 (Issam, 2026-10-14) — Crane & Lifting Inspection hand-off —
      action-register.html?fromCraneLifting=CRI-2026-0XX&lane=ACT, opened
      by crane-lifting.html's "⚡ Escalate to Action" button. Same
@@ -3989,7 +3320,6 @@
     state.description = ctx.description || '';
     state.source = 'Crane Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -4007,7 +3337,6 @@
     state.description = ctx.description || '';
     state.source = 'First Aid Kit Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -4123,7 +3452,72 @@
     state.description = ctx.description || '';
     state.source = 'Forklift Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
+    loadUserDirectory(render);
+  }
+
+  /* Rev.118 (Issam, voice, 2026-12-16) — the 4 routine checklists'
+     own "Save and Escalate to Action" button on checklist-mobile.html
+     (doEscalateRoutine_()) — action-register.html?fromFireProtection=
+     FPS-2026-0XXX&lane=ACT (and the matching fromEyewashShower/
+     fromMachineSafeguard/fromCompressedGas params) — had no matching
+     code anywhere in this file, so the page just showed the plain
+     register with no wizard. ctx here is { recordId, description,
+     date }, exactly what doEscalateRoutine_() builds (not { entryId,
+     ... } like most other hand-offs above). Same sessionStorage-
+     plus-URL-verification pattern otherwise. */
+  function openFromFireProtection(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceFireProtectionId = ctx.recordId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Fire Protection Systems Testing';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+  function openFromEyewashShower(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceEyewashShowerId = ctx.recordId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Eyewash & Shower Flush Testing';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+  function openFromMachineSafeguard(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceMachineSafeguardId = ctx.recordId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Machine Safeguarding Inspection';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+  function openFromCompressedGas(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceCompressedGasId = ctx.recordId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Compressed Gas Inspection';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+  function openFromEmergencyReadiness(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceEmergencyReadinessId = ctx.recordId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Emergency Preparedness Monthly Readiness Check';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
     loadUserDirectory(render);
   }
 
@@ -4144,7 +3538,6 @@
     state.description = ctx.description || '';
     state.source = 'LOTO Job';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
   function openFromHarness(ctx) {
@@ -4156,7 +3549,6 @@
     state.description = ctx.description || '';
     state.source = 'Harness & Fall Protection Inspection';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
   function openFromHotWork(ctx) {
@@ -4168,7 +3560,6 @@
     state.description = ctx.description || '';
     state.source = 'Hot Work Checklist';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
   function openFromPainting(ctx) {
@@ -4180,7 +3571,6 @@
     state.description = ctx.description || '';
     state.source = 'Painting Checklist';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
   function openFromCivilWork(ctx) {
@@ -4192,7 +3582,6 @@
     state.description = ctx.description || '';
     state.source = 'Civil Work Checklist';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
   function openFromPipeline(ctx) {
@@ -4204,19 +3593,6 @@
     state.description = ctx.description || '';
     state.source = 'Pipeline (LPG / Oil) Checklist';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
-    loadUserDirectory(render);
-  }
-  function openFromElectrical(ctx) {
-    injectStyles();
-    resetState();
-    currentStep = 1;
-    state.sourceElectricalId = ctx.checklistId || '';
-    state.lane = 'ACT';
-    state.description = ctx.description || '';
-    state.source = 'Electrical Work Checklist';
-    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    applyForwardedEvidence_(ctx);
     loadUserDirectory(render);
   }
 
@@ -4420,224 +3796,6 @@
       }
     }
 
-    /* Rev.131 (Issam, text chat, 2026-12-05) — Fire Protection System
-       Testing hand-off — action-register.html?fromFireProtectionSystems=
-       FPS-00XX&lane=ACT, opened by fire-protection-systems-log.html's
-       own "Escalate to Action" button. That page already called this
-       URL; this wizard simply had no handler for it until now. Same
-       sessionStorage-plus-URL-verification pattern as Fire Pump above. */
-    var fromFireProtectionSystems = params.get('fromFireProtectionSystems');
-    if (fromFireProtectionSystems) {
-      showLoadingWizard();
-      var fpsCtx = null;
-      try { fpsCtx = JSON.parse(sessionStorage.getItem('incomingFireProtectionSystemsContext') || 'null'); } catch (e) { fpsCtx = null; }
-      if (fpsCtx && String(fpsCtx.inspectionId) === String(fromFireProtectionSystems)) {
-        loadUserDirectory(function () { openFromFireProtectionSystems(fpsCtx); });
-      } else {
-        loadUserDirectory(function () { openFromFireProtectionSystems({ inspectionId: fromFireProtectionSystems }); });
-      }
-    }
-
-    /* Rev.132 (Issam, voice+text, 2026-12-05 — "apply the same
-       adjustment for all webpages on group a,b and c") — Eyewash and
-       Shower Testing hand-off — action-register.html?fromEyewashShower=
-       <id>&lane=ACT. Same gap, same fix, same pattern. */
-    var fromEyewashShower = params.get('fromEyewashShower');
-    if (fromEyewashShower) {
-      showLoadingWizard();
-      var ewsCtx = null;
-      try { ewsCtx = JSON.parse(sessionStorage.getItem('incomingEyewashShowerContext') || 'null'); } catch (e) { ewsCtx = null; }
-      if (ewsCtx && String(ewsCtx.inspectionId) === String(fromEyewashShower)) {
-        loadUserDirectory(function () { openFromEyewashShower(ewsCtx); });
-      } else {
-        loadUserDirectory(function () { openFromEyewashShower({ inspectionId: fromEyewashShower }); });
-      }
-    }
-
-    /* Rev.132 — Compressed Gas Inspection hand-off —
-       action-register.html?fromCompressedGas=<id>&lane=ACT. */
-    var fromCompressedGas = params.get('fromCompressedGas');
-    if (fromCompressedGas) {
-      showLoadingWizard();
-      var cgCtx = null;
-      try { cgCtx = JSON.parse(sessionStorage.getItem('incomingCompressedGasContext') || 'null'); } catch (e) { cgCtx = null; }
-      if (cgCtx && String(cgCtx.inspectionId) === String(fromCompressedGas)) {
-        loadUserDirectory(function () { openFromCompressedGas(cgCtx); });
-      } else {
-        loadUserDirectory(function () { openFromCompressedGas({ inspectionId: fromCompressedGas }); });
-      }
-    }
-
-    /* Rev.132 — Machine Safeguarding Inspection hand-off —
-       action-register.html?fromMachineSafeguarding=<id>&lane=ACT. */
-    var fromMachineSafeguarding = params.get('fromMachineSafeguarding');
-    if (fromMachineSafeguarding) {
-      showLoadingWizard();
-      var msCtx = null;
-      try { msCtx = JSON.parse(sessionStorage.getItem('incomingMachineSafeguardingContext') || 'null'); } catch (e) { msCtx = null; }
-      if (msCtx && String(msCtx.inspectionId) === String(fromMachineSafeguarding)) {
-        loadUserDirectory(function () { openFromMachineSafeguarding(msCtx); });
-      } else {
-        loadUserDirectory(function () { openFromMachineSafeguarding({ inspectionId: fromMachineSafeguarding }); });
-      }
-    }
-
-    /* Rev.132 — Vehicle Pre-Use Inspection hand-off —
-       action-register.html?fromVehiclePreuse=<id>&lane=ACT. */
-    var fromVehiclePreuse = params.get('fromVehiclePreuse');
-    if (fromVehiclePreuse) {
-      showLoadingWizard();
-      var vpCtx = null;
-      try { vpCtx = JSON.parse(sessionStorage.getItem('incomingVehiclePreuseContext') || 'null'); } catch (e) { vpCtx = null; }
-      if (vpCtx && String(vpCtx.inspectionId) === String(fromVehiclePreuse)) {
-        loadUserDirectory(function () { openFromVehiclePreuse(vpCtx); });
-      } else {
-        loadUserDirectory(function () { openFromVehiclePreuse({ inspectionId: fromVehiclePreuse }); });
-      }
-    }
-
-    /* Rev.132 — a SECOND, separate hand-off on fire-extinguisher-log.html
-       itself — action-register.html?fromFireExtinguisher=<id>&lane=ACT,
-       the per-unit FE Inspection Log table's own escalate button
-       (distinct from the already-wired fromFireExtinguisherRound). */
-    var fromFireExtinguisher = params.get('fromFireExtinguisher');
-    if (fromFireExtinguisher) {
-      showLoadingWizard();
-      var feiCtx = null;
-      try { feiCtx = JSON.parse(sessionStorage.getItem('incomingFireExtinguisherContext') || 'null'); } catch (e) { feiCtx = null; }
-      if (feiCtx && String(feiCtx.inspectionId) === String(fromFireExtinguisher)) {
-        loadUserDirectory(function () { openFromFireExtinguisherInspection(feiCtx); });
-      } else {
-        loadUserDirectory(function () { openFromFireExtinguisherInspection({ inspectionId: fromFireExtinguisher }); });
-      }
-    }
-
-    /* Rev.132 — Security Patrol Log hand-off —
-       action-register.html?fromSecurityPatrol=<id>&lane=ACT. */
-    var fromSecurityPatrol = params.get('fromSecurityPatrol');
-    if (fromSecurityPatrol) {
-      showLoadingWizard();
-      var spCtx = null;
-      try { spCtx = JSON.parse(sessionStorage.getItem('incomingSecurityPatrolContext') || 'null'); } catch (e) { spCtx = null; }
-      if (spCtx && String(spCtx.inspectionId) === String(fromSecurityPatrol)) {
-        loadUserDirectory(function () { openFromSecurityPatrol(spCtx); });
-      } else {
-        loadUserDirectory(function () { openFromSecurityPatrol({ inspectionId: fromSecurityPatrol }); });
-      }
-    }
-
-    /* Rev.132 (Issam, voice+text, 2026-12-05) — PPE Issuance hand-off —
-       action-register.html?fromPpeIssuance=<id>&lane=ACT. */
-    var fromPpeIssuance = params.get('fromPpeIssuance');
-    if (fromPpeIssuance) {
-      showLoadingWizard();
-      var ppeCtx = null;
-      try { ppeCtx = JSON.parse(sessionStorage.getItem('incomingPpeIssuanceContext') || 'null'); } catch (e) { ppeCtx = null; }
-      if (ppeCtx && String(ppeCtx.recordId) === String(fromPpeIssuance)) {
-        loadUserDirectory(function () { openFromPpeIssuance(ppeCtx); });
-      } else {
-        loadUserDirectory(function () { openFromPpeIssuance({ recordId: fromPpeIssuance }); });
-      }
-    }
-
-    /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Storage Conditions
-       hand-off — action-register.html?fromChemicalStorage=<id>&lane=ACT. */
-    var fromChemicalStorage = params.get('fromChemicalStorage');
-    if (fromChemicalStorage) {
-      showLoadingWizard();
-      var chmStoCtx = null;
-      try { chmStoCtx = JSON.parse(sessionStorage.getItem('incomingChemicalStorageContext') || 'null'); } catch (e) { chmStoCtx = null; }
-      if (chmStoCtx && String(chmStoCtx.inspectionId) === String(fromChemicalStorage)) {
-        loadUserDirectory(function () { openFromChemicalStorage(chmStoCtx); });
-      } else {
-        loadUserDirectory(function () { openFromChemicalStorage({ inspectionId: fromChemicalStorage }); });
-      }
-    }
-
-    /* Rev.172 (Issam, voice, 2026-12-08) — Chemical Spill Records
-       hand-off — action-register.html?fromChemicalSpill=<id>&lane=ACT. */
-    var fromChemicalSpill = params.get('fromChemicalSpill');
-    if (fromChemicalSpill) {
-      showLoadingWizard();
-      var chmSplCtx = null;
-      try { chmSplCtx = JSON.parse(sessionStorage.getItem('incomingChemicalSpillContext') || 'null'); } catch (e) { chmSplCtx = null; }
-      if (chmSplCtx && String(chmSplCtx.inspectionId) === String(fromChemicalSpill)) {
-        loadUserDirectory(function () { openFromChemicalSpill(chmSplCtx); });
-      } else {
-        loadUserDirectory(function () { openFromChemicalSpill({ inspectionId: fromChemicalSpill }); });
-      }
-    }
-
-    /* Water Quality Lab Register hand-off —
-       action-register.html?fromWaterQuality=<id>&lane=ACT. */
-    var fromWaterQuality = params.get('fromWaterQuality');
-    if (fromWaterQuality) {
-      showLoadingWizard();
-      var wqCtx = null;
-      try { wqCtx = JSON.parse(sessionStorage.getItem('incomingWaterQualityContext') || 'null'); } catch (e) { wqCtx = null; }
-      if (wqCtx && String(wqCtx.recordId) === String(fromWaterQuality)) {
-        loadUserDirectory(function () { openFromWaterQuality(wqCtx); });
-      } else {
-        loadUserDirectory(function () { openFromWaterQuality({ recordId: fromWaterQuality }); });
-      }
-    }
-
-    /* Rev.176 (Issam, voice, 2026-12-09) — Cooling & Process Water hand-off —
-       action-register.html?fromCoolingProcessWater=<id>&lane=ACT. */
-    var fromCoolingProcessWater = params.get('fromCoolingProcessWater');
-    if (fromCoolingProcessWater) {
-      showLoadingWizard();
-      var cpwCtx = null;
-      try { cpwCtx = JSON.parse(sessionStorage.getItem('incomingCoolingProcessWaterContext') || 'null'); } catch (e) { cpwCtx = null; }
-      if (cpwCtx && String(cpwCtx.recordId) === String(fromCoolingProcessWater)) {
-        loadUserDirectory(function () { openFromCoolingProcessWater(cpwCtx); });
-      } else {
-        loadUserDirectory(function () { openFromCoolingProcessWater({ recordId: fromCoolingProcessWater }); });
-      }
-    }
-
-    /* Rev.176 (Issam, voice, 2026-12-09) — Drinking Water — REDA/ALS hand-off —
-       action-register.html?fromDrinkingWaterReda=<id>&lane=ACT. */
-    var fromDrinkingWaterReda = params.get('fromDrinkingWaterReda');
-    if (fromDrinkingWaterReda) {
-      showLoadingWizard();
-      var dwrCtx = null;
-      try { dwrCtx = JSON.parse(sessionStorage.getItem('incomingDrinkingWaterRedaContext') || 'null'); } catch (e) { dwrCtx = null; }
-      if (dwrCtx && String(dwrCtx.recordId) === String(fromDrinkingWaterReda)) {
-        loadUserDirectory(function () { openFromDrinkingWaterReda(dwrCtx); });
-      } else {
-        loadUserDirectory(function () { openFromDrinkingWaterReda({ recordId: fromDrinkingWaterReda }); });
-      }
-    }
-
-    /* Rev.132 — Area Shift Inspection hand-off —
-       action-register.html?fromAreaInspection=<id>&lane=ACT. */
-    var fromAreaInspection = params.get('fromAreaInspection');
-    if (fromAreaInspection) {
-      showLoadingWizard();
-      var aiCtx = null;
-      try { aiCtx = JSON.parse(sessionStorage.getItem('incomingAreaInspectionContext') || 'null'); } catch (e) { aiCtx = null; }
-      if (aiCtx && String(aiCtx.recordId) === String(fromAreaInspection)) {
-        loadUserDirectory(function () { openFromAreaInspection(aiCtx); });
-      } else {
-        loadUserDirectory(function () { openFromAreaInspection({ recordId: fromAreaInspection }); });
-      }
-    }
-
-    /* Rev.133 — Emergency Preparedness Monthly Readiness Check hand-off —
-       action-register.html?fromEmergencyReadiness=<id>&lane=ACT. */
-    var fromEmergencyReadiness = params.get('fromEmergencyReadiness');
-    if (fromEmergencyReadiness) {
-      showLoadingWizard();
-      var ercCtx = null;
-      try { ercCtx = JSON.parse(sessionStorage.getItem('incomingEmergencyReadinessContext') || 'null'); } catch (e) { ercCtx = null; }
-      if (ercCtx && String(ercCtx.checkId) === String(fromEmergencyReadiness)) {
-        loadUserDirectory(function () { openFromEmergencyReadiness(ercCtx); });
-      } else {
-        loadUserDirectory(function () { openFromEmergencyReadiness({ checkId: fromEmergencyReadiness }); });
-      }
-    }
-
     /* Rev.10 (Issam, 2026-10-14) — Crane & Lifting Inspection hand-off —
        action-register.html?fromCraneLifting=CRI-2026-0XX&lane=ACT, opened
        by crane-lifting.html's "⚡ Escalate to Action" button. Same
@@ -4779,6 +3937,72 @@
       }
     }
 
+    /* Rev.118 (Issam, voice, 2026-12-16) — the 4 routine checklists'
+       own hand-offs from checklist-mobile.html's doEscalateRoutine_():
+       action-register.html?fromFireProtection=FPS-2026-0XXX&lane=ACT
+       (and fromEyewashShower/fromMachineSafeguard/fromCompressedGas).
+       ctx is { recordId, description, date } — matches ESCALATE_CFG's
+       own key/param naming in checklist-mobile.html exactly. Same
+       sessionStorage-plus-URL-verification pattern as every hand-off
+       above; the fallback ctx on a verification mismatch uses
+       recordId (not entryId/inspectionId) to match what openFromX()
+       reads. */
+    var fromFireProtection = params.get('fromFireProtection');
+    if (fromFireProtection) {
+      showLoadingWizard();
+      var fpCtx = null;
+      try { fpCtx = JSON.parse(sessionStorage.getItem('incomingFireProtectionContext') || 'null'); } catch (e) { fpCtx = null; }
+      if (fpCtx && String(fpCtx.recordId) === String(fromFireProtection)) {
+        loadUserDirectory(function () { openFromFireProtection(fpCtx); });
+      } else {
+        loadUserDirectory(function () { openFromFireProtection({ recordId: fromFireProtection }); });
+      }
+    }
+    var fromEyewashShower = params.get('fromEyewashShower');
+    if (fromEyewashShower) {
+      showLoadingWizard();
+      var ewsCtx = null;
+      try { ewsCtx = JSON.parse(sessionStorage.getItem('incomingEyewashShowerContext') || 'null'); } catch (e) { ewsCtx = null; }
+      if (ewsCtx && String(ewsCtx.recordId) === String(fromEyewashShower)) {
+        loadUserDirectory(function () { openFromEyewashShower(ewsCtx); });
+      } else {
+        loadUserDirectory(function () { openFromEyewashShower({ recordId: fromEyewashShower }); });
+      }
+    }
+    var fromMachineSafeguard = params.get('fromMachineSafeguard');
+    if (fromMachineSafeguard) {
+      showLoadingWizard();
+      var msCtx = null;
+      try { msCtx = JSON.parse(sessionStorage.getItem('incomingMachineSafeguardContext') || 'null'); } catch (e) { msCtx = null; }
+      if (msCtx && String(msCtx.recordId) === String(fromMachineSafeguard)) {
+        loadUserDirectory(function () { openFromMachineSafeguard(msCtx); });
+      } else {
+        loadUserDirectory(function () { openFromMachineSafeguard({ recordId: fromMachineSafeguard }); });
+      }
+    }
+    var fromCompressedGas = params.get('fromCompressedGas');
+    if (fromCompressedGas) {
+      showLoadingWizard();
+      var cgCtx = null;
+      try { cgCtx = JSON.parse(sessionStorage.getItem('incomingCompressedGasContext') || 'null'); } catch (e) { cgCtx = null; }
+      if (cgCtx && String(cgCtx.recordId) === String(fromCompressedGas)) {
+        loadUserDirectory(function () { openFromCompressedGas(cgCtx); });
+      } else {
+        loadUserDirectory(function () { openFromCompressedGas({ recordId: fromCompressedGas }); });
+      }
+    }
+    var fromEmergencyReadiness = params.get('fromEmergencyReadiness');
+    if (fromEmergencyReadiness) {
+      showLoadingWizard();
+      var ercCtx = null;
+      try { ercCtx = JSON.parse(sessionStorage.getItem('incomingEmergencyReadinessContext') || 'null'); } catch (e) { ercCtx = null; }
+      if (ercCtx && String(ercCtx.recordId) === String(fromEmergencyReadiness)) {
+        loadUserDirectory(function () { openFromEmergencyReadiness(ercCtx); });
+      } else {
+        loadUserDirectory(function () { openFromEmergencyReadiness({ recordId: fromEmergencyReadiness }); });
+      }
+    }
+
     // Rev.18–23 (Issam, voice, 2026-11-17) — the six new PTW-linked
     // hand-offs, same sessionStorage-plus-URL-verification pattern.
     var fromLotoJob = params.get('fromLotoJob');
@@ -4845,21 +4069,6 @@
         loadUserDirectory(function () { openFromPipeline(plCtx); });
       } else {
         loadUserDirectory(function () { openFromPipeline({ checklistId: fromPipeline }); });
-      }
-    }
-    // Rev.130 (Issam, text chat, 2026-12-05) — Electrical Work
-    // Checklist's "⚡ Save & Escalate to Action" hand-off, same
-    // sessionStorage-plus-URL-verification pattern as Painting/Civil
-    // Work/Pipeline above.
-    var fromElectrical = params.get('fromElectrical');
-    if (fromElectrical) {
-      showLoadingWizard();
-      var elCtx = null;
-      try { elCtx = JSON.parse(sessionStorage.getItem('incomingElectricalContext') || 'null'); } catch (e) { elCtx = null; }
-      if (elCtx && String(elCtx.checklistId) === String(fromElectrical)) {
-        loadUserDirectory(function () { openFromElectrical(elCtx); });
-      } else {
-        loadUserDirectory(function () { openFromElectrical({ checklistId: fromElectrical }); });
       }
     }
 
