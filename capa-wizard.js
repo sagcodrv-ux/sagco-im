@@ -327,6 +327,26 @@
       sourceMachineSafeguardId: '', /* Rev.118 — same, for Machine Safeguarding Inspection. */
       sourceCompressedGasId: '', /* Rev.118 — same, for Compressed Gas Inspection. */
       sourceEmergencyReadinessId: '', /* Rev.118 — same, for the new Emergency Preparedness Monthly Readiness Check (checklist-mobile.html's own emergencyreadiness type, previously missing entirely). */
+      // Rev.119 (Issam, voice, 2026-12-16) — set when forwarded from
+      // fire-pump-mobile.html's own "Save and Escalate to Action"
+      // button (the page was rebuilt this round with a records list +
+      // live banner + escalate mechanism). Named ...MobileId, NOT
+      // sourceFirePumpId/fromFirePump/incomingFirePumpContext, because
+      // Rev.09 already used those exact names for the older, separate
+      // "⚡ Escalate to Action" button on desktop fire-pump.html (see
+      // sourceFirePumpLogId below) — reusing them would have silently
+      // overwritten that function with this one.
+      sourceFirePumpMobileId: '',
+      sourceAreaInspectionId: '', /* Rev.119 — same, for area-inspection-mobile.html's own "Save and Escalate to Action" button (also standalone). */
+      // Rev.119 — vehicle-preuse-inspection.html's manual "⚡ Escalate
+      // to Action" toolbar button (Rev.68) already built this hand-off
+      // on its own (fromVehiclePreuse / incomingVehiclePreuseContext /
+      // {inspectionId, ...}) but this file had no matching handler at
+      // all, so it silently opened the plain register with no wizard
+      // — same bug class as the 4 routine-checklist types fixed
+      // earlier this session. Wired up now, and the page's Save button
+      // also calls it automatically once Overall Result is FAIL.
+      sourceVehiclePreuseId: '',
       residualLevel: '', /* Point 4 — RA Residual Level, required before an incident-linked ACT/CAPA record can be set to Closed; see actionFormHtml()/onSaveAction(). */
       residualComment: '',
       likelihood: '', /* Rev.121 — ACT lane's mandatory Risk Rating pick (1-5); see ratingFieldHTML()/onSaveAction(). */
@@ -577,7 +597,13 @@
                                                           ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Compressed Gas Inspection <strong>' + esc(state.sourceCompressedGasId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
                                                           : (state.sourceEmergencyReadinessId
                                                             ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Emergency Preparedness Monthly Readiness Check <strong>' + esc(state.sourceEmergencyReadinessId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
-                                                            : '')))))))))))))))))))))))))));
+                                                            : (state.sourceFirePumpMobileId
+                                                              ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Fire Pump Test Log <strong>' + esc(state.sourceFirePumpMobileId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that test record too.</div>'
+                                                              : (state.sourceAreaInspectionId
+                                                                ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Shift Area Safety Inspection <strong>' + esc(state.sourceAreaInspectionId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
+                                                                : (state.sourceVehiclePreuseId
+                                                                  ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Vehicle &amp; Mobile Equipment Pre-Use Inspection <strong>' + esc(state.sourceVehiclePreuseId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
+                                                                  : ''))))))))))))))))))))))))))))));
     /* Point 4 — RA Residual Level, required before closing an
        incident-linked Action. Shown whenever this record is linked to
        an incident (sourceIncidentId set) — not just when Status is
@@ -1243,6 +1269,9 @@
       'Source Machine Safeguard ID': state.sourceMachineSafeguardId || '',
       'Source Compressed Gas ID': state.sourceCompressedGasId || '',
       'Source Emergency Readiness ID': state.sourceEmergencyReadinessId || '',
+      'Source Fire Pump Mobile ID': state.sourceFirePumpMobileId || '',
+      'Source Area Inspection ID': state.sourceAreaInspectionId || '',
+      'Source Vehicle Preuse ID': state.sourceVehiclePreuseId || '',
       'RA Residual Level': state.residualLevel || '',
       'RA Residual Comment': state.residualComment || '',
       /* Point (Issam, 2026-10-10): this used to be hardcoded to 'Low'
@@ -1804,6 +1833,27 @@
       body: JSON.stringify({ 'Action Reference': state.capaId }),
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
   }
+  function notifySourceFirePumpMobile() {
+    if (!state.sourceFirePumpMobileId) return;
+    fetch(SHEETS_URL + '?action=update&tab=fire_pump_log&idCol=' + encodeURIComponent('Log ID') + '&id=' + encodeURIComponent(state.sourceFirePumpMobileId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+  function notifySourceAreaInspection() {
+    if (!state.sourceAreaInspectionId) return;
+    fetch(SHEETS_URL + '?action=update&tab=area_inspection&idCol=' + encodeURIComponent('Record ID') + '&id=' + encodeURIComponent(state.sourceAreaInspectionId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+  function notifySourceVehiclePreuse() {
+    if (!state.sourceVehiclePreuseId) return;
+    fetch(SHEETS_URL + '?action=update&tab=vehicle_preuse_inspection&idCol=' + encodeURIComponent('Inspection ID') + '&id=' + encodeURIComponent(state.sourceVehiclePreuseId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
 
   /* Rev.16 (Issam, 2026-11-02) — mirrors notifyScaffoldInspectionActionCompleted()
      exactly, for the Forklift Inspection Register: once this ACT-lane
@@ -2043,6 +2093,9 @@
             notifySourceMachineSafeguard();
             notifySourceCompressedGas();
             notifySourceEmergencyReadiness();
+            notifySourceFirePumpMobile();
+            notifySourceAreaInspection();
+            notifySourceVehiclePreuse();
             notifySourceLotoJob();
             notifySourceHarness();
             notifySourceHotWork();
@@ -2404,6 +2457,9 @@
     state.sourceMachineSafeguardId = col('Source Machine Safeguard ID');
     state.sourceCompressedGasId = col('Source Compressed Gas ID');
     state.sourceEmergencyReadinessId = col('Source Emergency Readiness ID');
+    state.sourceFirePumpMobileId = col('Source Fire Pump Mobile ID');
+    state.sourceAreaInspectionId = col('Source Area Inspection ID');
+    state.sourceVehiclePreuseId = col('Source Vehicle Preuse ID');
     state.residualLevel = col('RA Residual Level');
     state.residualComment = col('RA Residual Comment');
 
@@ -3520,6 +3576,55 @@
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
     loadUserDirectory(render);
   }
+  // Rev.119 — fire-pump-mobile.html builds its own ctx (it's standalone,
+  // not on the shared checklist engine) using {entryId, ...}, matching
+  // First Aid Kit's own convention exactly, not {recordId, ...} like the
+  // 5 correctiveAction types above. Named ...FirePumpMobile throughout
+  // (function, state field, URL param, sessionStorage key) because
+  // Rev.09 already has an openFromFirePump()/fromFirePump/
+  // incomingFirePumpContext hand-off for the older, separate "⚡
+  // Escalate to Action" button on desktop fire-pump.html — see
+  // sourceFirePumpLogId above; reusing those names would have silently
+  // replaced that function with this one.
+  function openFromFirePumpMobile(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceFirePumpMobileId = ctx.entryId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Fire Pump Test Log';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+  // Rev.119 — area-inspection-mobile.html's own escalate button (also
+  // standalone, same {entryId, ...} ctx shape).
+  function openFromAreaInspection(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceAreaInspectionId = ctx.entryId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Shift Area Safety Inspection';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+  // Rev.119 — vehicle-preuse-inspection.html's ctx uses {inspectionId,
+  // ...}, not {entryId, ...} — its own existing escalateToAction()
+  // (Rev.68) already built it that way, kept as-is rather than
+  // changed to match the others.
+  function openFromVehiclePreuse(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceVehiclePreuseId = ctx.inspectionId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Vehicle & Mobile Equipment Pre-Use Inspection';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
 
   /* Rev.18–23 (Issam, voice, 2026-11-17) — six PTW-linked checklists
      that previously had their own Corrective Action Required /
@@ -4000,6 +4105,45 @@
         loadUserDirectory(function () { openFromEmergencyReadiness(ercCtx); });
       } else {
         loadUserDirectory(function () { openFromEmergencyReadiness({ recordId: fromEmergencyReadiness }); });
+      }
+    }
+    // Rev.119 — fire-pump-mobile.html's own hand-off. Param is
+    // fromFirePumpMobile, NOT fromFirePump (Rev.09, above, already
+    // owns that name for the older desktop escalate button).
+    var fromFirePumpMobile = params.get('fromFirePumpMobile');
+    if (fromFirePumpMobile) {
+      showLoadingWizard();
+      var fpmCtx = null;
+      try { fpmCtx = JSON.parse(sessionStorage.getItem('incomingFirePumpMobileContext') || 'null'); } catch (e) { fpmCtx = null; }
+      if (fpmCtx && String(fpmCtx.entryId) === String(fromFirePumpMobile)) {
+        loadUserDirectory(function () { openFromFirePumpMobile(fpmCtx); });
+      } else {
+        loadUserDirectory(function () { openFromFirePumpMobile({ entryId: fromFirePumpMobile }); });
+      }
+    }
+    // Rev.119 — area-inspection-mobile.html's own hand-off.
+    var fromAreaInspection = params.get('fromAreaInspection');
+    if (fromAreaInspection) {
+      showLoadingWizard();
+      var aiCtx = null;
+      try { aiCtx = JSON.parse(sessionStorage.getItem('incomingAreaInspectionContext') || 'null'); } catch (e) { aiCtx = null; }
+      if (aiCtx && String(aiCtx.entryId) === String(fromAreaInspection)) {
+        loadUserDirectory(function () { openFromAreaInspection(aiCtx); });
+      } else {
+        loadUserDirectory(function () { openFromAreaInspection({ entryId: fromAreaInspection }); });
+      }
+    }
+    // Rev.119 — vehicle-preuse-inspection.html's hand-off (its own
+    // ctx key is inspectionId, not entryId).
+    var fromVehiclePreuse = params.get('fromVehiclePreuse');
+    if (fromVehiclePreuse) {
+      showLoadingWizard();
+      var vpCtx = null;
+      try { vpCtx = JSON.parse(sessionStorage.getItem('incomingVehiclePreuseContext') || 'null'); } catch (e) { vpCtx = null; }
+      if (vpCtx && String(vpCtx.inspectionId) === String(fromVehiclePreuse)) {
+        loadUserDirectory(function () { openFromVehiclePreuse(vpCtx); });
+      } else {
+        loadUserDirectory(function () { openFromVehiclePreuse({ inspectionId: fromVehiclePreuse }); });
       }
     }
 
