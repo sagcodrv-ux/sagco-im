@@ -486,7 +486,14 @@ table.fkw-entry-grid input.fkw-qty{width:64px;background:var(--fkw-bg);border:1p
     return recs.filter(function(rc){
       if (f.status === 'open' && rc['Status'] !== 'Open') return false;
       if (f.status === 'closed' && rc['Status'] !== 'Closed') return false;
-      if (f.search && (rc['Kit ID']||'').toLowerCase().indexOf(f.search.toLowerCase()) < 0) return false;
+      // Rev.115 — search now matches any field in the inspection record,
+      // not just Kit ID, so a search box can find a record by date, result,
+      // inspector, anything in it.
+      if (f.search){
+        var fsLower = f.search.toLowerCase();
+        var fsHit = Object.keys(rc).some(function(k){ return String(rc[k]||'').toLowerCase().indexOf(fsLower) >= 0; });
+        if (!fsHit) return false;
+      }
       if (f.special === 'month'){
         var now = new Date(); var d = new Date(rc['Date']);
         if (isNaN(d.getTime()) || d.getMonth()!==now.getMonth() || d.getFullYear()!==now.getFullYear()) return false;
@@ -554,6 +561,14 @@ table.fkw-entry-grid input.fkw-qty{width:64px;background:var(--fkw-bg);border:1p
     }
     var kitOpts = getKitOptions();
     var curKit = existingRec ? existingRec['Kit ID'] : '';
+    // Rev.13 (Issam, voice, 2026-12-15) — Inspected By is no longer a
+    // free-text field: it records who actually performed the inspection,
+    // so it's auto-filled from the signed-in account and locked, not
+    // typed in by hand. A new entry takes the current user's name; an
+    // existing entry keeps whoever originally did it (editing doesn't
+    // reassign the inspection to whoever opens it later).
+    var me = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
+    var inspectorName = existingRec ? (existingRec['Inspected By']||'') : ((me && (me.name||me.username)) || '');
 
     var hdrHtml = '<div class="fkw-modal-hdr-grid">'
       + '<div><label>Date</label><input type="date" id="fkm-chk-date" value="' + fkEsc(existingRec ? existingRec['Date'] : new Date().toISOString().slice(0,10)) + '"></div>'
@@ -561,8 +576,7 @@ table.fkw-entry-grid input.fkw-qty{width:64px;background:var(--fkw-bg);border:1p
         + '<option value="">— select —</option>'
         + kitOpts.map(function(k){ return '<option value="'+fkEsc(k)+'"'+(k===curKit?' selected':'')+'>'+fkEsc(k)+'</option>'; }).join('')
       + '</select></div>'
-      + '<div><label>Inspected By (Male Nurse)</label><input type="text" id="fkm-chk-inspector" value="' + fkEsc(existingRec?existingRec['Inspected By']:'') + '"></div>'
-      + '<div><label>Approved By (HSE Dept.)</label><input type="text" id="fkm-chk-approver" value="' + fkEsc(existingRec?existingRec['Approved By']:'') + '"></div>'
+      + '<div><label>Inspected By (Male Nurse)</label><input type="text" id="fkm-chk-inspector" value="' + fkEsc(inspectorName) + '" readonly style="opacity:.75;cursor:not-allowed"></div>'
     + '</div>';
     if (!kitOpts.length){
       hdrHtml = '<div class="fkw-note">⚠ No kits are on file yet. Add a first aid kit location to the Kit Register above before logging an inspection.</div>' + hdrHtml;
@@ -623,22 +637,58 @@ table.fkw-entry-grid input.fkw-qty{width:64px;background:var(--fkw-bg);border:1p
       'Deficiency Summary': res.summary,
       'Overall Result': res.overall,
       'Inspected By': document.getElementById('fkm-chk-inspector').value.trim(),
-      'Approved By': document.getElementById('fkm-chk-approver').value.trim(),
+      // Rev.13 — Approved By dropped from this form: the inspection must
+      // not be held up waiting on a sign-off. Approval, if the process
+      // still needs one, happens as a separate later stage, not here.
       'Status': res.status
     };
     var reenable = function(){ if (btn) btn.disabled = false; };
+    // Rev.13 (Issam, voice, 2026-12-15) — a shortage no longer saves
+    // quietly with "Escalate" as an easy-to-miss button in the log
+    // table: the save still goes through either way (inspection must
+    // not be blocked), but the moment it does, the shortage is pushed
+    // back in front of the user with a direct "raise it now" prompt.
+    var afterSave = function(){
+      root.innerHTML = '';
+      loadAll().then(function(){
+        if (res.count > 0) promptEscalateIfNeeded(entryId);
+      });
+    };
     if (isEdit){
       postJSON('update', {tab: CHK.tabKey, idCol: CHK.idCol, id: entryId}, values).then(function(r){
         if (r && r.status==='error'){ alert('Save failed: '+(r.message||'unknown error')); reenable(); return; }
-        root.innerHTML=''; loadAll();
+        afterSave();
       }).catch(function(){ alert('Could not save — check your connection.'); reenable(); });
     } else {
       values[STATUS_COL] = 'Active';
       postJSON('write', {tab: CHK.tabKey}, [values]).then(function(r){
         if (r && r.status==='error'){ alert('Save failed: '+(r.message||'unknown error')); reenable(); return; }
-        root.innerHTML=''; loadAll();
+        afterSave();
       }).catch(function(){ alert('Could not save — check your connection.'); reenable(); });
     }
+  }
+
+  // Rev.13 — strong post-save push to escalate a shortage. Looks up the
+  // just-saved record fresh (loadAll() has already completed), so an
+  // edit that was already escalated (has an Action Reference) is not
+  // re-prompted. Not a hard block: closing this leaves the inspection
+  // saved as Open, still escalatable later from the log table's own
+  // Escalate button.
+  function promptEscalateIfNeeded(entryId){
+    var rc = getChkRecs().find(function(r){ return String(r['Entry ID']) === String(entryId); });
+    if (!rc || (rc['Deficiency Count']|0) <= 0 || rc['Action Reference']) return;
+    var root = document.getElementById('fk-modal-root');
+    root.innerHTML = '<div class="fkw-modal-bg" id="fkm-esc-bg"><div class="fkw-modal" style="max-width:520px">'
+      + '<h3 style="color:var(--fkw-red)">⚠ Shortage Found — ' + fkEsc(rc['Entry ID']) + '</h3>'
+      + '<div class="fkw-note" style="color:var(--fkw-text);background:rgba(240,104,92,.1);border-left-color:var(--fkw-red)">'
+        + '<strong>' + fkEsc(rc['Kit ID']) + '</strong> is below minimum on ' + rc['Deficiency Count'] + ' item(s):<br>' + fkEsc(rc['Deficiency Summary'])
+      + '</div>'
+      + '<div style="font-size:11px;color:var(--fkw-text-muted);margin-bottom:14px">The inspection is saved. Raise an Action now so restocking gets tracked — or do it later from this entry\'s Escalate button.</div>'
+      + '<div class="fkw-modal-actions"><button class="fkw-btn" id="fkm-esc-later">Not Now</button><button class="fkw-btn fkw-btn-esc" id="fkm-esc-now">⚡ Raise Action Now</button></div>'
+    + '</div></div>';
+    document.getElementById('fkm-esc-later').onclick = function(){ root.innerHTML=''; };
+    document.getElementById('fkm-esc-bg').onclick = function(e){ if (e.target.id==='fkm-esc-bg') root.innerHTML=''; };
+    document.getElementById('fkm-esc-now').onclick = function(){ root.innerHTML=''; doEscalate(rc); };
   }
 
   /* ── Minimum Standards editor (one global value per item) ─────── */
@@ -728,7 +778,6 @@ table.fkw-entry-grid input.fkw-qty{width:64px;background:var(--fkw-bg);border:1p
       + '<table class="pf-grid"><thead><tr><th>Description</th><th>Min. Req. Qty.</th><th>Qty Found</th></tr></thead><tbody>' + itemRows + '</tbody></table>'
       + '<div class="pf-result" style="color:' + (rec['Overall Result']==='Compliant'?'#1B5E20':'#B71C1C') + '">Inspection Result: ' + fkEsc(rec['Overall Result']) + '</div>'
       + '<div class="pf-field"><span class="pf-label">Prepared by (Male Nurse):</span><span>' + fkEsc(rec['Inspected By']) + '</span></div>'
-      + '<div class="pf-field"><span class="pf-label">Approved by (HSE Dept.):</span><span>' + fkEsc(rec['Approved By']) + '</span></div>'
       + (rec['Deficiency Count']>0 ? '<div class="pf-footer" style="color:#9C0006;font-weight:700">Shortage found: ' + fkEsc(rec['Deficiency Summary']) + (rec['Action Reference']?(' — escalated as '+fkEsc(rec['Action Reference'])):' — not yet escalated') + '</div>' : '')
       + '<div class="pf-footer">Generated from the SAGCO IMS Portal on ' + fkEsc(printedAt) + '. Not valid without original signatures.</div>'
     + '</div></body></html>';
@@ -790,20 +839,26 @@ table.fkw-entry-grid input.fkw-qty{width:64px;background:var(--fkw-bg);border:1p
       var rc = getSelectedChk(); if(!rc) return alert('Select a row first.');
       if ((rc['Deficiency Count']|0) <= 0) return alert('This inspection has no shortage to escalate.');
       if (rc['Action Reference']) return alert('This inspection was already escalated — see Action Register record ' + rc['Action Reference'] + '.');
-      var ctx = {
-        entryId: rc['Entry ID'],
-        // Rev.12 (Issam, 2026-10-15) — the entry's own ID is embedded
-        // directly in the description text (not just the hand-off
-        // banner shown while raising the Action), so it stays visible
-        // and searchable whenever this Action is looked at later —
-        // from the Action Register list, a search, or a report.
-        description: 'First Aid Kit Inspection ' + rc['Entry ID'] + ' (' + rc['Kit ID'] + ') — ' + rc['Date'] + '. Shortage found: ' + rc['Deficiency Summary'],
-        date: new Date().toISOString().slice(0,10)
-      };
-      try { sessionStorage.setItem('incomingFirstAidKitContext', JSON.stringify(ctx)); } catch(e){}
-      window.open('action-register.html?fromFirstAidKit=' + encodeURIComponent(rc['Entry ID']) + '&lane=ACT', '_blank');
+      doEscalate(rc);
     }
   };
+
+  // Rev.13 — shared by the manual Escalate button and the post-save
+  // "raise it now" prompt, so both paths build the exact same hand-off.
+  function doEscalate(rc){
+    var ctx = {
+      entryId: rc['Entry ID'],
+      // Rev.12 (Issam, 2026-10-15) — the entry's own ID is embedded
+      // directly in the description text (not just the hand-off
+      // banner shown while raising the Action), so it stays visible
+      // and searchable whenever this Action is looked at later —
+      // from the Action Register list, a search, or a report.
+      description: 'First Aid Kit Inspection ' + rc['Entry ID'] + ' (' + rc['Kit ID'] + ') — ' + rc['Date'] + '. Shortage found: ' + rc['Deficiency Summary'],
+      date: new Date().toISOString().slice(0,10)
+    };
+    try { sessionStorage.setItem('incomingFirstAidKitContext', JSON.stringify(ctx)); } catch(e){}
+    window.open('action-register.html?fromFirstAidKit=' + encodeURIComponent(rc['Entry ID']) + '&lane=ACT', '_blank');
+  }
 
   // Deep link from the Action Register's Source column —
   // ?entry=<Entry ID> jumps straight to and opens that record.

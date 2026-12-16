@@ -178,8 +178,12 @@ table.ew-tbl{width:100%;border-collapse:collapse;font-size:11px}
 
   function can(perm){ return (typeof IMS_AUTH !== 'undefined') && IMS_AUTH.can(perm); }
   function currentUserName(){
-    var s = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getCurrentUserName) ? IMS_AUTH.getCurrentUserName() : '';
-    return s || ((typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? ((IMS_AUTH.getUser()||{}).username||'') : '');
+    // Rev.115 (Issam, voice, 2026-12-15) — getCurrentUserName() doesn't
+    // exist anywhere in auth.js (same bug fixed in checklist-mobile.html
+    // this session); the real session, with the actual display name, is
+    // IMS_AUTH.getUser().
+    var u = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
+    return (u && (u.name || u.username)) || '';
   }
   function vEsc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function colIdx(headers, name){ var out=-1; (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out=i; }); return out; }
@@ -224,7 +228,10 @@ table.ew-tbl{width:100%;border-collapse:collapse;font-size:11px}
       if (recStatusIdx >= 0 && String(r[recStatusIdx]||'').trim().toLowerCase() === 'removed') return false;
       if (resultFilter && resIdx >= 0 && String(r[resIdx]||'') !== resultFilter) return false;
       if (search){
-        var hay = ((machIdx>=0?r[machIdx]:'') + ' ' + (locIdx>=0?r[locIdx]:'')).toLowerCase();
+        // Rev.115 (Issam, voice, 2026-12-15) — search now matches any field
+        // in the record, not just these two named columns, so a search box
+        // next to + New can actually find a record by any value in it.
+        var hay = r.map(function(c){ return c==null?'':c; }).join(' ').toLowerCase();
         if (hay.indexOf(search) < 0) return false;
       }
       return true;
@@ -293,6 +300,13 @@ table.ew-tbl{width:100%;border-collapse:collapse;font-size:11px}
       if (fullWidthFields[f]){
         return '<div class="'+cls+'"><label>'+f+'</label><textarea data-field="'+f+'">'+String(v).replace(/</g,'&lt;')+'</textarea></div>';
       }
+      // Rev.115 — Tested By is auto-filled from the signed-in account and
+      // locked, same as every other checklist's own inspector field
+      // fixed this session: it records who actually did the work, not
+      // something typed in by hand.
+      if (f === 'Tested By'){
+        return '<div class="'+cls+'"><label>'+f+'</label><input type="text" data-field="'+f+'" value="'+vEscV+'" readonly style="opacity:.75;cursor:not-allowed"></div>';
+      }
       var fLower = f.toLowerCase();
       var inputType = fLower.indexOf('date') > -1 ? 'date' : 'text';
       return '<div class="'+cls+'"><label>'+f+'</label><input type="'+inputType+'" data-field="'+f+'" value="'+vEscV+'"></div>';
@@ -356,7 +370,7 @@ table.ew-tbl{width:100%;border-collapse:collapse;font-size:11px}
     onFilterChange: function(){ render(); },
     openAdd: function(){
       if (!can('add')) return;
-      var initial = { 'Inspection ID': nextId(), 'Tested By': currentUserName() };
+      var initial = { 'Inspection ID': nextId(), 'Date': new Date().toISOString().slice(0,10), 'Tested By': currentUserName() };
       showModal('New Eyewash &amp; Shower Flush Testing', initial, function(values, close, reenable){
         values[STATUS_COL] = 'Active';
         postJSON('write', {tab: TAB_KEY}, [values]).then(function(res){

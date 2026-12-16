@@ -255,7 +255,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       ],
       // Suggest Equipment ID from past inspections, so repeat monthly
       // inspections of the same forklift are easy to log consistently.
-      crossRef: { 'Equipment ID': 'inspection' }
+      crossRef: { 'Equipment ID': 'inspection' },
+      lockedFields: ['Inspected By']
     }
   };
   var _filters = {};
@@ -793,9 +794,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var cfg = TABLES[tKeyName];
     var selFields = cfg.selectFields || {};
     var taFields = cfg.textareaFields || [];
+    var lockedFields = cfg.lockedFields || [];
     var fieldsHtml = fields.map(function(f, fi){
       var v = (initialValues && initialValues[f] !== undefined) ? initialValues[f] : '';
       var vEsc = String(v).replace(/"/g,'&quot;');
+      // Rev.115 (Issam, voice, 2026-12-15) — a locked field (e.g.
+      // Inspected By) is auto-filled from the signed-in account and
+      // not retyped by hand, same fix applied across every other
+      // checklist this session.
+      if (lockedFields.indexOf(f) > -1){
+        return '<div class="fi-field"><label>'+f+'</label><input type="text" data-field="'+f+'" value="'+vEsc+'" readonly style="opacity:.75;cursor:not-allowed"></div>';
+      }
       if (selFields[f]){
         var optsHtml = '<option value=""></option>' + selFields[f].map(function(o){
           return '<option value="'+String(o).replace(/"/g,'&quot;')+'"'+(o===v?' selected':'')+'>'+o+'</option>';
@@ -893,6 +902,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var initial = {};
       var suggestedId = nextSequentialId(tKeyName);
       if (suggestedId) initial[cfg.idCol] = suggestedId;
+      if ((cfg.lockedFields||[]).indexOf('Inspected By') > -1){
+        var fiSession = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
+        initial['Inspected By'] = (fiSession && (fiSession.name || fiSession.username)) || '';
+      }
       showModal(tKeyName, 'Add ' + cfg.label, cfg.fields, initial, function(values, close){
         values[STATUS_COL] = 'Active';
         postJSON('write', {tab: cfg.tabKey}, [values]).then(function(res){
