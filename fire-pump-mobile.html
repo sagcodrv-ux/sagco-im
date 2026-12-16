@@ -60,6 +60,28 @@
     margin:18px 2px 8px}
   .fpm-numeric-input{width:100%; padding:10px 11px; font-size:15px; border-radius:7px; border:1px solid var(--pdw-border);
     background:var(--pdw-bg3); color:inherit; font-family:inherit}
+
+  /* Rev.119 (Issam, voice, 2026-12-16) — records list (same card
+     layout checklist-mobile.html uses for its 7 routine checklists),
+     plus the live issue-found banner and optional photo, copied
+     verbatim from that same shared engine so this standalone page
+     behaves identically even though it isn't on the shared engine. */
+  .pm-card-row{display:flex; align-items:center; gap:14px; width:100%; background:var(--pdw-bg2); border:1px solid var(--pdw-border);
+    border-radius:14px; padding:16px; margin-bottom:10px; color:inherit; text-decoration:none; cursor:pointer}
+  .pm-card-row .pm-icon{font-size:24px}
+  .pm-card-row .pm-label{font-size:14px; font-weight:700}
+  .pm-card-row .pm-meta{font-size:11px; color:var(--pdw-text-muted); margin-top:2px}
+  .pm-issue-live{text-align:center; padding:11px 14px; border-radius:10px; font-weight:700; font-size:13.5px; margin-bottom:14px;
+    background:rgba(240,104,92,.16); border:1px solid var(--pdw-red); color:var(--pdw-red)}
+  .pm-issue-clear{text-align:center; padding:11px 14px; border-radius:10px; font-weight:700; font-size:13.5px; margin-bottom:14px;
+    background:rgba(79,203,158,.16); border:1px solid var(--pdw-grn); color:var(--pdw-grn)}
+  .pm-photo-row{display:flex; gap:10px; margin-top:4px}
+  .pm-photo-btn{flex:1; background:var(--pdw-bg3); border:1px solid var(--pdw-border); border-radius:10px; padding:10px; text-align:center;
+    font-size:12.5px; color:var(--pdw-text); cursor:pointer}
+  .pm-photo-thumb{position:relative; display:inline-block; margin-top:10px}
+  .pm-photo-thumb img{max-width:140px; max-height:140px; border-radius:10px; border:1px solid var(--pdw-border); display:block}
+  .pm-photo-remove{position:absolute; top:-8px; right:-8px; background:var(--pdw-red); color:#fff; border:none; border-radius:50%;
+    width:22px; height:22px; font-size:13px; line-height:22px; text-align:center; cursor:pointer; padding:0}
 </style>
 </head>
 <body>
@@ -105,6 +127,18 @@
     'deficiency flagged.': 'ملاحظة مسجلة.',
     'Log another, same type': 'تسجيل آخر، لنفس النوع',
     'Choose a different pump': 'اختر مضخة أخرى',
+    // Rev.119 — records list, live banner, photo, escalate
+    '+ New Test': '+ اختبار جديد', 'Search records…': 'البحث في السجلات…',
+    'No records match your search.': 'لا توجد سجلات مطابقة لبحثك.',
+    'No records yet — tap "+ New Test" to log the first one.': 'لا توجد سجلات بعد — اضغط "+ اختبار جديد" لتسجيل أول اختبار.',
+    'Back to records': 'العودة إلى السجلات',
+    '✓ Clear so far': '✓ سليم حتى الآن',
+    'Issue found': 'تم رصد ملاحظة', 'item failed': 'بند غير مطابق', 'items failed': 'بنود غير مطابقة',
+    'Remarks': 'ملاحظات', 'Remarks (required — an issue was found)': 'ملاحظات (مطلوبة — تم رصد ملاحظة)',
+    'An issue was found — please describe it in "Remarks" before saving.': 'تم رصد ملاحظة — يرجى وصفها في "ملاحظات" قبل الحفظ.',
+    'Add Photo (optional)': 'إضافة صورة (اختياري)', 'Take Photo': 'التقاط صورة',
+    'Choose from Gallery': 'اختيار من المعرض', 'Remove Photo': 'إزالة الصورة',
+    'Save and Escalate to Action': 'حفظ وتصعيد إلى الإجراء',
     // Scenario item names / criteria / section breaks (shared across the
     // four scenarios — same English text repeats, so one entry covers it)
     'Priming tank': 'خزان التهيئة (Priming)', 'Priming water level': 'مستوى ماء التهيئة',
@@ -251,10 +285,24 @@
 
   var TABLE = { tabKey:'fire_pump_log', idCol:'Log ID', idPrefix:'FPL-', idPad:3 };
   var _cache = {headers:[],rows:[]};
-  var _view = 'picker';   // picker | form | saved
+  var _view = 'list';   // list | picker | form | saved
   var _scnKey = '';
   var _form = {};
   var _savedMsg = '';
+  var _savedEscalate = false;
+  var _savedLogId = '';
+  var _listSearch = '';
+  // Rev.119 (Issam, voice, 2026-12-16) — same escalate hand-off
+  // convention checklist-mobile.html's ESCALATE_CFG uses (sessionStorage
+  // key + URL param), wired into capa-wizard.js as a 6th source type
+  // (Fire Pump), same shape as First Aid Kit's own ctx ({entryId,
+  // description, date}).
+  // Named ...FirePumpMobile (not plain fromFirePump/incomingFirePumpContext)
+  // because capa-wizard.js already has an older, separate Fire Pump
+  // Test Log hand-off under those exact names, wired to desktop
+  // fire-pump.html's own "⚡ Escalate to Action" button (Rev.09).
+  var ESCALATE_KEY = 'incomingFirePumpMobileContext';
+  var ESCALATE_PARAM = 'fromFirePumpMobile';
 
   function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
   function colIdx(headers, name){
@@ -300,26 +348,87 @@
     if (item.type === 'leak') return val.toLowerCase() === 'yes';
     return false;
   }
+  // Rev.119 — single place both renderForm() (live banner) and save()
+  // (Remarks-required / escalate-only gating) compute deficiencies from,
+  // so the two can never disagree.
+  function computeDeficiency(scn){
+    var count = 0, parts = [];
+    scn.items.forEach(function(item, idx){
+      var v = _form['item_'+idx] || '';
+      if (isDeficient(item, v)){ count++; parts.push('#'+item.id+' ('+item.item+')'); }
+    });
+    return { count: count, parts: parts };
+  }
+
+  /* ── Records list ─────────────────────────────────────────────────── */
+  // Rev.119 (Issam, voice, 2026-12-16) — same records-list + "+ New"
+  // layout checklist-mobile.html's 7 routine checklists use, so this
+  // page (and fire pump specifically) opens the same way.
+  function header(){
+    return '<div class="pm-header"><div><h1>' + esc(I18N.t('Fire Pump Test Log')) + '</h1><div class="pm-sub">' + esc(_me) + '</div></div>'
+      + '<div class="pm-header-right"><div id="pm-lang-toggle"></div><a class="pm-full-link" href="' + RETURN_URL + '">' + esc(I18N.t(RETURN_LABEL)) + ' ↗</a></div></div>';
+  }
+  function statusBadge_(row){
+    var idx = colIdx(_cache.headers, 'Status');
+    if (idx < 0) return '';
+    return String(row[idx]||'').trim();
+  }
+  function renderList(){
+    var idIdx = colIdx(_cache.headers, TABLE.idCol);
+    var typeIdx = colIdx(_cache.headers, 'Pump Type');
+    var cadIdx = colIdx(_cache.headers, 'Inspection Type');
+    var locIdx = colIdx(_cache.headers, 'Location');
+    var needle = _listSearch.trim().toLowerCase();
+    var rows = _cache.rows.slice().reverse().filter(function(r){
+      if (!needle) return true;
+      return String(r.join(' ')).toLowerCase().indexOf(needle) > -1;
+    });
+    var rowsHtml = !rows.length
+      ? '<div class="pm-loading" style="padding:30px 10px">' + esc(I18N.t(_cache.rows.length ? 'No records match your search.' : 'No records yet — tap "+ New Test" to log the first one.')) + '</div>'
+      : rows.map(function(r){
+          var logId = idIdx > -1 ? r[idIdx] : '';
+          var meta = [typeIdx>-1?r[typeIdx]:'', cadIdx>-1?r[cadIdx]:'', locIdx>-1?r[locIdx]:''].filter(Boolean).join(' · ');
+          var st = statusBadge_(r);
+          return '<div class="pm-card-row" onclick="FPM.viewNotSupported()">'
+            + '<div class="pm-icon">🛢️</div>'
+            + '<div style="flex:1;min-width:0"><div class="pm-label">' + esc(logId) + '</div><div class="pm-meta">' + esc(meta) + '</div></div>'
+            + (st ? '<div style="font-size:11px;font-weight:700;color:' + (st==='Open'?'var(--pdw-red)':'var(--pdw-gold-lt)') + '">' + esc(I18N.t(st)) + '</div>' : '')
+            + '</div>';
+        }).join('');
+    var html = header()
+      + '<button type="button" class="pm-step-nav" style="margin-bottom:14px" onclick="FPM.newTest()"><span class="pm-btn-next" style="width:100%;text-align:center;padding:13px;border-radius:9px;display:block">' + esc(I18N.t('+ New Test')) + '</span></button>'
+      + '<input type="text" id="fpm-list-search" placeholder="' + esc(I18N.t('Search records…')) + '" value="' + esc(_listSearch) + '" style="width:100%;box-sizing:border-box;padding:11px 13px;margin-bottom:12px;border-radius:9px;border:1px solid var(--pdw-border);background:var(--pdw-bg3);color:var(--pdw-text);font-family:inherit;font-size:13px">'
+      + rowsHtml
+      + '<div style="text-align:center;margin-top:16px"><a class="pm-full-link" href="fire-pump.html">' + esc(I18N.t('Full Register ↗')) + '</a></div>';
+    root.innerHTML = html;
+    I18N.mountToggle(document.getElementById('pm-lang-toggle'));
+    var searchEl = document.getElementById('fpm-list-search');
+    if (searchEl) searchEl.oninput = function(){ _listSearch = this.value; renderList(); var el2 = document.getElementById('fpm-list-search'); if (el2){ el2.focus(); el2.setSelectionRange(el2.value.length, el2.value.length); } };
+  }
+  // Mobile only ever creates a new row (per the original design —
+  // editing an existing one stays a desktop, Safety-Manager action),
+  // so a tap on a past record has nothing to open here; point to the
+  // full register instead of silently doing nothing.
+  function viewNotSupported(){ window.location.href = 'fire-pump.html'; }
 
   /* ── Scenario picker ─────────────────────────────────────────────── */
   function renderPicker(){
-    var dlHtml = '';
-    var html = '<div class="pm-header"><div><h1>' + esc(I18N.t('Fire Pump Test Log')) + '</h1><div class="pm-sub">' + esc(I18N.t('Choose the pump and cadence')) + '</div></div>'
-      + '<div class="pm-header-right"><div id="pm-lang-toggle"></div><a class="pm-full-link" href="' + RETURN_URL + '">' + esc(I18N.t(RETURN_LABEL)) + ' ↗</a></div></div>';
+    var html = '<a class="pm-back" href="javascript:void(0)" onclick="FPM.backToList()">← ' + esc(I18N.t('Back to records')) + '</a>';
+    html += '<div class="pm-header"><div><h1>' + esc(I18N.t('Fire Pump Test Log')) + '</h1><div class="pm-sub">' + esc(I18N.t('Choose the pump and cadence')) + '</div></div>'
+      + '<div class="pm-header-right"><div id="pm-lang-toggle"></div></div></div>';
     html += '<div class="fpm-scn-grid">' + SCENARIO_ORDER.map(function(k){
       var s = SCENARIOS[k];
       return '<button type="button" class="fpm-scn-btn" onclick="FPM.pick(' + "'" + k + "'" + ')">'
         + '<span class="ic">' + s.icon + '</span><span class="lb">' + esc(I18N.t(s.label)) + '</span>'
         + '<span class="sub">' + esc(s.periodType==='date' ? I18N.t('One date') : I18N.t('One week')) + '</span></button>';
     }).join('') + '</div>';
-    html += '<div style="text-align:center"><a class="pm-full-link" href="fire-pump.html">' + esc(I18N.t('Full Register ↗')) + '</a></div>';
     root.innerHTML = html;
     I18N.mountToggle(document.getElementById('pm-lang-toggle'));
   }
 
   /* ── Form ────────────────────────────────────────────────────────── */
   function initForm(){
-    _form = { location:'', date: todayStr(), month:'', year: new Date().getFullYear(), week:'1', checkedBy:_me, signDate: todayStr(), comments:'' };
+    _form = { location:'', date: todayStr(), month:'', year: new Date().getFullYear(), week:'1', checkedBy:_me, signDate: todayStr(), comments:'', photoDataUrl:'' };
   }
   function itemRowHtml(item, idx){
     var val = _form['item_'+idx] || '';
@@ -341,12 +450,60 @@
     return '<div class="fpm-item"><div class="it-name">#' + esc(item.id) + ' — ' + esc(I18N.t(item.item)) + '</div>'
       + '<div class="it-crit">' + esc(I18N.t(item.criteria)) + '</div>' + inner + '</div>' + sectionHtml;
   }
+  // Rev.119 — optional photo attach, copied verbatim (same compression
+  // settings) from checklist-mobile.html's photoBlockHtml()/
+  // handlePhotoFile_(), so a photo attached here behaves identically.
+  function photoBlockHtml(){
+    var existing = _form.photoDataUrl || '';
+    var thumbHtml = existing
+      ? '<div class="pm-photo-thumb"><img src="' + existing + '"><button type="button" class="pm-photo-remove" onclick="FPM.removePhoto()">×</button></div>'
+      : '';
+    return '<div class="pm-field">'
+      + '<label>' + esc(I18N.t('Add Photo (optional)')) + '</label>'
+      + '<input type="file" accept="image/*" capture="environment" id="fpm-photo-cam" style="display:none">'
+      + '<input type="file" accept="image/*" id="fpm-photo-gal" style="display:none">'
+      + '<div class="pm-photo-row">'
+        + '<div class="pm-photo-btn" onclick="document.getElementById(\'fpm-photo-cam\').click()">📷 ' + esc(I18N.t('Take Photo')) + '</div>'
+        + '<div class="pm-photo-btn" onclick="document.getElementById(\'fpm-photo-gal\').click()">🖼 ' + esc(I18N.t('Choose from Gallery')) + '</div>'
+      + '</div>'
+      + thumbHtml
+      + '</div>';
+  }
+  function handlePhotoFile_(file){
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function(e){
+      var img = new Image();
+      img.onload = function(){
+        var maxDim = 640;
+        var scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        var w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
+        var canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        _form.photoDataUrl = canvas.toDataURL('image/jpeg', 0.55);
+        renderForm();
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+  function removePhoto(){ _form.photoDataUrl = ''; renderForm(); }
+
   function renderForm(){
     var scn = SCENARIOS[_scnKey];
     var locSuggestions = getLocationSuggestions();
     var dlHtml = locSuggestions.length ? ('<datalist id="fpm-loc-dl">' + locSuggestions.map(function(s){ return '<option value="'+esc(s)+'">'; }).join('') + '</datalist>') : '';
+    var def = computeDeficiency(scn);
     var html = '<a class="pm-back" href="javascript:void(0)" onclick="FPM.backToPicker()">← ' + esc(I18N.t('Choose again')) + '</a>';
     html += '<h2 class="pm-sub" style="font-size:15px;color:var(--pdw-gold-lt);margin:0 0 4px">' + esc(I18N.t(scn.label)) + ' (' + esc(scn.formCode) + ')</h2>';
+    // Rev.119 — live banner: green "Clear so far" from the moment the
+    // form opens, switching to red "Issue found — N item(s) failed" the
+    // moment one answer flips negative, same wording and mechanism as
+    // the shared checklist engine's own banner.
+    html += def.count > 0
+      ? '<div class="pm-issue-live">⚠ ' + esc(I18N.t('Issue found')) + ' — ' + def.count + ' ' + esc(I18N.t(def.count===1?'item failed':'items failed')) + '</div>'
+      : '<div class="pm-issue-clear">' + esc(I18N.t('✓ Clear so far')) + '</div>';
     html += '<div class="pm-field"><label>' + esc(I18N.t('Location / Unit')) + '</label><input type="text" id="fpm-location" value="' + esc(_form.location) + '"' + (dlHtml?' list="fpm-loc-dl"':'') + '>' + dlHtml + '</div>';
     if (scn.periodType === 'date'){
       html += '<div class="pm-field"><label>' + esc(I18N.t('Date')) + '</label><input type="date" id="fpm-date" value="' + esc(_form.date) + '"></div>';
@@ -359,10 +516,16 @@
     html += scn.items.map(function(item, idx){ return itemRowHtml(item, idx); }).join('');
     html += '<div class="pm-field"><label>' + esc(I18N.t('Checked By')) + '</label><input type="text" id="fpm-checkedby" value="' + esc(_form.checkedBy) + '"></div>';
     html += '<div class="pm-field"><label>' + esc(I18N.t('Sign-off Date')) + '</label><input type="date" id="fpm-signdate" value="' + esc(_form.signDate) + '"></div>';
-    html += '<div class="pm-field"><label>' + esc(I18N.t('Comments (optional)')) + '</label><textarea id="fpm-comments" rows="2" placeholder="' + esc(I18N.t('Any observations…')) + '">' + esc(_form.comments) + '</textarea></div>';
+    // Rev.119 — Remarks: required once an issue is found (same rule and
+    // message as the shared engine), optional on a clean pass.
+    html += '<div class="pm-field"><label>' + esc(I18N.t(def.count>0 ? 'Remarks (required — an issue was found)' : 'Remarks')) + '</label><textarea id="fpm-comments" rows="2" placeholder="' + esc(I18N.t('Any observations…')) + '">' + esc(_form.comments) + '</textarea></div>';
+    html += photoBlockHtml();
     html += '<div class="pm-err" id="fpm-err"></div>';
     html += '<div class="pm-step-nav"><button type="button" class="pm-btn-back" onclick="FPM.backToPicker()">' + esc(I18N.t('Cancel')) + '</button>'
-      + '<button type="button" class="pm-btn-next" onclick="FPM.save()">' + esc(I18N.t('Save')) + '</button></div>';
+      + (def.count > 0
+        ? '<button type="button" class="pm-btn-next" onclick="FPM.save()">' + esc(I18N.t('Save and Escalate to Action')) + '</button>'
+        : '<button type="button" class="pm-btn-next" onclick="FPM.save()">' + esc(I18N.t('Save')) + '</button>')
+      + '</div>';
     root.innerHTML = html;
     document.getElementById('fpm-location').oninput = function(){ _form.location = this.value; };
     if (scn.periodType === 'date'){
@@ -375,9 +538,21 @@
     document.getElementById('fpm-checkedby').oninput = function(){ _form.checkedBy = this.value; };
     document.getElementById('fpm-signdate').onchange = function(){ _form.signDate = this.value; };
     document.getElementById('fpm-comments').oninput = function(){ _form.comments = this.value; };
+    var camEl = document.getElementById('fpm-photo-cam'); if (camEl) camEl.addEventListener('change', function(){ handlePhotoFile_(this.files && this.files[0]); });
+    var galEl = document.getElementById('fpm-photo-gal'); if (galEl) galEl.addEventListener('change', function(){ handlePhotoFile_(this.files && this.files[0]); });
   }
 
   function setItemVal(idx, val){ _form['item_'+idx] = val; renderForm(); }
+
+  // Rev.119 — same hand-off pattern checklist-mobile.html's
+  // doEscalateRoutine_() uses: sessionStorage context + a new tab to
+  // action-register.html, picked up by capa-wizard.js's new
+  // openFromFirePump()/fromFirePump URL-param block.
+  function escalateToAction(logId, desc){
+    var ctx = { entryId: logId, description: desc, date: new Date().toISOString().slice(0,10) };
+    try { sessionStorage.setItem(ESCALATE_KEY, JSON.stringify(ctx)); } catch(e){}
+    window.open('action-register.html?' + ESCALATE_PARAM + '=' + encodeURIComponent(logId) + '&lane=ACT', '_blank');
+  }
 
   function save(){
     var scn = SCENARIOS[_scnKey];
@@ -386,13 +561,13 @@
     if (scn.periodType === 'date' && !_form.date){ errEl.textContent = I18N.t('Please fill in Date.'); errEl.style.display = 'block'; return; }
     if (!_form.checkedBy.trim()){ errEl.textContent = I18N.t('Please fill in Checked By.'); errEl.style.display = 'block'; return; }
 
+    var def = computeDeficiency(scn);
+    if (def.count > 0 && !_form.comments.trim()){
+      errEl.textContent = I18N.t('An issue was found — please describe it in "Remarks" before saving.'); errEl.style.display = 'block'; return;
+    }
+
     var grid = { values: [], signoff: [{ checkedBy: _form.checkedBy.trim(), date: _form.signDate, comments: _form.comments.trim() }] };
-    var defCount = 0, defParts = [];
-    scn.items.forEach(function(item, idx){
-      var v = _form['item_'+idx] || '';
-      grid.values.push([v]);
-      if (isDeficient(item, v)){ defCount++; defParts.push('#'+item.id+' ('+item.item+')'); }
-    });
+    scn.items.forEach(function(item, idx){ grid.values.push([_form['item_'+idx] || '']); });
 
     var logId = nextLogId();
     var values = {
@@ -401,11 +576,18 @@
       'Inspection Type': scn.cadence,
       'Location': _form.location.trim(),
       'Checklist Data (JSON)': JSON.stringify(grid),
-      'Deficiency Count': defCount,
-      'Has Deficiency': defCount > 0 ? 'Yes' : 'No',
-      'Deficiency Summary': defParts.join('; '),
-      'Status': defCount > 0 ? 'Open' : 'Closed',
-      'Record Status': 'Active'
+      'Deficiency Count': def.count,
+      'Has Deficiency': def.count > 0 ? 'Yes' : 'No',
+      'Deficiency Summary': def.parts.join('; '),
+      'Status': def.count > 0 ? 'Open' : 'Closed',
+      'Record Status': 'Active',
+      // Rev.119 — new top-level columns (also readable by the desktop
+      // register without unpacking the JSON blob): Remarks duplicates
+      // the signoff comment, Photo Evidence/Action Reference match the
+      // shared engine's own column names exactly.
+      'Remarks': _form.comments.trim(),
+      'Photo Evidence': _form.photoDataUrl || '',
+      'Action Reference': ''
     };
     if (scn.periodType === 'date'){
       values['Period From'] = _form.date; values['Period To'] = _form.date;
@@ -416,34 +598,45 @@
     }
 
     var btn = event.target; btn.disabled = true; btn.textContent = I18N.t('Saving…');
+    var saveBtnLabel = def.count > 0 ? 'Save and Escalate to Action' : 'Save';
     postJSON('write', {tab: TABLE.tabKey}, [values]).then(function(res){
-      if (res && res.status === 'error'){ errEl.textContent = I18N.t('Save failed:') + ' ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent=I18N.t('Save'); return; }
+      if (res && res.status === 'error'){ errEl.textContent = I18N.t('Save failed:') + ' ' + (res.message||'unknown error'); errEl.style.display='block'; btn.disabled=false; btn.textContent=I18N.t(saveBtnLabel); return; }
       _cache.rows.push((_cache.headers.length ? _cache.headers : Object.keys(values)).map(function(h){ return values[h]!==undefined?values[h]:''; }));
-      _savedMsg = logId + ' ' + I18N.t('saved') + (defCount>0 ? ' — ' + defCount + ' ' + I18N.t('deficiency flagged.') : ' ' + I18N.t('— clean, no deficiencies.'));
+      _savedMsg = logId + ' ' + I18N.t('saved') + (def.count>0 ? ' — ' + def.count + ' ' + I18N.t('deficiency flagged.') : ' ' + I18N.t('— clean, no deficiencies.'));
+      _savedEscalate = def.count > 0;
+      _savedLogId = logId;
+      if (_savedEscalate){
+        var desc = 'Fire Pump Test ' + logId + ' (' + scn.label + ') — ' + (_form.location||'').trim() + '. Deficiencies: ' + def.parts.join('; ');
+        if (_form.comments.trim()) desc += '\nRemarks: ' + _form.comments.trim();
+        escalateToAction(logId, desc);
+      }
       _view = 'saved';
       render();
-    }).catch(function(){ errEl.textContent = I18N.t('Could not save — check your connection.'); errEl.style.display='block'; btn.disabled=false; btn.textContent=I18N.t('Save'); });
+    }).catch(function(){ errEl.textContent = I18N.t('Could not save — check your connection.'); errEl.style.display='block'; btn.disabled=false; btn.textContent=I18N.t(saveBtnLabel); });
   }
 
   function renderSaved(){
     var html = '<div class="pm-result-banner" style="background:rgba(79,203,158,.15); color:var(--pdw-grn); border:1px solid var(--pdw-grn)">✓ ' + esc(_savedMsg) + '</div>';
     html += '<div class="pm-step-nav">'
       + '<button type="button" class="pm-btn-back" onclick="FPM.pick(' + "'" + _scnKey + "'" + ')">' + esc(I18N.t('Log another, same type')) + '</button>'
-      + '<button type="button" class="pm-btn-next" onclick="FPM.backToPicker()">' + esc(I18N.t('Choose a different pump')) + '</button>'
+      + '<button type="button" class="pm-btn-next" onclick="FPM.backToList()">' + esc(I18N.t('Back to records')) + '</button>'
       + '</div>';
     root.innerHTML = html;
   }
 
+  function newTest(){ _view = 'picker'; _scnKey = ''; render(); }
   function pick(key){ _scnKey = key; initForm(); _view = 'form'; render(); }
   function backToPicker(){ _view = 'picker'; _scnKey = ''; render(); }
+  function backToList(){ _view = 'list'; _scnKey = ''; render(); }
 
   function render(){
+    if (_view === 'list') return renderList();
     if (_view === 'picker') return renderPicker();
     if (_view === 'form') return renderForm();
     if (_view === 'saved') return renderSaved();
   }
 
-  window.FPM = { pick: pick, backToPicker: backToPicker, setItemVal: setItemVal, save: save };
+  window.FPM = { newTest: newTest, pick: pick, backToPicker: backToPicker, backToList: backToList, setItemVal: setItemVal, save: save, removePhoto: removePhoto, viewNotSupported: viewNotSupported };
 
   function blockPage(){
     root.innerHTML = '<div style="text-align:center;padding:60px 20px">'
@@ -469,7 +662,13 @@
   else {
     IMS_AUTH.init({ onReady: function(session){
       if (!allowed(session)){ blockPage(); return; }
-      _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
+      // Rev.120 (Issam, voice, 2026-12-16) — BUG FIX: this used to call
+      // IMS_AUTH.getCurrentUserName(), a function that does not exist
+      // anywhere in auth.js, so _me (the Checked By pre-fill) silently
+      // stayed '' forever. The onReady session object already carries
+      // the name, no extra call required. Same fix already applied in
+      // checklist-mobile.html (Rev.115).
+      _me = (session && (session.name || session.username)) || '';
       fetchTab(TABLE.tabKey).then(function(data){ _cache = data; render(); });
     }});
   }
