@@ -109,6 +109,8 @@
   var _me = '';
   var _meId = '';
   var _meRole = '';
+  var _meTitle = '';
+  var _meDept = '';
   var YESNO = ['Yes','No'];
   var YESNONA = ['Yes','No','N/A'];
   var OKNO = ['Ok','No'];
@@ -859,6 +861,7 @@
     'No records match your search.': 'لا توجد سجلات مطابقة لبحثك.',
     'Save and Escalate to Action': 'حفظ وتصعيد إلى الإجراء',
     'Escalate to Action': 'تصعيد إلى الإجراء',
+    'Redo Checklist': 'إعادة تنفيذ القائمة',
     'An issue was found — please describe it in': 'تم العثور على ملاحظة — يرجى وصفها في',
     'Filled in automatically — the signed-in user': 'تُعبأ تلقائيًا — المستخدم المسجّل دخوله',
     'For permit': 'لتصريح رقم',
@@ -2138,6 +2141,31 @@
     if (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.roleAtLeast && IMS_AUTH.roleAtLeast(_meRole, 'admin')) return true;
     return !!(_meId && rec['Created By ID'] && String(rec['Created By ID']) === String(_meId));
   }
+  // Rev.123 (Issam, voice, 2026-12-17) — "I think you did something
+  // wrong for the part of failed checklist... we should see one button
+  // to make redo again the checklist... this should be all safety
+  // team." Deliberately broader than canEdit() above: ANY safety-team
+  // member (not only the record's own creator) can redo a failed
+  // permit checklist — same title/department reach capa-wizard.js's
+  // isSafetyManager_() already uses for a similar "beyond just the
+  // creator" carve-out, but without that one's "manager" requirement,
+  // since Safety Officer/Controller should qualify too, not only
+  // Safety Manager. Admin/superadmin always qualify, same as canEdit().
+  function isSafetyTeam_(){
+    if (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.roleAtLeast && IMS_AUTH.roleAtLeast(_meRole, 'admin')) return true;
+    if (_meRole === 'safetyOfficer') return true;
+    return /safety|hse|shee/i.test(_meTitle) || /safety|hse|shee/i.test(_meDept);
+  }
+  // True only for a permit-linked (autoResult) type's record that
+  // actually failed (rec[autoResult.field] === autoResult.fail) — a
+  // passing record, or a type with no computed result at all (hotwork,
+  // cs), gets no Redo button; those either don't fail this way or are
+  // continued/closed on desktop instead.
+  function canRedo_(rec){
+    if (!rec || !cfg.autoResult) return false;
+    if (String(rec[cfg.autoResult.field]||'') !== cfg.autoResult.fail) return false;
+    return isSafetyTeam_();
+  }
   // Reverse of applyComputedFields' quantityResult packing — rebuilds
   // the qty_<id> keys quantityGridHtml()/wireFieldEvents() read and
   // write, from the Items Data (JSON) blob a saved record actually
@@ -2250,13 +2278,21 @@
     var editBtn = canEdit(rec)
       ? '<button type="button" class="pm-btn-next" style="flex:1" onclick="CHKM.editRecord()">' + esc(I18N.t('Edit')) + '</button>'
       : '';
+    // Rev.123 — a failed permit checklist gets a Redo button (open to
+    // the whole safety team, not just this record's own creator — see
+    // canRedo_()/isSafetyTeam_() above). The old failed record is never
+    // touched or deleted; this only opens a fresh blank form for the
+    // SAME permit, same as arriving here with no record yet at all.
+    var redoBtn = canRedo_(rec)
+      ? '<button type="button" class="pm-btn-back" style="flex:1" onclick="CHKM.redoRecord()">↻ ' + esc(I18N.t('Redo Checklist')) + '</button>'
+      : '';
     root.innerHTML = header()
       + '<button type="button" class="pm-back" onclick="CHKM.backToList()">← ' + esc(I18N.t('Back to records')) + '</button>'
       + '<div class="pm-sec-title">' + esc(rec[cfg.idCol]) + '</div>'
       + (st ? '<div class="pm-result-banner" style="background:var(--pdw-bg2);color:var(--pdw-gold-lt)">' + esc(I18N.t(st.value||'')) + '</div>' : '')
       + sectionsHtml
       + photoRowHtml
-      + '<div class="pm-step-nav">' + editBtn + '</div>';
+      + '<div class="pm-step-nav">' + redoBtn + editBtn + '</div>';
     I18N.mountToggle(document.getElementById('pm-lang-toggle'));
   }
   // rec here is a plain object (from rowToRec_), not window.event — kept
@@ -2976,7 +3012,17 @@
       _screen = 'form';
       renderStep();
     },
-    removePhoto: function(){ delete _values['_photoDataUrl']; renderStep(); }
+    removePhoto: function(){ delete _values['_photoDataUrl']; renderStep(); },
+    // Rev.123 — opens a fresh blank form for the SAME permit (PERMIT_ID
+    // is already set from this session's own bootstrap — see the
+    // PERMIT_ID branch near the top), leaving the old failed record
+    // untouched as history. startNewRecord_() already stamps the
+    // permit field at save time exactly as a first-time "+ New" would.
+    redoRecord: function(){
+      var rec = getTypeRecords().find(function(r){ return String(r[cfg.idCol]) === String(_slipRecordId); });
+      if (!rec || !canRedo_(rec)) return; // button shouldn't be visible otherwise, but don't trust the DOM alone
+      startNewRecord_();
+    }
   };
 
   function allowed(s){ return !!s; }
@@ -3003,6 +3049,14 @@
       _me = (session && (session.name || session.username)) || '';
       _meId = (session && session.userId) || '';
       _meRole = (session && session.role) || '';
+      // Rev.123 (Issam, voice, 2026-12-17) — "redo checklist" needs to
+      // be open to the whole safety team, not just the record's
+      // creator/admin (see canRedo_() below) — same title/department
+      // reach capa-wizard.js's isSafetyManager_() already uses, added
+      // to auth.js's session object in an earlier round of this
+      // project for that exact purpose.
+      _meTitle = (session && session.title) || '';
+      _meDept = (session && session.department) || '';
       var crossRefPromise = cfg.selectFromTab ? fetchTab(cfg.selectFromTab.tabKey) : Promise.resolve(null);
       // Rev.112 — permit auto-fill and roster-backed pickers need the
       // linked permit record and, for some types, the user/LOTO-auth
@@ -3084,21 +3138,24 @@
           // exists (its slip — the real read-only form layout, not the
           // list), or straight on a blank new-record form (permit field
           // pre-filled, same as startNewRecord_ always did) if none has
-          // been raised yet. The ambiguous case (more than one record
-          // already tied to this permit) still falls back to the list,
-          // so nothing is silently picked for the user.
+          // been raised yet.
+          // Rev.123 — more than one record for this permit is no longer
+          // the rare/ambiguous case it was: "Redo Checklist" on a failed
+          // slip (see canRedo_()) deliberately creates a second record
+          // for the same permit, keeping the first as history. Sheets
+          // are read in row order (oldest first), so the LAST match is
+          // the most recent — that's the one that matters for the gate
+          // and for whoever opens this chip next; the list is still
+          // skipped entirely, consistent with every other case here.
           var ownRecs = getTypeRecords().filter(function(r){ return String(r[cfg.permitField]||'') === String(PERMIT_ID); });
-          if (ownRecs.length === 1){
+          if (ownRecs.length > 0){
             _permitDirectLanding = true;
-            _slipRecordId = ownRecs[0][cfg.idCol];
+            _slipRecordId = ownRecs[ownRecs.length - 1][cfg.idCol];
             _screen = 'slip';
             renderSlip();
-          } else if (ownRecs.length === 0){
+          } else {
             _permitDirectLanding = true;
             startNewRecord_();
-          } else {
-            _screen = 'list';
-            renderList();
           }
         } else {
           // Rev.115 — normal (non-continue) types no longer jump
