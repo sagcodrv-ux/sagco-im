@@ -111,6 +111,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
   <div class="kpi-card kc-amb" onclick="AM.cardFilter('major')"><div class="kpi-lbl">Major</div><div class="kpi-val">—</div><div class="kpi-sub">Severity = Major</div></div>
   <div class="kpi-card kc-blue" onclick="AM.cardFilter('open')"><div class="kpi-lbl">Open</div><div class="kpi-val">—</div><div class="kpi-sub">Status not Closed</div></div>
   <div class="kpi-card kc-blue" onclick="AM.cardFilter('action')"><div class="kpi-lbl">Actions</div><div class="kpi-val">—</div><div class="kpi-sub">Lightweight ACT- lane</div></div>
+  <!-- Rev.122 (Issam, voice, 2026-12-17) — "one card showing the open
+       CAPAs coming from actions": a Major/Critical Risk Rating now
+       auto-switches a plain Action into a full CAPA on save (see
+       capa-wizard.js's Rev.122 entry); this card is how the Safety
+       Manager finds just those, to check the score and downgrade one
+       back to a plain Action if it was scored too high (the Downgrade
+       button lives inside the wizard itself, via "Continue Selected"). -->
+  <div class="kpi-card kc-amb" onclick="AM.cardFilter('capaFromAction')"><div class="kpi-lbl">Open CAPAs from Actions</div><div class="kpi-val">—</div><div class="kpi-sub">Auto-escalated, Major/Critical</div></div>
   <div class="kpi-card kc-grn" onclick="AM.cardFilter('closed')"><div class="kpi-lbl">Closed</div><div class="kpi-val">—</div><div class="kpi-sub">Status = Closed</div></div>
 </div>
 
@@ -242,7 +250,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         // joined links — see uploadInitialEvidence() in capa-wizard.js)
         // but this register never read it at all, so an attached
         // document or photo never showed up here even after saving.
-        evidIdx = colIdx(h,'Initial Evidence');
+        evidIdx = colIdx(h,'Initial Evidence'),
+        // Rev.122 (Issam, voice, 2026-12-17) — marks a CAPA that was
+        // auto-switched from a plain Action by capa-wizard.js's new
+        // Major/Critical Risk-Rating rule, as opposed to one raised as
+        // a CAPA deliberately from the start. Backs the new "Open
+        // CAPAs from Actions" card below.
+        autoCapaIdx = colIdx(h,'Auto-Escalated From Action');
     return (data.rows || []).map(function(r){
       var storedSeverity = sevIdx>=0 ? r[sevIdx] : '';
       var score = scoreIdx>=0 ? r[scoreIdx] : '';
@@ -287,6 +301,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         'Source Forklift Inspection ID': srcFliIdx>=0 ? r[srcFliIdx] : '',
         'Source Fire Extinguisher Round ID': srcFeRoundIdx>=0 ? r[srcFeRoundIdx] : '',
         'Initial Evidence': evidIdx>=0 ? r[evidIdx] : '',
+        'Auto-Escalated From Action': autoCapaIdx>=0 ? r[autoCapaIdx] : '',
       };
     });
   }
@@ -354,6 +369,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     if (_filterState.special === 'open' && String(r.Status).toLowerCase() === 'closed') return false;
     if (_filterState.special === 'action' && r.Type !== 'Action') return false;
     if (_filterState.special === 'closed' && String(r.Status).toLowerCase() !== 'closed') return false;
+    if (_filterState.special === 'capaFromAction' && !(r['Auto-Escalated From Action']==='Yes' && String(r.Status).toLowerCase()!=='closed')) return false;
     if (search){
       /* Every field on the record is searchable — same approach as the
          Observation Register's search fix (2026-10-08) and the
@@ -374,7 +390,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     vals[2].textContent = all.filter(function(r){ return String(r.Severity).toLowerCase()==='major'; }).length;
     vals[3].textContent = all.filter(function(r){ return String(r.Status).toLowerCase()!=='closed'; }).length;
     vals[4].textContent = all.filter(function(r){ return r.Type==='Action'; }).length;
-    vals[5].textContent = all.filter(function(r){ return String(r.Status).toLowerCase()==='closed'; }).length;
+    // Rev.122 — open CAPAs auto-switched from an Action (Type is
+    // 'Nonconformance' by the time this flag is set, same as any other
+    // CAPA — only the marker column distinguishes it).
+    vals[5].textContent = all.filter(function(r){ return r['Auto-Escalated From Action']==='Yes' && String(r.Status).toLowerCase()!=='closed'; }).length;
+    vals[6].textContent = all.filter(function(r){ return String(r.Status).toLowerCase()==='closed'; }).length;
   }
 
   function render(){

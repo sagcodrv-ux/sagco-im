@@ -55,7 +55,7 @@
     var today = new Date().toISOString().split('T')[0];
     return [
       { id:'USR-001', username:'admin',         password:'Admin@2026',    role:'superadmin',  name:'Issam Abdelkafi',      title:'IMS Coordinator',         department:'IMS',               email:'ims@sagco.com.sa',         status:'Active',  lastLogin:null, created:today, createdBy:'system',  notes:'System superadmin — IMS Coordinator' },
-      { id:'USR-002', username:'ceo',            password:'CEO@SAGCO26',   role:'admin',       name:'Issam Abdelkafi',  title:'Chief Executive Officer', department:'Executive',         email:'abdelkafissam@gmail.com',         status:'Active',  lastLogin:null, created:today, createdBy:'USR-001', notes:'CEO — approves all L1/L2 documents' },
+      { id:'USR-002', username:'ceo',            password:'CEO@SAGCO26',   role:'admin',       name:'Abdullah Al-Qahtani',  title:'Chief Executive Officer', department:'Executive',         email:'ceo@sagco.com.sa',         status:'Active',  lastLogin:null, created:today, createdBy:'USR-001', notes:'CEO — approves all L1/L2 documents' },
       { id:'USR-003', username:'shee.head',      password:'SHEE@2026!',    role:'editor',      name:'Mohammed Al-Harbi',    title:'SHEE Head',               department:'SHEE',              email:'shee@sagco.com.sa',        status:'Active',  lastLogin:null, created:today, createdBy:'USR-001', notes:'Safety, Health, Environment & Energy Head' },
       { id:'USR-004', username:'ims.manager',    password:'IMS@Mgr2026',   role:'editor',      name:'Sara Al-Otaibi',       title:'IMS Manager',             department:'IMS',               email:'imsmanager@sagco.com.sa',  status:'Active',  lastLogin:null, created:today, createdBy:'USR-001', notes:'IMS Manager — checks all L2 procedures' },
       { id:'USR-005', username:'qa.manager',     password:'QA@SAGCO26',    role:'editor',      name:'Khalid Al-Dosari',     title:'QA Manager',              department:'Quality',           email:'qa@sagco.com.sa',          status:'Active',  lastLogin:null, created:today, createdBy:'USR-001', notes:'Quality Assurance Manager' },
@@ -235,7 +235,14 @@
         if (!isOriginalSeed || pw !== seedUser.password) return false;
 
         btn.disabled = false; btn.textContent = origLabel;
-        var session2 = { userId:seedUser.id, username:seedUser.username, name:seedUser.name, role:seedUser.role, email:seedUser.email||'', loginTs:new Date().toISOString() };
+        // Rev.122 (Issam, voice, 2026-12-17) — BUG FIX: title/department
+        // were never on the session object at all, even though
+        // capa-wizard.js's canReopen() has been reading session.title
+        // since the CAPA wizard was built — that check has silently
+        // never worked (always fell through to the role check). Added
+        // here so title/department-based checks actually work; SEED_USERS
+        // entries already carry both fields, just weren't copied over.
+        var session2 = { userId:seedUser.id, username:seedUser.username, name:seedUser.name, role:seedUser.role, title:seedUser.title||'', department:seedUser.department||'', email:seedUser.email||'', loginTs:new Date().toISOString() };
         setSession(session2);
         auditLog('LOGIN_OK','Successful login (local fallback — server unreachable or sheet not yet populated for this account)', seedUser.id);
         sessionStorage.setItem('sagco_dms_role', mapRoleToDMS(seedUser.role));
@@ -278,7 +285,12 @@
           var user = result.user;
 
           /* Success */
-          var session = { userId:user.id, username:user.username, name:user.name, role:user.role, email:user.email||'', loginTs:new Date().toISOString() };
+          // Rev.122 (Issam, voice, 2026-12-17) — same fix as the seed-
+          // fallback session below: title/department were never copied
+          // from the server's login response onto the session object,
+          // even though serverLogin() in SAGCO_IMS_AppsScript_UPDATED.gs
+          // already returns both. See that fix's own comment for why.
+          var session = { userId:user.id, username:user.username, name:user.name, role:user.role, title:user.title||'', department:user.department||'', email:user.email||'', loginTs:new Date().toISOString() };
           setSession(session);
 
           /* Write-through cache: keep a local copy of this user's directory

@@ -135,6 +135,45 @@
    redeploy happens, the Action itself still saves and nothing breaks;
    the notification call just gets back "Unknown POST action" and no
    email goes out.
+
+   Rev.122 (Issam, voice, 2026-12-17) — "the score decides, not the
+   officer": an Action whose Rev.121 Risk Rating classifies as Major or
+   Critical can no longer be saved as a plain Action — see
+   autoCapaSeverity_()/persistAction()/overlayAutoCapaFields_() above.
+   It's saved as a full CAPA instead (CAPA-2026-0XX, not ACT-2026-0XX),
+   with no extra approval needed to raise it — the existing CA-Plan-
+   Approval gate (Step 4) is the only check, same as any other CAPA.
+   Three more pieces, all in this file: (1) a new "Auto-Escalated From
+   Action" marker column so the register can find these; (2) a
+   Downgrade-to-Action control (downgradeBlockHTML()/submitDowngrade())
+   shown only to the Safety Manager/Super Admin, only before CA Plan
+   Approved, requiring a written reason; (3) an owner-assigned email
+   for a genuine (non-switched) Action too — see notifyNewActionOwner_()
+   — which never existed before this change.
+   REQUIRES these columns added to the live CAPA Register sheet tab:
+   'Auto-Escalated From Action', 'Downgraded From CAPA', 'Downgrade
+   Reason', 'Downgraded By', 'Downgrade Date' (writeRows/updateRowById
+   map strictly by header name — silently dropped until added). ALSO
+   REQUIRES a new doPost route + function, notifyNewAction, added to
+   SAGCO_IMS_AppsScript_UPDATED.gs and (re-)deployed — see that file's
+   own Rev.122 entry. Until redeployed, Actions still save fine; that
+   one notification call just gets back "Unknown POST action".
+   ALSO REQUIRES auth.js's session object to actually carry `title`/
+   `department` (canDowngrade()'s isSafetyManager_() check, and the
+   PRE-EXISTING canReopen() check just above it, both read
+   session.title — neither field was ever actually being set on the
+   session object until this same change; see auth.js's own note).
+
+   ALSO this same revision (Issam, voice, 2026-12-17, added later in
+   the same conversation): a plain Action overdue past its own Due
+   Date now gets a daily reminder email to its owner — same rule as
+   the long-standing CAPA one (scanAndNotifyOwners/
+   getOverdueCapaRows_), counted from Due Date, stopping only at
+   Closed — plus a ONE-TIME CC to the Safety Manager once an Action
+   hits exactly 14 days overdue. This is entirely server-side
+   (scanAndNotifyOverdueActionOwners(), new daily trigger in
+   installTriggers()) — nothing in this file changed for it. See that
+   function's own header comment in SAGCO_IMS_AppsScript_UPDATED.gs.
    ═══════════════════════════════════════════════════════════════ */
 
 (function (global) {
@@ -167,6 +206,20 @@
   function severityByKey(key) {
     for (var i = 0; i < SEVERITY_RULES.length; i++) if (SEVERITY_RULES[i].key === key) return SEVERITY_RULES[i];
     return null;
+  }
+
+  /* Rev.122 (Issam, voice, 2026-12-17) — "the score decides, not the
+     officer": a plain Action whose mandatory Risk Rating (Rev.121)
+     classifies as Major or Critical can't stay a plain Action — it
+     needs root cause analysis and an approved corrective action plan,
+     same as any other serious nonconformity. Minor (or no formal tier)
+     stays a lightweight Action exactly as before. Used by onSaveAction/
+     persistAction at the moment of FIRST save only — an already-saved
+     ACT-/CAPA- record's ID and lane are never changed later just
+     because its score is edited; see persistAction()'s own comment. */
+  function autoCapaSeverity_() {
+    var sev = classify(state.score);
+    return (sev && (sev.key === 'Major' || sev.key === 'Critical')) ? sev : null;
   }
 
   /* ── Risk rating matrix — ACT lane (Rev.121, Issam, voice+text,
@@ -213,6 +266,23 @@
     }
     return out;
   }
+  /* Rev.122 — the live "this will become a CAPA" banner shown under
+     the rating block once the picked Likelihood/Consequence classify
+     as Major or Critical. Only shown before the record has ever been
+     saved (state.capaId not yet assigned) — the switch is a first-
+     save-only decision (see autoCapaSeverity_()'s own comment), so
+     showing this on an EXISTING ACT-xxx record being edited later
+     would promise something that won't actually happen. */
+  function switchBannerHTML_(score) {
+    if (state.capaId) return '';
+    var sev = classify(score);
+    if (!sev || (sev.key !== 'Major' && sev.key !== 'Critical')) return '';
+    var cls = sev.key === 'Critical' ? 'crit' : 'major';
+    return '<div class="cw-sev-banner ' + cls + '" id="cw-act-switch-banner">'
+      + 'This is <strong>' + sev.key + '</strong> (score ' + score + ') — it can\'t be saved as a plain Action. '
+      + 'Saving will raise it as a full CAPA instead, with root cause analysis and an approved corrective action plan required. '
+      + 'No extra approval is needed right now to raise it.</div>';
+  }
   /* The rating block itself — inserted into actionFormHtml() below.
      Mirrors hot-work.html's wireClosureResultCompute_ pattern: a
      readonly computed display, recomputed live via wireActionRating_()
@@ -234,7 +304,8 @@
       + '<div style="flex:1;min-width:130px"><label style="font-size:11px;font-weight:400;opacity:.75">Risk Score / Severity</label>'
       + '<input type="text" id="cw-act-score-display" readonly value="' + (score ? (score + ' — ' + label) : '') + '"'
       + (color ? ' style="color:' + color + ';font-weight:700;border-color:' + color + '"' : '') + '></div>'
-      + '</div></div>';
+      + '</div></div>'
+      + switchBannerHTML_(score);
   }
   /* Wires the two selects above to recompute live, same reasoning as
      hot-work.html's wireClosureResultCompute_ — nothing here blocks
@@ -256,6 +327,23 @@
       disp.style.color = color || '';
       disp.style.fontWeight = score ? '700' : '';
       disp.style.borderColor = color || '';
+      /* Rev.122 — keep the switch banner in sync without a full
+         render() (which would wipe whatever's mid-typed in Description/
+         Due Date elsewhere on this form, same reasoning documented on
+         every other live-patch in this file). Insert/update/remove the
+         banner right after the rating block. */
+      var ratingBlock = document.getElementById('cw-act-rating-block');
+      var banner = document.getElementById('cw-act-switch-banner');
+      var newBannerHtml = switchBannerHTML_(score);
+      if (newBannerHtml) {
+        if (banner) {
+          banner.outerHTML = newBannerHtml;
+        } else if (ratingBlock) {
+          ratingBlock.insertAdjacentHTML('afterend', newBannerHtml);
+        }
+      } else if (banner) {
+        banner.remove();
+      }
     }
     lSel.addEventListener('change', recompute);
     cSel.addEventListener('change', recompute);
@@ -352,6 +440,18 @@
       likelihood: '', /* Rev.121 — ACT lane's mandatory Risk Rating pick (1-5); see ratingFieldHTML()/onSaveAction(). */
       consequence: '', /* Rev.121 — ACT lane's mandatory Risk Rating pick (1-5); see ratingFieldHTML()/onSaveAction(). */
       lockedFromIncident: false,
+      // Rev.122 (Issam, voice, 2026-12-17) — "the action should be
+      // directly considered as a CAPA" once its Risk Rating scores
+      // Major or Critical: see autoCapaSeverity_()/persistAction() for
+      // the actual switch, done once at first save only (an existing
+      // ACT-/CAPA- record's ID/lane is never changed after the fact).
+      // This flag marks a CAPA that WAS switched this way (as opposed
+      // to one deliberately raised as a CAPA from the start), so the
+      // register's "open CAPAs from Actions" card can find it and the
+      // Downgrade-to-Action control knows it applies.
+      autoEscalatedFromAction: false,
+      downgradeOpen: false, /* Rev.122 — true once "⬇ Downgrade" is clicked, showing the reason box */
+      downgradeReasonDraft: '',
     };
   }
 
@@ -393,6 +493,34 @@
     if (session.role === 'superadmin') return true;
     if (session.title === 'IMS Manager') return true;
     return false;
+  }
+  /* Rev.122 (Issam, voice, 2026-12-17) — "only for him [the Safety
+     Manager] and the superadmin": who may downgrade an auto-escalated
+     CAPA back to a plain Action (see submitDowngrade() below). No
+     seeded account actually has the literal title "Safety Manager", so
+     this mirrors google-apps-script.js's getPatrolManagerEmails_() —
+     the SAME manager-tier/safety-department pattern already used
+     server-side to find "the Safety Manager" for the Security Patrol
+     and Critical-Action alert chains — applied here to the CURRENT
+     session instead of the whole roster. Requires session.title/
+     .department, added to auth.js's session object as part of this
+     same change (they were being read by canReopen() above and by
+     isSafetyManager_() here, but had never actually been included in
+     the session object at all — the same "calls something that
+     doesn't exist" bug class as the Checked By fix on fire-pump-
+     mobile.html, just one layer further in). */
+  function isSafetyManager_(session) {
+    if (!session) return false;
+    var title = session.title || '', dept = session.department || '', role = session.role || '';
+    if (!/manager/i.test(title)) return false;
+    return /safety|hse|shee/i.test(dept) || /safety|hse/i.test(role) || /safety|hse|shee/i.test(title);
+  }
+  function canDowngrade() {
+    if (!global.IMS_AUTH) return true;
+    var session = IMS_AUTH.getUser();
+    if (!session) return true;
+    if (session.role === 'superadmin') return true;
+    return isSafetyManager_(session);
   }
   /* Step 1 (the original NC record — description, evidence, source,
      date, severity score, owner assignment) locks once a CAPA has
@@ -511,9 +639,10 @@
     }
 
     var stepHtml = [stepIntake, stepContainment, stepRCA, stepCAPlan][currentStep - 1]();
-    mount.innerHTML = wrapShell(stepsPillsHTML() + idBannerHTML() + stepHtml + footerHTML());
+    mount.innerHTML = wrapShell(stepsPillsHTML() + idBannerHTML() + downgradeBlockHTML() + stepHtml + footerHTML());
     bindShellEvents();
     bindStepEvents();
+    wireDowngradeBlock_(); /* Rev.122 */
   }
 
   function wrapShell(inner) {
@@ -867,6 +996,85 @@
       return '<div class="cw-sev-banner neutral">A real CAPA ID is assigned on first save (read from the live register to avoid collisions) — not shown yet.</div>';
     }
     return '<div class="cw-sev-banner neutral"><strong>' + state.capaId + '</strong> — resuming a previously saved CAPA.</div>';
+  }
+
+  /* Rev.122 (Issam, voice, 2026-12-17) — "the safety manager would
+     have the button to downgrade the CAPA to be a simple action":
+     shown only on a CAPA that was auto-switched from an Action (never
+     on one deliberately raised as a CAPA from the start — there's no
+     "Action" to go back to for those), only to the Safety Manager or
+     Super Admin, and only before the corrective action plan has been
+     approved — once approved, the CAPA stays a CAPA for good, same as
+     every other approval gate in this file. A two-step reveal (banner
+     with a button → reason box with Confirm/Cancel), matching this
+     file's existing Revert/Reopen pattern of a required, logged reason
+     rather than a bare confirm(). */
+  function downgradeBlockHTML() {
+    if (!state.capaId || !state.autoEscalatedFromAction || state.caApproved) return '';
+    if (!canDowngrade()) return '';
+    if (!state.downgradeOpen) {
+      return '<div class="cw-sev-banner neutral" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
+        + '<span>This CAPA was automatically raised from an Action (Risk Rating scored Major or Critical). If that score was too high, you can downgrade it back to a plain Action.</span>'
+        + '<button type="button" class="cw-btn ghost" id="cw-downgrade-open" style="white-space:nowrap;color:#B71C1C">⬇ Downgrade to Action</button>'
+        + '</div>';
+    }
+    return '<div class="cw-field" style="border:1px solid #fecdd3;border-radius:8px;padding:10px 12px;background:#fff1f2">'
+      + '<label style="font-weight:700;color:#7a1a1a">Reason for downgrading to a plain Action — required, kept on the record for audit</label>'
+      + '<textarea id="cw-downgrade-reason" placeholder="e.g. Scored too high on review — actual risk is Low/Moderate">' + esc(state.downgradeReasonDraft || '') + '</textarea>'
+      + '<div style="display:flex;gap:8px;margin-top:8px">'
+      + '<button type="button" class="cw-btn primary" id="cw-downgrade-confirm" style="background:#B71C1C;color:#fff">Confirm Downgrade</button>'
+      + '<button type="button" class="cw-btn ghost" id="cw-downgrade-cancel">Cancel</button>'
+      + '</div></div>';
+  }
+  function wireDowngradeBlock_() {
+    var openBtn = document.getElementById('cw-downgrade-open');
+    if (openBtn) openBtn.addEventListener('click', function () { state.downgradeOpen = true; render(); });
+    var cancelBtn = document.getElementById('cw-downgrade-cancel');
+    if (cancelBtn) cancelBtn.addEventListener('click', function () { state.downgradeOpen = false; state.downgradeReasonDraft = ''; render(); });
+    var reasonEl = document.getElementById('cw-downgrade-reason');
+    if (reasonEl) reasonEl.addEventListener('input', function () { state.downgradeReasonDraft = this.value; });
+    var confirmBtn = document.getElementById('cw-downgrade-confirm');
+    if (confirmBtn) confirmBtn.addEventListener('click', submitDowngrade);
+  }
+  function submitDowngrade() {
+    if (saving) return;
+    if (!canDowngrade()) { alert('Downgrading a CAPA back to a plain Action is restricted to the Safety Manager or Super Admin.'); return; }
+    if (state.caApproved) { alert('This CAPA\'s corrective action plan is already approved — it can no longer be downgraded to a plain Action.'); return; }
+    var reasonEl = document.getElementById('cw-downgrade-reason');
+    var reason = (reasonEl ? reasonEl.value : state.downgradeReasonDraft || '').trim();
+    if (!reason) { alert('A reason is required to downgrade this CAPA.'); return; }
+    var capaId = state.capaId;
+    saving = true;
+    render();
+    fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(capaId), {
+      method: 'POST',
+      body: JSON.stringify({
+        'Type': 'Action',
+        'Process Stage': 'Action',
+        'Auto-Escalated From Action': 'No', /* no longer a CAPA at all — nothing left for the register's card to count */
+        'Downgraded From CAPA': 'Yes',
+        'Downgrade Reason': reason,
+        'Downgraded By': currentUserName(),
+        'Downgrade Date': new Date().toISOString().split('T')[0],
+      }),
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (result) {
+        saving = false;
+        if (result && result.status === 'ok') {
+          alert(capaId + ' downgraded to a plain Action.');
+          closeWizard();
+          if (global.reloadLive) reloadLive();
+        } else {
+          alert('Downgrade did not confirm success: ' + JSON.stringify(result));
+          render();
+        }
+      })
+      .catch(function (err) {
+        saving = false;
+        alert('Could not reach the live sheet: ' + err);
+        render();
+      });
   }
 
   function stepsPillsHTML() {
@@ -1313,6 +1521,100 @@
       'Created By Name': state.createdByName,
       'Created By Email': state.createdByEmail,
     };
+  }
+
+  /* Rev.122 — turns a just-built ACT-lane row (buildActionRow()'s
+     output) into a proper CAPA-lane row in place, for the Major/
+     Critical auto-switch. Every Source-* hand-off field, the owner,
+     the description and the officer's own action text all carry over
+     unchanged (so the originating checklist's "already escalated"
+     write-back still has the right ID/context to reference) — only
+     the fields that distinguish a CAPA row from an Action row change:
+     Type (so resumeById() opens the real 4-step flow, not the
+     lightweight form), Severity, Process Stage (back to the start —
+     only the intake fields have been filled so far), Definition
+     Complete/CA Plan Approved (both 'No' — no approval at the point
+     of raising, only later when the plan itself is approved, same gate
+     every other CAPA already has), and the new marker column the
+     register's card and the Downgrade button both key off. The
+     officer's original action text travels into 'Corrective Action' —
+     a starting point for Step 4's plan, not the finished plan itself. */
+  function overlayAutoCapaFields_(row, sev) {
+    row['Type'] = 'Nonconformance';
+    row['Severity'] = sev.key;
+    row['Process Stage'] = STAGE_NAMES[0];
+    row['Definition Complete'] = 'No';
+    row['CA Plan Approved'] = 'No';
+    row['Auto-Escalated From Action'] = 'Yes';
+    var originLabel = actionSourceRefLabel_();
+    if (originLabel) row['Description'] = '[Auto-escalated from Action — ' + originLabel + '] ' + (row['Description'] || '');
+    return row;
+  }
+
+  /* Rev.122 — same server action ('notifyNewCapa') and email as the
+     full CAPA lane's own notifyNewCapaOwner() (nested inside persist()
+     further below), used here for an Action that just got auto-
+     switched to a CAPA by its Risk Rating — it's genuinely a CAPA now,
+     so its owner gets the same "New CAPA Assigned" email a manually-
+     raised CAPA's owner already gets, not a generic Action one. A
+     standalone copy rather than hoisting the existing nested function
+     out of persist(), so that already-working path is never touched. */
+  function notifyAutoCapaOwner_() {
+    if (!state.caOwnerEmail) return;
+    fetch(SHEETS_URL, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'notifyNewCapa',
+        capaId: state.capaId,
+        ownerEmail: state.caOwnerEmail,
+        ownerName: state.caOwner,
+        description: state.description,
+        severity: state.severity ? state.severity.key : '',
+        dueDate: state.caDueDate,
+        evidenceUrls: state.initialEvidenceUrls,
+      }),
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (result) {
+        if (!(result && result.status === 'ok')) {
+          alert('The CAPA was saved successfully, but the new-owner notification did NOT send:\n\n' + ((result && result.message) || JSON.stringify(result)));
+        }
+      })
+      .catch(function (err) {
+        alert('The CAPA was saved successfully, but could not reach the server to notify the owner:\n\n' + err);
+      });
+  }
+
+  /* Rev.122 — the plain-Action equivalent of notifyAutoCapaOwner_()/
+     notifyNewCapaOwner() above: tells the owner, right away, that a
+     lightweight Action now exists with them as owner. Hits a NEW Apps
+     Script doPost route, notifyNewAction (see that file's own Rev.122
+     entry) — until that's redeployed, this just gets back "Unknown
+     POST action" and the Action itself still saves fine regardless,
+     same fail-soft reasoning as every other notifyX() in this file. */
+  function notifyNewActionOwner_() {
+    if (!state.caOwnerEmail) return;
+    fetch(SHEETS_URL, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'notifyNewAction',
+        actionId: state.capaId,
+        ownerEmail: state.caOwnerEmail,
+        ownerName: state.caOwner,
+        description: state.caAction,
+        sourceRef: actionSourceRefLabel_(),
+        dueDate: state.caDueDate,
+      }),
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (result) {
+        if (!(result && result.status === 'ok')) {
+          alert('The Action was saved successfully, but the new-owner notification did NOT send:\n\n' + ((result && result.message) || JSON.stringify(result)));
+        }
+      })
+      .catch(function (err) {
+        alert('The Action was saved successfully, but could not reach the server to notify the owner:\n\n' + err);
+      });
   }
 
   /* After a first-save success on either lane, if this record came
@@ -2062,9 +2364,20 @@
       state.createdByName = creator ? creator.name : '';
       state.createdByEmail = creator ? (creator.email || '') : '';
     }
+    /* Rev.122 — the auto-switch only ever applies at the moment of
+       first save. Once a record exists as ACT-xxx (Type='Action'), it
+       keeps that ID and lane for life, even if someone later edits it
+       and the score happens to change — relabeling an already-live ID
+       from ACT- to CAPA- after other pages/tabs may already hold a
+       write-back reference to it (e.g. a checklist's "Action
+       Reference" column) would silently break that cross-reference.
+       See autoCapaSeverity_()'s own comment for the same reasoning. */
+    var autoSev = isFirstSave ? autoCapaSeverity_() : null;
+    if (autoSev) state.severity = autoSev;
     function afterAssignId(id) {
       state.capaId = id;
       var row = buildActionRow();
+      if (autoSev) overlayAutoCapaFields_(row, autoSev);
       row['CAPA ID'] = id;
       fetch(SHEETS_URL + '?action=write&tab=capa', { method: 'POST', body: JSON.stringify([row]) })
         .then(function (r) { return r.json(); })
@@ -2120,7 +2433,21 @@
             notifyLotoJobActionCompleted();
             notifyFireExtinguisherRoundActionCompleted();
             carryOverObservationPhoto(state.capaId, state.sourceObservationCaseId);
-            alert(state.capaId + ' saved.');
+            /* Rev.122 (Issam, voice, 2026-12-17) — "once you specify
+               the owner and confirm the action... should be sent to
+               the concerned person": a full CAPA already emails its
+               owner on first save (notifyNewCapaOwner(), nested in
+               persist() above); a plain Action never did. Fixed here —
+               an auto-switched record gets the CAPA-style email
+               (genuinely a CAPA now), a genuine Action gets its own. */
+            if (autoSev) {
+              state.lane = 'CAPA';
+              notifyAutoCapaOwner_();
+              alert(state.capaId + ' saved as a CAPA — this scored ' + autoSev.key + ' (' + state.score + '), so it needs root cause analysis and an approved corrective action plan, not just a plain Action. No extra approval was needed to raise it; continue it anytime from "Continue a CAPA."');
+            } else {
+              notifyNewActionOwner_();
+              alert(state.capaId + ' saved.');
+            }
             closeWizard();
             if (global.reloadLive) reloadLive();
           } else {
@@ -2135,7 +2462,7 @@
         });
     }
     if (isFirstSave) {
-      nextId(afterAssignId, 'ACT');
+      nextId(afterAssignId, autoSev ? 'CAPA' : 'ACT');
     } else {
       var row2 = buildActionRow();
       fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
@@ -2462,6 +2789,9 @@
     state.sourceVehiclePreuseId = col('Source Vehicle Preuse ID');
     state.residualLevel = col('RA Residual Level');
     state.residualComment = col('RA Residual Comment');
+    state.autoEscalatedFromAction = col('Auto-Escalated From Action') === 'Yes'; /* Rev.122 */
+    state.downgradeOpen = false;
+    state.downgradeReasonDraft = '';
 
     /* ACT-lane rows never go through the 4-step CAPA flow — reopen them
        straight into the same lightweight form used when they were first
