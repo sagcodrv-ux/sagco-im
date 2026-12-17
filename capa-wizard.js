@@ -406,6 +406,7 @@
       sourceLotoJobId: '', /* Rev.18 (Issam, voice, 2026-11-17) — set when this ACT record was forwarded from the LOTO Register's own Job record ('register' table, keyed by 'LOTO ID') — NOT the Station Audit (sourceLotoAuditId above). Part of the Rev.51 PTW-wide change: every PTW-linked checklist gets one Escalate button instead of its own Corrective Action fields. Mutually exclusive with the other source-* fields in practice. */
       sourceHarnessId: '', /* Rev.19 (Issam, voice, 2026-11-17) — set when this ACT record was forwarded from the Harness &amp; Fall Protection Inspection's "Escalate to Action" button (keyed by 'Inspection ID'). Mutually exclusive with the other source-* fields in practice. */
       sourceHotWorkId: '', /* Rev.20 (Issam, voice, 2026-11-17) — set when this ACT record was forwarded from the Hot Work Checklist's "Escalate to Action" button (keyed by 'Record ID'). Mutually exclusive with the other source-* fields in practice. */
+      sourceElectricalId: '', /* Rev.123 (Issam, voice, 2026-12-17) — set when this ACT record was forwarded from the Electrical Work Checklist's new optional "Escalate to Action" button on checklist-mobile.html (keyed by 'Checklist ID'), same pattern as Painting/Civil Work/Pipeline just below. Mutually exclusive with the other source-* fields in practice. */
       sourcePaintingId: '', /* Rev.21 (Issam, voice, 2026-11-17) — set when this ACT record was forwarded from the Painting Checklist's "Escalate to Action" button (keyed by 'Checklist ID'). Mutually exclusive with the other source-* fields in practice. */
       sourceCivilWorkId: '', /* Rev.22 (Issam, voice, 2026-11-17) — set when this ACT record was forwarded from the Civil Work Checklist's "Escalate to Action" button (keyed by 'Checklist ID'). Mutually exclusive with the other source-* fields in practice. */
       sourcePipelineId: '', /* Rev.23 (Issam, voice, 2026-11-17) — set when this ACT record was forwarded from the Pipeline (LPG / Oil) Checklist's "Escalate to Action" button (keyed by 'Checklist ID'). Mutually exclusive with the other source-* fields in practice. */
@@ -732,7 +733,14 @@
                                                                 ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Shift Area Safety Inspection <strong>' + esc(state.sourceAreaInspectionId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
                                                                 : (state.sourceVehiclePreuseId
                                                                   ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Vehicle &amp; Mobile Equipment Pre-Use Inspection <strong>' + esc(state.sourceVehiclePreuseId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that inspection record too.</div>'
-                                                                  : ''))))))))))))))))))))))))))))));
+                                                                  /* Rev.123 (Issam, voice, 2026-12-17) — Electrical Work
+                                                                     Checklist's new optional "Escalate to Action" button
+                                                                     on checklist-mobile.html, same neutral/no-RCA/no-
+                                                                     approval-gate banner as Painting/Civil Work/Pipeline
+                                                                     above (keyed by 'Checklist ID' the same way). */
+                                                                  : (state.sourceElectricalId
+                                                                    ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Electrical Work Checklist <strong>' + esc(state.sourceElectricalId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
+                                                                    : '')))))))))))))))))))))))))))))));
     /* Point 4 — RA Residual Level, required before closing an
        incident-linked Action. Shown whenever this record is linked to
        an incident (sourceIncidentId set) — not just when Status is
@@ -1468,6 +1476,7 @@
       'Source LOTO Job ID': state.sourceLotoJobId || '',
       'Source Harness Inspection ID': state.sourceHarnessId || '',
       'Source Hot Work ID': state.sourceHotWorkId || '',
+      'Source Electrical Checklist ID': state.sourceElectricalId || '',
       'Source Painting Checklist ID': state.sourcePaintingId || '',
       'Source Civil Work Checklist ID': state.sourceCivilWorkId || '',
       'Source Pipeline Checklist ID': state.sourcePipelineId || '',
@@ -1658,6 +1667,7 @@
       [state.sourceLotoJobId, 'LOTO Job ' + state.sourceLotoJobId],
       [state.sourceHarnessId, 'Harness & Fall Protection Inspection ' + state.sourceHarnessId],
       [state.sourceHotWorkId, 'Hot Work Checklist ' + state.sourceHotWorkId],
+      [state.sourceElectricalId, 'Electrical Work Checklist ' + state.sourceElectricalId],
       [state.sourcePaintingId, 'Painting Checklist ' + state.sourcePaintingId],
       [state.sourceCivilWorkId, 'Civil Work Checklist ' + state.sourceCivilWorkId],
       [state.sourcePipelineId, 'Pipeline (LPG / Oil) Checklist ' + state.sourcePipelineId],
@@ -2240,6 +2250,19 @@
   // Execution/Post stage, not by an Action closing — so there is no
   // notifyHotWorkActionCompleted() companion, same reasoning as
   // Harness/Painting/Civil Work/Pipeline below.
+  // Rev.123 (Issam, voice, 2026-12-17) — same pattern as Painting/Civil
+  // Work/Pipeline just below: no Open/Closed Status column on the
+  // Electrical Work Checklist either (only the computed Result field,
+  // set by the checklist itself, not by an Action closing), so this
+  // just stamps the Action Reference back onto the checklist record —
+  // no notifyElectricalActionCompleted() companion needed.
+  function notifySourceElectrical() {
+    if (!state.sourceElectricalId) return;
+    fetch(SHEETS_URL + '?action=update&tab=electrical_checklist&idCol=' + encodeURIComponent('Checklist ID') + '&id=' + encodeURIComponent(state.sourceElectricalId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
   function notifySourcePainting() {
     if (!state.sourcePaintingId) return;
     fetch(SHEETS_URL + '?action=update&tab=painting_checklist&idCol=' + encodeURIComponent('Checklist ID') + '&id=' + encodeURIComponent(state.sourcePaintingId), {
@@ -2412,6 +2435,7 @@
             notifySourceLotoJob();
             notifySourceHarness();
             notifySourceHotWork();
+            notifySourceElectrical();
             notifySourcePainting();
             notifySourceCivilWork();
             notifySourcePipeline();
@@ -2775,6 +2799,7 @@
     state.sourceLotoJobId = col('Source LOTO Job ID');
     state.sourceHarnessId = col('Source Harness Inspection ID');
     state.sourceHotWorkId = col('Source Hot Work ID');
+    state.sourceElectricalId = col('Source Electrical Checklist ID');
     state.sourcePaintingId = col('Source Painting Checklist ID');
     state.sourceCivilWorkId = col('Source Civil Work Checklist ID');
     state.sourcePipelineId = col('Source Pipeline Checklist ID');
@@ -3997,6 +4022,26 @@
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
     loadUserDirectory(render);
   }
+  // Rev.123 (Issam, voice, 2026-12-17) — Electrical Work Checklist's new
+  // optional "Escalate to Action" button on checklist-mobile.html.
+  // Unlike the Rev.18-23 group above (LOTO Job/Harness/Hot
+  // Work/Painting/Civil Work/Pipeline), electrical never had a desktop
+  // page of its own with an existing Escalate button to match — this
+  // handler and its hand-off (sourceElectricalId / 'Source Electrical
+  // Checklist ID' / notifySourceElectrical() above) are new, built to
+  // the exact same shape as Painting/Civil Work/Pipeline (same 'Checklist
+  // ID' keying), so a mobile-raised escalation looks identical to theirs.
+  function openFromElectrical(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceElectricalId = ctx.checklistId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Electrical Work Checklist';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
   function openFromPainting(ctx) {
     injectStyles();
     resetState();
@@ -4510,6 +4555,17 @@
         loadUserDirectory(function () { openFromHotWork(hwCtx); });
       } else {
         loadUserDirectory(function () { openFromHotWork({ recordId: fromHotWork }); });
+      }
+    }
+    var fromElectrical = params.get('fromElectrical');
+    if (fromElectrical) {
+      showLoadingWizard();
+      var elcCtx = null;
+      try { elcCtx = JSON.parse(sessionStorage.getItem('incomingElectricalContext') || 'null'); } catch (e) { elcCtx = null; }
+      if (elcCtx && String(elcCtx.checklistId) === String(fromElectrical)) {
+        loadUserDirectory(function () { openFromElectrical(elcCtx); });
+      } else {
+        loadUserDirectory(function () { openFromElectrical({ checklistId: fromElectrical }); });
       }
     }
     var fromPainting = params.get('fromPainting');
