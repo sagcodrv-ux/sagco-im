@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SAGCO IMS — GHG Inventory Report</title>
+<script src="auth.js"></script><script src="data.js"></script>
+<style>
+body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
+/* ══════════════════════════════════════════════════════════════════
+   GHG INVENTORY REPORT — OC-02 Environment & Energy. Rebuilt (Issam,
+   voice, 2026-12-11) to match the same self-contained dark-theme
+   "register page" format used by Furnace Energy, Energy Invoices and
+   every other live OC-02 page, replacing the page's old look (global
+   style.css + a generic topbar) which Issam called out as not
+   matching the rest of the portal. The OLD page also auto-loaded a
+   raw "📡 LIVE DATA — Google Sheets" table (Sheet 69, tab
+   'ghg_inventory') with wording that implied the inventory is edited
+   directly in a spreadsheet — Issam explicitly rejected that concept:
+   "the consumption... will come directly from the invoices and from
+   furnace consumption... not from the edit spreadsheet." That whole
+   section is removed. The ONE place anyone edits on this page is the
+   emission-factor settings table below; everything else is computed
+   automatically by reading Furnace Energy, Batch Plant Consumption,
+   Energy Invoices, Waste Management and Scrap Sales (Business Travel
+   is the one small optional manual log, logged only when a trip
+   happens). The 2024 EMCO-validated baseline is kept as a plain
+   static historical reference (it was never itself a "live sheet" —
+   just two fixed, audited numbers) so that history isn't lost. Class
+   prefix ghg-. ══════════════════════════════════════════════════ */
+.ghg-dark-wrap{
+  --ghg-bg:#0D1B35; --ghg-bg2:#142140; --ghg-bg3:#1a2a50;
+  --ghg-gold:#C9A84C; --ghg-gold-lt:#E8C97A;
+  --ghg-text:rgba(255,255,255,.92); --ghg-text-muted:rgba(255,255,255,.55);
+  --ghg-text-dim:rgba(255,255,255,.35); --ghg-border:rgba(255,255,255,.08);
+  --ghg-border-gold:rgba(201,168,76,.35);
+  --ghg-blue:#5B9BD5; --ghg-red:#F0685C; --ghg-amb:#E8B339; --ghg-grn:#4FCB9E;
+  background:var(--ghg-bg); color:var(--ghg-text); margin:0; padding:24px; min-height:100vh;
+  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif; font-size:14px; line-height:1.5;
+}
+.ghg-dark-wrap *{box-sizing:border-box}
+.back-row{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.back-link{display:inline-flex;align-items:center;gap:5px;color:var(--ghg-gold-lt);
+  font-size:11px;font-weight:600;text-decoration:none;padding:5px 10px;background:var(--ghg-bg2);
+  border-radius:8px;border:1px solid var(--ghg-border-gold)}
+.back-link:hover{background:var(--ghg-bg3)}
+.req-text{font-size:11px;line-height:1.6;padding:10px 14px;background:var(--ghg-bg2);
+  border-radius:8px;border-left:3px solid var(--ghg-gold);margin:10px 0;color:var(--ghg-text-muted)}
+.sec-banner{background:var(--ghg-bg2);color:var(--ghg-gold-lt);padding:8px 14px;
+  font-size:11px;font-weight:700;margin-top:18px;margin-bottom:0;letter-spacing:.03em;
+  border-radius:8px 8px 0 0;border:1px solid var(--ghg-border-gold);border-bottom:none}
+.kpi-grid{display:grid;gap:14px;grid-template-columns:repeat(5,1fr)}
+.kpi-card{background:var(--ghg-bg2);border:1px solid var(--ghg-border);
+  border-radius:14px;padding:16px 18px;position:relative;overflow:hidden}
+.kpi-card::before{content:'';position:absolute;top:0;left:0;width:3px;height:100%}
+.kpi-card.kc-nvy::before{background:var(--ghg-gold)}
+.kpi-card.kc-grn::before{background:var(--ghg-grn)}
+.kpi-card.kc-amb::before{background:var(--ghg-amb)}
+.kpi-card.kc-blue::before{background:var(--ghg-blue)}
+.kpi-card.kc-gold::before{background:var(--ghg-gold-lt)}
+.kpi-lbl{font-size:10px;font-weight:700;color:var(--ghg-text-muted);text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px}
+.kpi-val{font-size:22px;font-weight:800;color:var(--ghg-text)}
+.kpi-sub{font-size:10px;color:var(--ghg-text-dim);margin-top:2px}
+.badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:600}
+.badge.kc-grn{background:rgba(79,203,158,.15);color:var(--ghg-grn)}
+.badge.kc-amb{background:rgba(232,179,57,.15);color:var(--ghg-amb)}
+.aiw-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 14px;
+  background:var(--ghg-bg2);border:1px solid var(--ghg-border-gold);border-top:none}
+.aiw-toolbar select,.aiw-toolbar input{background:var(--ghg-bg3);border:1px solid var(--ghg-border);
+  color:var(--ghg-text);border-radius:7px;padding:7px 10px;font-size:11px;min-width:100px}
+.aiw-btn{font-size:11px;font-weight:700;padding:7px 13px;border-radius:7px;border:1px solid var(--ghg-border-gold);
+  background:var(--ghg-bg3);color:var(--ghg-text);cursor:pointer}
+.aiw-btn:hover{background:rgba(201,168,76,.15)}
+.aiw-btn-add{background:rgba(79,203,158,.15);border-color:rgba(79,203,158,.4);color:var(--ghg-grn)}
+.ghg-table-wrap{overflow-x:auto;border:1px solid var(--ghg-border-gold);border-top:none}
+table{width:100%;border-collapse:collapse;font-size:11px}
+thead th{background:var(--ghg-bg3);color:var(--ghg-gold-lt);font-weight:700;text-align:left;padding:8px 10px;
+  text-transform:uppercase;font-size:9.5px;letter-spacing:.3px;border-bottom:1px solid var(--ghg-border-gold);
+  white-space:nowrap;cursor:help}
+tbody td{padding:7px 10px;border-bottom:1px solid var(--ghg-border);color:var(--ghg-text-muted);white-space:nowrap}
+.empty-state{padding:30px;text-align:center;color:var(--ghg-text-dim)}
+.empty-state strong{display:block;color:var(--ghg-text-muted);margin-bottom:4px;font-size:12px}
+.ghg-ov{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:999;padding:16px}
+.ghg-ov.open{display:flex}
+.ghg-modal{background:var(--ghg-bg2);border:1px solid var(--ghg-border-gold);border-radius:14px;
+  max-width:560px;width:100%;max-height:90vh;overflow:auto}
+.ghg-modal-hd{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;
+  border-bottom:1px solid var(--ghg-border);font-weight:700;color:var(--ghg-gold-lt)}
+.ghg-modal-hd button{background:none;border:none;color:var(--ghg-text-dim);font-size:18px;cursor:pointer}
+.ghg-modal-bd{padding:18px 20px;max-height:70vh;overflow-y:auto}
+.ghg-field{margin-bottom:12px}
+.ghg-field label{display:block;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;
+  color:var(--ghg-text-dim);margin-bottom:4px}
+.ghg-field input,.ghg-field select,.ghg-field textarea{width:100%;background:var(--ghg-bg3);
+  border:1px solid var(--ghg-border);color:var(--ghg-text);border-radius:7px;padding:8px 10px;font-size:12px;font-family:inherit}
+.ghg-modal-ft{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--ghg-border);flex-wrap:wrap}
+</style>
+</head><body><div class="ghg-dark-wrap">
+<div class="back-row"><a href="oc02-environment.html" class="back-link">← OC-02 Environment &amp; Energy</a></div>
+
+<div class="req-text">GHG Inventory — Scope 1, 2 &amp; light Scope 3 (ISO 14064-1 / GHG Protocol). This page is a <strong>calculated report</strong>: nothing here is typed in by hand except the emission-factor settings below and the small optional Business Travel log. Everything else is read automatically from the other live IMS pages — Furnace Energy Consumption (HFO, melted tonnes), Batch Plant Consumption (raw materials), Energy Invoices (diesel, LPG, electricity), Waste Management and Scrap Sales.</div>
+
+<div class="sec-banner">2024 BASELINE <span style="font-weight:400;opacity:.85">(EMCO validated — historical, static reference, not live)</span></div>
+<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px">
+  <div class="kpi-card kc-gold"><div class="kpi-lbl">2024 Baseline</div><div class="kpi-val">615.27 kgCO₂e/t</div><div class="kpi-sub">EMCO validated Scope 1+2 · Sheet 69 · L4-910-RC-01</div></div>
+  <div class="kpi-card kc-grn"><div class="kpi-lbl">2026 Target</div><div class="kpi-val">≤590 kgCO₂e/t</div><div class="kpi-sub">OBJ-06</div></div>
+  <div class="kpi-card kc-blue"><div class="kpi-lbl">Facility SPC Q1 2026</div><div class="kpi-val">562.9 kWh/t</div><div class="kpi-sub">Target ≤565 — within target</div></div>
+</div>
+
+<div class="sec-banner">GHG EMISSION FACTORS — SETTINGS <span style="font-weight:400;opacity:.85">(the one place editing happens here — change a number, every total below updates)</span></div>
+<div class="req-text">Editable by Managers / IMS Coordinator only. Values are rough published defaults (general knowledge, not yet verified against a cited source for SAGCO specifically) — treat every row as <strong>⚠ to be confirmed</strong> until reviewed and the box below is unchecked. Good public references to check against: DEFRA conversion factors (fuels, travel), the Saudi grid emission factor (national energy authority / IEA), ecoinvent, and your soda ash supplier's own published product carbon footprint (soda ash is normally the largest single Scope 3 raw-material number).</div>
+<div class="aiw-toolbar" style="border-top:1px solid var(--ghg-border-gold)" id="ghg-seed-toolbar">
+  <!-- Rev (Issam, voice, 2026-12-11) — one-time helper, visible button
+       (Issam explicitly chose this over an automatic-on-first-save
+       approach). The GHG Factors sheet tab starts EMPTY: saving just
+       one edited factor would store only that one row, leaving the
+       other 14 missing — and a missing row reads as 0 in every total,
+       which would silently under-count the report. This button copies
+       all 15 defaults into the sheet in one go, so every row exists
+       before anyone edits a single one. It hides itself once the sheet
+       has rows (_usingDefaults === false), so it can't be clicked
+       twice / can't overwrite real confirmed values. -->
+  <button class="aiw-btn aiw-btn-add" id="ghg-seed-btn" onclick="GHG.seedDefaultFactors()">Save all default factors to sheet</button>
+  <span style="font-size:10px;color:var(--ghg-text-dim)">One-time — copies all 15 rows above into the GHG Factors sheet so none are missing. Disappears once the sheet has rows.</span>
+</div>
+<div class="ghg-table-wrap">
+  <table>
+    <thead><tr><th>Category</th><th>Factor</th><th>Value</th><th>Unit</th><th title="Of this factor's total CO2e, the share estimated as carbon dioxide">CO2 %</th><th title="Of this factor's total CO2e, the share estimated as methane">CH4 %</th><th title="Of this factor's total CO2e, the share estimated as nitrous oxide">N2O %</th><th>Source</th><th>Year</th><th>To Be Confirmed</th><th></th></tr></thead>
+    <tbody id="ghg-factors-tbody"><tr><td colspan="11" class="empty-state"><strong>Loading…</strong></td></tr></tbody>
+  </table>
+</div>
+
+<div class="sec-banner">GHG INVENTORY — SCOPE 1, 2 &amp; LIGHT SCOPE 3 <span style="font-weight:400;opacity:.85">(calculated — no data entry on this page)</span></div>
+<div class="req-text" id="ghg-method-note">
+  <strong>Scope 1</strong> (fuel burned on site): HFO liters from Furnace Energy Consumption (per furnace, <em>consumed</em>) + Diesel &amp; LPG liters from Energy Invoices (<em>purchased</em>). Tag: estimated.<br>
+  <strong>Scope 2</strong>: grid electricity (kWh) from Energy Invoices × Saudi grid factor. Tag: estimated.<br>
+  <strong>Scope 3 — light, 3 categories</strong>: <em>Cat. 1 Purchased goods</em> — Silica Sand/Soda Ash/Limestone/Cullet + any "Other" materials, tonnes <em>consumed</em> from Batch Plant Consumption (not purchases — see note above). <em>Cat. 3 Upstream fuel &amp; energy</em> — a flat uplift % on the Scope 1+2 total (extraction/delivery of the fuel and power already counted). <em>Cat. 5 Waste</em> — General/Food Waste (landfill factor) and Hazardous/Chemical Waste (hazardous-treatment factor) from Waste Management, converted from Trips using the average-weight-per-trip factor below when no kg figure exists (tag: estimated); Scrap Sales MT lines at the recycling factor (near-zero, seller side). <em>Cat. 6 Business travel</em> is the small table further down — logged only when it happens; until then it's marked <strong>not estimated, immaterial</strong>.<br>
+  A month with nothing recorded on its source page shows <strong>no data</strong>, not zero — a real zero and a missing record must stay visually different. Hover a column heading below to see exactly which page(s) feed that number. A <strong>per-gas breakdown (CO2 / CH4 / N2O)</strong> of these same totals is further down the page, right after the monthly table.<br>
+  <strong>Transport &amp; logistics</strong> (Scope 3 Cat. 4 upstream / Cat. 9 downstream — trucks SAGCO does not own or fuel) is <strong>not included yet</strong>, left for a future year (Issam, voice, 2026-12-10) — it needs tonnes-shipped and distance data, or a spend-based estimate from freight invoices, neither of which exists on any page today. Vehicles SAGCO itself fuels (forklifts, generators, etc.) stay in Scope 1 via the Diesel line above, based only on what the plant's own invoices record — nothing claimed or fuelled outside that is not on an invoice is included.
+</div>
+<div class="aiw-toolbar" style="border-top:1px solid var(--ghg-border-gold)">
+  <label style="font-size:11px;font-weight:700;color:var(--ghg-gold-lt)">Year</label>
+  <select id="ghg-year-select" onchange="GHG.onYearChange(this.value)"></select>
+  <span style="margin-left:auto;font-size:10px;color:var(--ghg-text-dim)" id="ghg-asof"></span>
+</div>
+<div class="kpi-grid" style="margin-bottom:14px" id="ghg-kpi-grid">
+  <div class="kpi-card kc-nvy"><div class="kpi-lbl">Scope 1</div><div class="kpi-val" id="ghg-kpi-s1">—</div><div class="kpi-sub">t CO₂e · Furnace Energy + Energy Invoices</div></div>
+  <div class="kpi-card kc-nvy"><div class="kpi-lbl">Scope 2</div><div class="kpi-val" id="ghg-kpi-s2">—</div><div class="kpi-sub">t CO₂e · Energy Invoices (electricity)</div></div>
+  <div class="kpi-card kc-gold"><div class="kpi-lbl">Scope 3 (light)</div><div class="kpi-val" id="ghg-kpi-s3">—</div><div class="kpi-sub">t CO₂e · Batch Plant, Waste Mgmt, Scrap Sales</div></div>
+  <div class="kpi-card kc-nvy"><div class="kpi-lbl">Total (1+2+3)</div><div class="kpi-val" id="ghg-kpi-total">—</div><div class="kpi-sub">t CO₂e, this year</div></div>
+  <div class="kpi-card kc-gold"><div class="kpi-lbl">Intensity (Scope 1+2)</div><div class="kpi-val" id="ghg-kpi-intensity">—</div><div class="kpi-sub">kg CO₂e / t melted (2024-baseline convention)</div></div>
+</div>
+<div class="ghg-table-wrap">
+  <table>
+    <thead><tr>
+      <th title="HFO (Furnace Energy, consumed) + Diesel &amp; LPG (Energy Invoices, purchased)">Month</th>
+      <th title="HFO (Furnace Energy, consumed) + Diesel &amp; LPG (Energy Invoices, purchased)">Scope 1 (t)</th>
+      <th title="Grid electricity × Saudi grid factor (Energy Invoices)">Scope 2 (t)</th>
+      <th title="Silica Sand, Soda Ash, Limestone, Cullet + Other materials — tonnes CONSUMED (Batch Plant Consumption, on Furnace Energy page)">Cat.1 Materials (t)</th>
+      <th title="Flat uplift % on this month's Scope 1+2 (factor below)">Cat.3 Upstream (t)</th>
+      <th title="General/Food + Hazardous Waste (Waste Management) and MT scrap lines (Scrap Sales)">Cat.5 Waste (t)</th>
+      <th title="Cat.1 + Cat.3 + Cat.5">Scope 3 Total (t)</th>
+      <th title="Scope 1 + Scope 2 + Scope 3">Grand Total (t)</th>
+    </tr></thead>
+    <tbody id="ghg-monthly-tbody"><tr><td colspan="8" class="empty-state"><strong>Loading…</strong></td></tr></tbody>
+  </table>
+</div>
+
+<div class="sec-banner">GHG BREAKDOWN BY GAS <span style="font-weight:400;opacity:.85">(CO2 · CH4 · N2O — same total, split by gas)</span></div>
+<div class="req-text">A proper inventory reports each gas separately before converting everything into one CO2-equivalent total (Issam, voice, 2026-12-18). For a glass plant burning HFO and LPG, carbon dioxide is expected to be nearly all of the total; methane and nitrous oxide are normally tiny by comparison, with landfill waste being the main place methane shows up. The figures below are in <strong>t CO2e</strong> (how much each gas contributes to the total, not its physical kilograms), split using the % factors in the GHG Emission Factors table above — those splits are rough defaults, same "⚠ to be confirmed" caveat as the rest of this page. Refrigerant/chiller gases (a 4th group, if SAGCO has air-conditioning or refrigeration plant with leak risk) aren't covered yet — no factor or source feed exists for them on this page today.</div>
+<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px" id="ghg-gas-kpi-grid">
+  <div class="kpi-card kc-nvy"><div class="kpi-lbl">CO2</div><div class="kpi-val" id="ghg-kpi-co2">—</div><div class="kpi-sub">t CO2e, this year</div></div>
+  <div class="kpi-card kc-amb"><div class="kpi-lbl">CH4 (methane)</div><div class="kpi-val" id="ghg-kpi-ch4">—</div><div class="kpi-sub">t CO2e, this year</div></div>
+  <div class="kpi-card kc-blue"><div class="kpi-lbl">N2O (nitrous oxide)</div><div class="kpi-val" id="ghg-kpi-n2o">—</div><div class="kpi-sub">t CO2e, this year</div></div>
+</div>
+<div class="ghg-table-wrap">
+  <table>
+    <thead><tr>
+      <th>Month</th>
+      <th title="Carbon dioxide share of this month's total, in t CO2e">CO2 (t)</th>
+      <th title="Methane share of this month's total, in t CO2e">CH4 (t)</th>
+      <th title="Nitrous oxide share of this month's total, in t CO2e">N2O (t)</th>
+      <th title="CO2 + CH4 + N2O — should match the Grand Total column above">Total (t)</th>
+    </tr></thead>
+    <tbody id="ghg-gas-tbody"><tr><td colspan="5" class="empty-state"><strong>Loading…</strong></td></tr></tbody>
+  </table>
+</div>
+
+<div class="sec-banner">BUSINESS TRAVEL <span style="font-weight:400;opacity:.85">(Scope 3, Cat. 6 — optional, logged only when it happens)</span></div>
+<div class="req-text">A short manual table, kept light since trips are infrequent — asking HR for a full trip log was judged not worth the effort (Issam, voice, 2026-12-10). Log a trip here if you know its distance, otherwise leave it out and the inventory marks travel <strong>not estimated, immaterial</strong> rather than guessing a number.</div>
+<div class="aiw-toolbar" style="border-top:1px solid var(--ghg-border-gold)">
+  <button class="aiw-btn aiw-btn-add" onclick="GHG.openTravelAdd()">+ Log a Trip</button>
+</div>
+<div class="ghg-table-wrap">
+  <table>
+    <thead><tr><th>Date</th><th>Passenger</th><th>From</th><th>To</th><th>Class</th><th>Distance (km)</th><th>CO₂e (t)</th><th></th></tr></thead>
+    <tbody id="ghg-travel-tbody"><tr><td colspan="8" class="empty-state"><strong>Loading…</strong></td></tr></tbody>
+  </table>
+</div>
+
+<div class="ghg-ov" id="ghg-overlay"><div class="ghg-modal" id="ghg-modal-body"></div></div>
+
+</div>
+
+<script>
+(function(){
+
+  var FACTORS_TAB = { tabKey:'ghg_factors', idCol:'Factor Key' };
+  var TRAVEL_TAB   = { tabKey:'ghg_travel',  idCol:'Record ID' };
+
+  /* ⚠ Rough published defaults, NOT yet confirmed by Issam's ESG/GHG
+     team. Used only until the 'ghg_factors' sheet tab exists / has
+     rows — once it does, the sheet is the source of truth and these
+     are never read again. Shown with "To Be Confirmed" pre-checked. */
+  var FACTOR_DEFAULTS = [
+    { key:'hfo_per_liter',        category:'Scope 1', label:'Heavy Fuel Oil (HFO)',      value:3.15,  unit:'kgCO2e/L',   source:'DEFRA-style default — to confirm', year:'2026', gas:{co2:99.6,ch4:0.1,n2o:0.3} },
+    { key:'diesel_per_liter',     category:'Scope 1', label:'Diesel',                    value:2.68,  unit:'kgCO2e/L',   source:'DEFRA-style default — to confirm', year:'2026', gas:{co2:99.6,ch4:0.1,n2o:0.3} },
+    { key:'lpg_per_liter',        category:'Scope 1', label:'LPG',                       value:1.56,  unit:'kgCO2e/L',   source:'DEFRA-style default — to confirm', year:'2026', gas:{co2:99.7,ch4:0.2,n2o:0.1} },
+    { key:'grid_per_kwh',         category:'Scope 2', label:'Saudi Grid Electricity',    value:0.65,  unit:'kgCO2e/kWh', source:'Saudi grid factor — to confirm',   year:'2026', gas:{co2:99.7,ch4:0.2,n2o:0.1} },
+    { key:'soda_ash_per_tonne',   category:'Scope 3 — Raw Materials', label:'Soda Ash',       value:1100, unit:'kgCO2e/t', source:'Industry/ecoinvent-style — to confirm', year:'2026', gas:{co2:100,ch4:0,n2o:0} },
+    { key:'limestone_per_tonne',  category:'Scope 3 — Raw Materials', label:'Limestone',      value:15,   unit:'kgCO2e/t', source:'Ecoinvent-style — to confirm',          year:'2026', gas:{co2:100,ch4:0,n2o:0} },
+    { key:'silica_sand_per_tonne',category:'Scope 3 — Raw Materials', label:'Silica Sand',    value:20,   unit:'kgCO2e/t', source:'Ecoinvent-style — to confirm',          year:'2026', gas:{co2:100,ch4:0,n2o:0} },
+    { key:'cullet_per_tonne',     category:'Scope 3 — Raw Materials', label:'Cullet (recycled glass)', value:20, unit:'kgCO2e/t', source:'Ecoinvent-style — to confirm', year:'2026', gas:{co2:100,ch4:0,n2o:0} },
+    { key:'waste_landfill_per_tonne',   category:'Scope 3 — Waste', label:'General/Food Waste (landfill)', value:450, unit:'kgCO2e/t', source:'DEFRA-style default — to confirm', year:'2026', gas:{co2:25,ch4:75,n2o:0} },
+    { key:'waste_hazardous_per_tonne',  category:'Scope 3 — Waste', label:'Hazardous/Chemical Waste',     value:600, unit:'kgCO2e/t', source:'DEFRA-style default — to confirm', year:'2026', gas:{co2:95,ch4:0,n2o:5} },
+    { key:'waste_recycling_per_tonne',  category:'Scope 3 — Waste', label:'Scrap Sales (recycling)',      value:15,  unit:'kgCO2e/t', source:'Near-zero, seller side — to confirm', year:'2026', gas:{co2:100,ch4:0,n2o:0} },
+    { key:'avg_weight_per_trip_kg',     category:'Scope 3 — Waste', label:'Avg. weight per waste Trip',  value:800, unit:'kg/trip',  source:'Rough placeholder — to confirm with contractor weighbridge tickets', year:'2026', gas:null },
+    { key:'upstream_uplift_pct',  category:'Scope 3 — Upstream', label:'Upstream Fuel & Energy uplift', value:10,   unit:'% of Scope 1+2', source:'Typical WTT uplift — to confirm', year:'2026', gas:null },
+    { key:'travel_economy_per_pkm',  category:'Scope 3 — Travel', label:'Flight, Economy',  value:0.15, unit:'kgCO2e/km', source:'DEFRA-style default — to confirm', year:'2026', gas:{co2:99.8,ch4:0,n2o:0.2} },
+    { key:'travel_business_per_pkm', category:'Scope 3 — Travel', label:'Flight, Business', value:0.43, unit:'kgCO2e/km', source:'DEFRA-style default — to confirm', year:'2026', gas:{co2:99.8,ch4:0,n2o:0.2} }
+  ];
+
+  /* Rev (Issam, voice, 2026-12-18) — per-gas breakdown. Two factors are
+     NOT a direct emission source (a unit-conversion helper and a flat
+     % uplift on another total), so they carry no gas split of their
+     own — 'upstream_uplift_pct' instead inherits the Scope 1+2 gas mix
+     proportionally at calculation time (see computeMonthly). */
+  var NO_GAS_SPLIT_KEYS = ['avg_weight_per_trip_kg', 'upstream_uplift_pct'];
+
+  function gCan(){
+    if (typeof IMS_AUTH === 'undefined') return true;
+    var u = IMS_AUTH.getUser ? IMS_AUTH.getUser() : null;
+    if (!u) return true;
+    if (u.role === 'superadmin') return true;
+    if (/manager|head|ims coordinator/i.test(u.title||'')) return true;
+    if (u.username === 'ceo') return true;
+    return false;
+  }
+  function gEsc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function gFmt(n, dp){ if (n==null || isNaN(n)) return '—'; return Number(n).toLocaleString(undefined,{minimumFractionDigits:dp==null?0:dp, maximumFractionDigits:dp==null?0:dp}); }
+  function recFromRow2(headers, row){ var rec={}; headers.forEach(function(h,i){ rec[h]=row[i]; }); return rec; }
+  function ghgLoadTab(tabKey){ return fetch(SHEETS_URL + '?tab=' + tabKey + '&action=read').then(function(r){ return r.json(); }).catch(function(){ return null; }); }
+  function ghgPostJSON(action, params, body){
+    var qs = Object.keys(params).map(function(k){ return k+'='+encodeURIComponent(params[k]); }).join('&');
+    return fetch(SHEETS_URL + '?action=' + action + '&' + qs, { method:'POST', body: JSON.stringify(body) }).then(function(r){ return r.json(); });
+  }
+  function activeRows(data){
+    if (!data || !data.headers || !data.rows) return [];
+    var recs = data.rows.map(function(r){ return recFromRow2(data.headers, r); });
+    return recs.filter(function(r){ return String(r['Record Status']||'').trim().toLowerCase() !== 'removed'; });
+  }
+
+  var _factors = {};       // key -> {value, unit, label, category, source, year, tbc}
+  var _usingDefaults = true;
+  var _year = String(new Date().getFullYear());
+  var _data = { fec:[], bpc:[], eni:[], waste:[], scrap:[], travel:[] };
+
+  function factorVal(key){ var f = _factors[key]; return f ? parseFloat(f.value)||0 : 0; }
+
+  function loadFactors(){
+    return ghgLoadTab(FACTORS_TAB.tabKey).then(function(data){
+      var recs = activeRows(data);
+      if (recs.length){
+        _usingDefaults = false;
+        recs.forEach(function(r){
+          // Rev (Issam, voice, 2026-12-18) — gas split columns may not
+          // exist yet on an older saved row (sheet pre-dates this
+          // feature). null here, not 0/0/0, so computeMonthly()'s
+          // addGas() knows to fall back to "all CO2" rather than
+          // silently zeroing out a real emission.
+          var hasGasCols = r['CO2 %'] !== undefined && r['CO2 %'] !== '';
+          _factors[r['Factor Key']] = { value: r['Value'], unit: r['Unit'], label: r['Label'], category: r['Category'],
+            source: r['Source'], year: r['Year'], tbc: String(r['To Be Confirmed']||'').toLowerCase() !== 'no',
+            gas: hasGasCols ? { co2: parseFloat(r['CO2 %'])||0, ch4: parseFloat(r['CH4 %'])||0, n2o: parseFloat(r['N2O %'])||0 } : null };
+        });
+      } else {
+        _usingDefaults = true;
+        FACTOR_DEFAULTS.forEach(function(d){
+          _factors[d.key] = { value:d.value, unit:d.unit, label:d.label, category:d.category, source:d.source, year:d.year, tbc:true, gas:d.gas };
+        });
+      }
+    });
+  }
+
+  function renderFactorsTable(){
+    var tbody = document.getElementById('ghg-factors-tbody');
+    var keys = Object.keys(_factors);
+    // Rev (Issam, voice, 2026-12-11) — the seed button only makes sense
+    // while the sheet is still empty; once it has rows, hide it so it
+    // can never be clicked again and overwrite confirmed values.
+    var seedToolbar = document.getElementById('ghg-seed-toolbar');
+    if (seedToolbar) seedToolbar.style.display = _usingDefaults ? '' : 'none';
+    var warn = _usingDefaults
+      ? '<tr><td colspan="11" style="padding:10px 14px;background:rgba(232,179,57,.08);color:var(--ghg-amb);font-size:11px;white-space:normal">⚠ The "GHG Factors" sheet tab doesn\'t exist yet (or is empty) — showing built-in placeholder defaults below. Click "Save all default factors to sheet" above (once) before editing any single row, or that edit would be the only row saved and every other factor would calculate as zero.</td></tr>'
+      : '';
+    var rows = keys.map(function(k){
+      var f = _factors[k];
+      var editBtn = gCan() ? '<button class="aiw-btn" style="padding:3px 9px;font-size:10px" onclick="GHG.editFactor(\''+k+'\')">Edit</button>' : '';
+      var gasCo2 = f.gas ? gEsc(f.gas.co2) : '<span title="Not a direct emission source — see note above the table">n/a</span>';
+      var gasCh4 = f.gas ? gEsc(f.gas.ch4) : '';
+      var gasN2o = f.gas ? gEsc(f.gas.n2o) : '';
+      return '<tr>'
+        + '<td>' + gEsc(f.category) + '</td>'
+        + '<td>' + gEsc(f.label) + '</td>'
+        + '<td style="font-weight:700;color:var(--ghg-text)">' + gEsc(f.value) + '</td>'
+        + '<td>' + gEsc(f.unit) + '</td>'
+        + '<td>' + gasCo2 + '</td>'
+        + '<td>' + gasCh4 + '</td>'
+        + '<td>' + gasN2o + '</td>'
+        + '<td style="max-width:220px;white-space:normal">' + gEsc(f.source) + '</td>'
+        + '<td>' + gEsc(f.year) + '</td>'
+        + '<td>' + (f.tbc ? '<span class="badge kc-amb">⚠ To Be Confirmed</span>' : '<span class="badge kc-grn">Confirmed</span>') + '</td>'
+        + '<td>' + editBtn + '</td>'
+        + '</tr>';
+    }).join('');
+    tbody.innerHTML = warn + rows;
+  }
+
+  function editFactor(key){
+    var f = _factors[key];
+    var showGas = NO_GAS_SPLIT_KEYS.indexOf(key) < 0;
+    var g = f.gas || { co2:100, ch4:0, n2o:0 };
+    var gasFields = !showGas ? '' : (''
+      + '<div class="ghg-field"><label>Gas split — CO2 / CH4 / N2O % (of this factor\'s total CO2e)</label>'
+      + '<div style="display:flex;gap:8px">'
+      + '<input type="number" step="any" id="ghg-ef-co2" value="' + gEsc(g.co2) + '" placeholder="CO2 %">'
+      + '<input type="number" step="any" id="ghg-ef-ch4" value="' + gEsc(g.ch4) + '" placeholder="CH4 %">'
+      + '<input type="number" step="any" id="ghg-ef-n2o" value="' + gEsc(g.n2o) + '" placeholder="N2O %">'
+      + '</div><div style="font-size:9.5px;color:var(--ghg-text-dim);margin-top:4px">Should add to 100%. Rough defaults — to confirm against a cited emission-factor source.</div></div>');
+    document.getElementById('ghg-modal-body').innerHTML = ''
+      + '<div class="ghg-modal-hd"><span>Edit Factor — ' + gEsc(f.label) + '</span><button onclick="GHG.closeModal()">✕</button></div>'
+      + '<div class="ghg-modal-bd">'
+      + '<div class="ghg-field"><label>Value</label><input type="number" step="any" id="ghg-ef-value" value="' + gEsc(f.value) + '"></div>'
+      + '<div class="ghg-field"><label>Unit</label><input id="ghg-ef-unit" value="' + gEsc(f.unit) + '"></div>'
+      + gasFields
+      + '<div class="ghg-field"><label>Source</label><input id="ghg-ef-source" value="' + gEsc(f.source) + '" placeholder="e.g. DEFRA 2026 Table X, or supplier PCF cert."></div>'
+      + '<div class="ghg-field"><label>Year</label><input id="ghg-ef-year" value="' + gEsc(f.year) + '"></div>'
+      + '<div class="ghg-field"><label><input type="checkbox" id="ghg-ef-tbc" ' + (f.tbc?'checked':'') + ' style="width:auto;display:inline-block;margin-right:6px">Still "to be confirmed"</label></div>'
+      + '</div>'
+      + '<div class="ghg-modal-ft"><button class="aiw-btn" onclick="GHG.closeModal()">Cancel</button><button class="aiw-btn aiw-btn-add" onclick="GHG.saveFactor(\'' + key + '\')">Save</button></div>';
+    document.getElementById('ghg-overlay').classList.add('open');
+  }
+
+  function saveFactor(key){
+    var f = _factors[key];
+    var showGas = NO_GAS_SPLIT_KEYS.indexOf(key) < 0;
+    var rec = {
+      'Factor Key': key, 'Category': f.category, 'Label': f.label,
+      'Value': parseFloat(document.getElementById('ghg-ef-value').value) || 0,
+      'Unit': document.getElementById('ghg-ef-unit').value || '',
+      'Source': document.getElementById('ghg-ef-source').value || '',
+      'Year': document.getElementById('ghg-ef-year').value || '',
+      'To Be Confirmed': document.getElementById('ghg-ef-tbc').checked ? 'Yes' : 'No',
+      'Record Status': 'Active'
+    };
+    if (showGas){
+      rec['CO2 %'] = parseFloat(document.getElementById('ghg-ef-co2').value) || 0;
+      rec['CH4 %'] = parseFloat(document.getElementById('ghg-ef-ch4').value) || 0;
+      rec['N2O %'] = parseFloat(document.getElementById('ghg-ef-n2o').value) || 0;
+    }
+    // create-or-update: try update first; if the sheet has no such row yet (still on defaults), create it.
+    var action = _usingDefaults ? 'create' : 'update';
+    var params = { tab: FACTORS_TAB.tabKey };
+    if (action === 'update') { params.idCol = FACTORS_TAB.idCol; params.id = key; }
+    ghgPostJSON(action, params, rec).then(function(){ closeModal(); loadAndRenderAll(); });
+  }
+
+  /* Rev (Issam, voice, 2026-12-11) — one-time seed button, visible
+     (Issam explicitly chose this over an automatic first-save
+     approach). The GHG Factors sheet tab starts empty, so editing and
+     saving just one factor would create only that one row — the
+     other 14 would then be missing from the sheet, and a missing row
+     reads as 0 in every total, silently under-counting the report.
+     This copies all 15 FACTOR_DEFAULTS rows into the sheet in one go,
+     each exactly as shown in the table right now (still "to be
+     confirmed", same source/year placeholders), so every row exists
+     before anyone edits a single one. Guarded so it can't fire twice:
+     refuses if the sheet already has rows (renderFactorsTable also
+     hides the button itself once that's true, but this is the
+     authoritative check, not just the UI). */
+  function seedDefaultFactors(){
+    if (!_usingDefaults){
+      alert('The GHG Factors sheet already has rows — nothing to seed. Edit factors individually instead.');
+      return;
+    }
+    if (!confirm('This copies all ' + FACTOR_DEFAULTS.length + ' default factors into the GHG Factors sheet, once. Continue?')) return;
+    var btn = document.getElementById('ghg-seed-btn');
+    if (btn){ btn.disabled = true; btn.textContent = 'Saving all ' + FACTOR_DEFAULTS.length + ' rows…'; }
+    Promise.all(FACTOR_DEFAULTS.map(function(d){
+      var rec = {
+        'Factor Key': d.key, 'Category': d.category, 'Label': d.label,
+        'Value': d.value, 'Unit': d.unit, 'Source': d.source, 'Year': d.year,
+        'To Be Confirmed': 'Yes', 'Record Status': 'Active'
+      };
+      if (d.gas){ rec['CO2 %'] = d.gas.co2; rec['CH4 %'] = d.gas.ch4; rec['N2O %'] = d.gas.n2o; }
+      return ghgPostJSON('create', { tab: FACTORS_TAB.tabKey }, rec);
+    })).then(function(){
+      loadAndRenderAll();
+    }).catch(function(){
+      alert('Something went wrong saving the default factors — please try again.');
+      if (btn){ btn.disabled = false; btn.textContent = 'Save all default factors to sheet'; }
+    });
+  }
+
+  function monthKeyOf(dateOrMonth){
+    var s = String(dateOrMonth||'');
+    return s.length >= 7 ? s.slice(0,7) : '';
+  }
+  function yearOfMonthKey(mk){ return mk ? mk.slice(0,4) : ''; }
+
+  function availableYears(){
+    var set = {};
+    _data.fec.forEach(function(r){ var mk=r['Month']; if (mk) set[yearOfMonthKey(mk)]=true; });
+    _data.eni.forEach(function(r){ var mk=r['Month']; if (mk) set[yearOfMonthKey(mk)]=true; });
+    _data.bpc.forEach(function(r){ var mk=r['Month']; if (mk) set[yearOfMonthKey(mk)]=true; });
+    _data.waste.forEach(function(r){ var mk=monthKeyOf(r['Date']); if (mk) set[yearOfMonthKey(mk)]=true; });
+    _data.scrap.forEach(function(r){ var mk=monthKeyOf(r['Date']); if (mk) set[yearOfMonthKey(mk)]=true; });
+    var years = Object.keys(set);
+    var cy = String(new Date().getFullYear());
+    if (years.indexOf(cy) < 0) years.push(cy);
+    return years.sort().reverse();
+  }
+
+  function renderYearSelect(){
+    var years = availableYears();
+    if (years.indexOf(_year) < 0) _year = years[0];
+    var sel = document.getElementById('ghg-year-select');
+    sel.innerHTML = years.map(function(y){ return '<option value="'+y+'"'+(y===_year?' selected':'')+'>'+y+'</option>'; }).join('');
+  }
+
+  /* Same Sheets date-auto-conversion guard used on Furnace Energy /
+     Batch Plant (Issam, voice, 2026-12-11): a 'Month' cell can come
+     back as a full date ("2026-11-01") instead of "2026-11" — take
+     just the first 7 characters so this report's own month-matching
+     isn't silently broken by the same bug. */
+  function normMonth(s){ var m = String(s||'').match(/^(\d{4})-(\d{2})/); return m ? (m[1]+'-'+m[2]) : String(s||''); }
+
+  /* Rev (Issam, voice, 2026-12-18) — per-gas breakdown (CO2/CH4/N2O).
+     Each factor now carries a % split of its own total CO2e across the
+     three gases (see FACTOR_DEFAULTS / GHG Factors sheet). newGasAcc()
+     is a running {co2,ch4,n2o} accumulator in t CO2e-equivalent (NOT
+     physical kg of each gas — that would need separate per-gas default
+     factors, which aren't published anywhere SAGCO has cited yet; this
+     shows how much of the already-calculated CO2e total is estimated
+     to come from each gas, which is what Issam asked to see). A factor
+     with no gas-split data (sheet row saved before this feature, or a
+     material with an unrecognized key) is conservatively counted as
+     100% CO2 rather than silently dropped — flagged in the method note. */
+  function newGasAcc(){ return { co2:0, ch4:0, n2o:0 }; }
+  function addGas(acc, key, tonnes){
+    if (!tonnes) return;
+    var f = _factors[key];
+    var g = f && f.gas;
+    if (!g){ acc.co2 += tonnes; return; }
+    acc.co2 += tonnes * (parseFloat(g.co2)||0) / 100;
+    acc.ch4 += tonnes * (parseFloat(g.ch4)||0) / 100;
+    acc.n2o += tonnes * (parseFloat(g.n2o)||0) / 100;
+  }
+
+  /* Builds one bucket per month ('YYYY-MM') that has ANY source data in
+     the selected year, so a month with literally nothing anywhere
+     shows "no data" rather than a false zero. */
+  function computeMonthly(){
+    var months = {}; // mk -> { s1, s2, cat1, cat3, cat5, seenAny, gasS12, gasCat1, gasCat5, gasCat3 }
+    function bucket(mk){
+      if (!months[mk]) months[mk] = { s1:0, s2:0, cat1:0, cat5:0, seenAny:false,
+        gasS12:newGasAcc(), gasCat1:newGasAcc(), gasCat5:newGasAcc(), gasCat3:newGasAcc() };
+      return months[mk];
+    }
+
+    // Scope 1 — HFO consumed (furnace_energy)
+    _data.fec.forEach(function(r){
+      var mk = normMonth(r['Month']); if (!mk || yearOfMonthKey(mk) !== _year) return;
+      var liters = parseFloat(r['Total Liters']); if (isNaN(liters)) liters = 0;
+      var b = bucket(mk); b.seenAny = true;
+      var t = liters * factorVal('hfo_per_liter') / 1000; // kg->t
+      b.s1 += t;
+      addGas(b.gasS12, 'hfo_per_liter', t);
+    });
+
+    // Scope 1 (diesel+LPG) & Scope 2 (electricity) — energy_invoices
+    _data.eni.forEach(function(r){
+      var mk = normMonth(r['Month']); if (!mk || yearOfMonthKey(mk) !== _year) return;
+      var diesel = parseFloat(r['Diesel Total Quantity']) || 0;
+      var lpg = parseFloat(r['LPG Total Quantity']) || 0;
+      var elecKwh = parseFloat(r['Electricity Total Quantity']) || 0;
+      var b = bucket(mk); b.seenAny = true;
+      var tDiesel = diesel * factorVal('diesel_per_liter') / 1000;
+      var tLpg = lpg * factorVal('lpg_per_liter') / 1000;
+      var tElec = (elecKwh * factorVal('grid_per_kwh')) / 1000;
+      b.s1 += tDiesel + tLpg;
+      b.s2 += tElec;
+      addGas(b.gasS12, 'diesel_per_liter', tDiesel);
+      addGas(b.gasS12, 'lpg_per_liter', tLpg);
+      addGas(b.gasS12, 'grid_per_kwh', tElec);
+    });
+
+    // Scope 3 Cat.1 — raw materials consumed (batch_plant)
+    _data.bpc.forEach(function(r){
+      var mk = normMonth(r['Month']); if (!mk || yearOfMonthKey(mk) !== _year) return;
+      var b = bucket(mk); b.seenAny = true;
+      var silica = parseFloat(r['Silica Sand'])||0, soda = parseFloat(r['Soda Ash'])||0,
+          lime = parseFloat(r['Limestone'])||0, cullet = parseFloat(r['Cullet'])||0;
+      var tSilica = silica*factorVal('silica_sand_per_tonne')/1000;
+      var tSoda = soda*factorVal('soda_ash_per_tonne')/1000;
+      var tLime = lime*factorVal('limestone_per_tonne')/1000;
+      var tCullet = cullet*factorVal('cullet_per_tonne')/1000;
+      // "Other" materials (Issam, voice, 2026-12-11): a multi-line list,
+      // each with its OWN user-supplied tonnes AND factor (kgCO2e/t) —
+      // there's no central factor (or gas split) for an arbitrary
+      // material, so it's counted as 100% CO2 (conservative default,
+      // same rule as addGas() uses for any factor with no split).
+      var otherKg = 0;
+      try {
+        var otherRows = JSON.parse(r['Other Materials (JSON)'] || '[]');
+        if (Array.isArray(otherRows)){
+          otherRows.forEach(function(row){ otherKg += (parseFloat(row.tonnes)||0) * (parseFloat(row.factor)||0); });
+        }
+      } catch(e){ /* malformed JSON on this record — skip rather than guess */ }
+      var tOther = otherKg / 1000;
+      b.cat1 += tSilica + tSoda + tLime + tCullet + tOther;
+      addGas(b.gasCat1, 'silica_sand_per_tonne', tSilica);
+      addGas(b.gasCat1, 'soda_ash_per_tonne', tSoda);
+      addGas(b.gasCat1, 'limestone_per_tonne', tLime);
+      addGas(b.gasCat1, 'cullet_per_tonne', tCullet);
+      b.gasCat1.co2 += tOther;
+    });
+
+    // Scope 3 Cat.5 — waste
+    var avgTripKg = factorVal('avg_weight_per_trip_kg');
+    _data.waste.forEach(function(r){
+      var mk = monthKeyOf(r['Date']); if (!mk || yearOfMonthKey(mk) !== _year) return;
+      var unit = String(r['Unit']||'').trim();
+      var qty = parseFloat(r['Quantity']); if (isNaN(qty)) return;
+      var kg = null;
+      if (unit.toLowerCase() === 'kg') kg = qty;
+      else if (unit === 'Trips') kg = qty * avgTripKg;
+      if (kg == null) return; // unconvertible unit (e.g. drums/bags) — excluded, not guessed
+      var tonnes = kg/1000;
+      var b = bucket(mk); b.seenAny = true;
+      var isHazardous = r['Waste Stream'] === 'Hazardous / Chemical Waste';
+      var gasKey = isHazardous ? 'waste_hazardous_per_tonne' : 'waste_landfill_per_tonne';
+      var t = tonnes * factorVal(gasKey) / 1000; // kg->t
+      b.cat5 += t;
+      addGas(b.gasCat5, gasKey, t);
+    });
+    _data.scrap.forEach(function(r){
+      var mk = monthKeyOf(r['Date']); if (!mk || yearOfMonthKey(mk) !== _year) return;
+      if (r['Unit'] !== 'MT') return; // PCS (pallet counts) aren't a weight — excluded, not guessed
+      var qty = parseFloat(r['Quantity']); if (isNaN(qty)) return;
+      var b = bucket(mk); b.seenAny = true;
+      var t = qty * factorVal('waste_recycling_per_tonne') / 1000; // kg->t
+      b.cat5 += t;
+      addGas(b.gasCat5, 'waste_recycling_per_tonne', t);
+    });
+
+    // Scope 3 Cat.3 — upstream uplift on Scope 1+2 of the SAME month.
+    // Its gas split isn't its own (it's a flat % of Scope 1+2 spend,
+    // not a fuel burned here) — it inherits the Scope 1+2 gas mix for
+    // that same month proportionally, so the uplift's CO2/CH4/N2O
+    // shares scale with whatever actually generated the base total.
+    var uplift = factorVal('upstream_uplift_pct') / 100;
+    Object.keys(months).forEach(function(mk){
+      var b = months[mk];
+      b.cat3 = (b.s1 + b.s2) * uplift;
+      b.gasCat3.co2 = b.gasS12.co2 * uplift;
+      b.gasCat3.ch4 = b.gasS12.ch4 * uplift;
+      b.gasCat3.n2o = b.gasS12.n2o * uplift;
+    });
+
+    return months;
+  }
+
+  /* Totals (t CO2e) for the whole month across all scopes/categories,
+     by gas — used by both the main monthly table's sanity (co2+ch4+n2o
+     should equal the grand total) and the dedicated gas-breakdown table. */
+  function monthGasTotals(b){
+    return {
+      co2: b.gasS12.co2 + b.gasCat1.co2 + b.gasCat3.co2 + b.gasCat5.co2,
+      ch4: b.gasS12.ch4 + b.gasCat1.ch4 + b.gasCat3.ch4 + b.gasCat5.ch4,
+      n2o: b.gasS12.n2o + b.gasCat1.n2o + b.gasCat3.n2o + b.gasCat5.n2o
+    };
+  }
+
+  function renderMonthly(){
+    var months = computeMonthly();
+    var mks = Object.keys(months).filter(function(mk){ return yearOfMonthKey(mk) === _year; }).sort();
+    var tbody = document.getElementById('ghg-monthly-tbody');
+    if (!mks.length){
+      tbody.innerHTML = '<tr><td colspan="8" class="empty-state"><strong>No data found in ' + gEsc(_year) + ' on any source page yet.</strong></td></tr>';
+    } else {
+      tbody.innerHTML = mks.map(function(mk){
+        var b = months[mk];
+        var s3total = b.cat1 + b.cat3 + b.cat5;
+        var grand = b.s1 + b.s2 + s3total;
+        return '<tr>'
+          + '<td>' + gEsc(mk) + '</td>'
+          + '<td>' + gFmt(b.s1,2) + '</td>'
+          + '<td>' + gFmt(b.s2,2) + '</td>'
+          + '<td>' + gFmt(b.cat1,2) + '</td>'
+          + '<td>' + gFmt(b.cat3,2) + '</td>'
+          + '<td>' + gFmt(b.cat5,2) + '</td>'
+          + '<td>' + gFmt(s3total,2) + '</td>'
+          + '<td style="font-weight:700;color:var(--ghg-text)">' + gFmt(grand,2) + '</td>'
+          + '</tr>';
+      }).join('');
+    }
+    // Yearly KPIs
+    var totS1=0, totS2=0, totCat1=0, totCat3=0, totCat5=0;
+    mks.forEach(function(mk){ var b=months[mk]; totS1+=b.s1; totS2+=b.s2; totCat1+=b.cat1; totCat3+=b.cat3; totCat5+=b.cat5; });
+    var totS3 = totCat1+totCat3+totCat5;
+    document.getElementById('ghg-kpi-s1').textContent = mks.length ? gFmt(totS1,1) : '—';
+    document.getElementById('ghg-kpi-s2').textContent = mks.length ? gFmt(totS2,1) : '—';
+    document.getElementById('ghg-kpi-s3').textContent = mks.length ? gFmt(totS3,1) : '—';
+    document.getElementById('ghg-kpi-total').textContent = mks.length ? gFmt(totS1+totS2+totS3,1) : '—';
+
+    // Intensity: Scope 1+2 only, vs total melted tons in the year (furnace_energy)
+    var meltedTotal = 0;
+    _data.fec.forEach(function(r){ var mk=normMonth(r['Month']); if (mk && yearOfMonthKey(mk)===_year){ var t=parseFloat(r['Total Melted Tons']); if(!isNaN(t)) meltedTotal += t; } });
+    var intEl = document.getElementById('ghg-kpi-intensity');
+    if (meltedTotal > 0){
+      intEl.textContent = gFmt(((totS1+totS2)*1000*1000)/(meltedTotal*1000), 1); // (t*1000=kg CO2e) / (melted t*1000=kg melted)
+    } else {
+      intEl.textContent = '—';
+    }
+    document.getElementById('ghg-asof').textContent = _usingDefaults ? '⚠ Using built-in default factors — not yet saved/confirmed' : 'Factors loaded from GHG Factors sheet';
+  }
+
+  function renderGasBreakdown(){
+    var months = computeMonthly(); // re-derive from source data for the current _year (cheap; same pattern as renderMonthly/renderTravel each re-reading _data)
+    var mks = Object.keys(months).filter(function(mk){ return yearOfMonthKey(mk) === _year; }).sort();
+    var tbody = document.getElementById('ghg-gas-tbody');
+    if (!mks.length){
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-state"><strong>No data found in ' + gEsc(_year) + ' on any source page yet.</strong></td></tr>';
+    } else {
+      tbody.innerHTML = mks.map(function(mk){
+        var g = monthGasTotals(months[mk]);
+        var total = g.co2 + g.ch4 + g.n2o;
+        return '<tr>'
+          + '<td>' + gEsc(mk) + '</td>'
+          + '<td>' + gFmt(g.co2,2) + '</td>'
+          + '<td>' + gFmt(g.ch4,3) + '</td>'
+          + '<td>' + gFmt(g.n2o,3) + '</td>'
+          + '<td style="font-weight:700;color:var(--ghg-text)">' + gFmt(total,2) + '</td>'
+          + '</tr>';
+      }).join('');
+    }
+    var totCO2=0, totCH4=0, totN2O=0;
+    mks.forEach(function(mk){ var g = monthGasTotals(months[mk]); totCO2+=g.co2; totCH4+=g.ch4; totN2O+=g.n2o; });
+    document.getElementById('ghg-kpi-co2').textContent = mks.length ? gFmt(totCO2,1) : '—';
+    document.getElementById('ghg-kpi-ch4').textContent = mks.length ? gFmt(totCH4,2) : '—';
+    document.getElementById('ghg-kpi-n2o').textContent = mks.length ? gFmt(totN2O,2) : '—';
+  }
+
+  function renderTravel(){
+    var tbody = document.getElementById('ghg-travel-tbody');
+    var rows = _data.travel.filter(function(r){ return monthKeyOf(r['Date']) && yearOfMonthKey(monthKeyOf(r['Date'])) === _year; });
+    if (!rows.length){
+      tbody.innerHTML = '<tr><td colspan="8" class="empty-state"><strong>No trips logged for ' + gEsc(_year) + '.</strong>Travel is marked <em>not estimated, immaterial</em> until a trip is logged here.</td></tr>';
+      return;
+    }
+    rows.sort(function(a,b){ return String(b['Date']).localeCompare(String(a['Date'])); });
+    tbody.innerHTML = rows.map(function(r){
+      var km = parseFloat(r['Distance (km)'])||0;
+      var ef = (String(r['Class']||'').toLowerCase().indexOf('business')>=0) ? factorVal('travel_business_per_pkm') : factorVal('travel_economy_per_pkm');
+      var co2eT = (km * ef) / 1000;
+      return '<tr>'
+        + '<td>' + gEsc(r['Date']) + '</td><td>' + gEsc(r['Passenger']) + '</td><td>' + gEsc(r['From']) + '</td>'
+        + '<td>' + gEsc(r['To']) + '</td><td>' + gEsc(r['Class']) + '</td><td>' + (km? gFmt(km,0) : '<span title="No distance entered — not estimated, immaterial">—</span>') + '</td>'
+        + '<td>' + (km? gFmt(co2eT,3) : '—') + '</td>'
+        + '<td><button class="aiw-btn" style="padding:3px 9px;font-size:10px" onclick="GHG.removeTravel(\''+gEsc(r['Record ID'])+'\')">Remove</button></td>'
+        + '</tr>';
+    }).join('');
+  }
+
+  function openTravelAdd(){
+    document.getElementById('ghg-modal-body').innerHTML = ''
+      + '<div class="ghg-modal-hd"><span>Log a Business Trip</span><button onclick="GHG.closeModal()">✕</button></div>'
+      + '<div class="ghg-modal-bd">'
+      + '<div class="ghg-field"><label>Date</label><input type="date" id="ghg-tr-date"></div>'
+      + '<div class="ghg-field"><label>Passenger</label><input id="ghg-tr-pax" placeholder="e.g. name or role"></div>'
+      + '<div class="ghg-field"><label>From</label><input id="ghg-tr-from" placeholder="e.g. Jeddah"></div>'
+      + '<div class="ghg-field"><label>To</label><input id="ghg-tr-to" placeholder="e.g. Riyadh"></div>'
+      + '<div class="ghg-field"><label>Class</label><select id="ghg-tr-class"><option>Economy</option><option>Business</option></select></div>'
+      + '<div class="ghg-field"><label>Distance (km) — optional</label><input type="number" id="ghg-tr-km" placeholder="Leave blank if unknown"></div>'
+      + '</div>'
+      + '<div class="ghg-modal-ft"><button class="aiw-btn" onclick="GHG.closeModal()">Cancel</button><button class="aiw-btn aiw-btn-add" onclick="GHG.saveTravel()">Save</button></div>';
+    document.getElementById('ghg-overlay').classList.add('open');
+  }
+
+  function saveTravel(){
+    var rec = {
+      'Record ID': 'TRV-' + Date.now(),
+      'Date': document.getElementById('ghg-tr-date').value || '',
+      'Passenger': document.getElementById('ghg-tr-pax').value || '',
+      'From': document.getElementById('ghg-tr-from').value || '',
+      'To': document.getElementById('ghg-tr-to').value || '',
+      'Class': document.getElementById('ghg-tr-class').value || 'Economy',
+      'Distance (km)': parseFloat(document.getElementById('ghg-tr-km').value) || '',
+      'Remarks': '', 'Record Status': 'Active'
+    };
+    ghgPostJSON('create', { tab: TRAVEL_TAB.tabKey }, rec).then(function(){ closeModal(); loadAndRenderAll(); });
+  }
+
+  function removeTravel(id){
+    if (!confirm('Remove this trip?')) return;
+    ghgPostJSON('update', { tab: TRAVEL_TAB.tabKey, idCol: TRAVEL_TAB.idCol, id: id }, { 'Record ID': id, 'Record Status':'Removed' })
+      .then(function(){ loadAndRenderAll(); });
+  }
+
+  function closeModal(){ document.getElementById('ghg-overlay').classList.remove('open'); }
+
+  function loadAndRenderAll(){
+    return Promise.all([
+      loadFactors(),
+      ghgLoadTab('furnace_energy').then(function(d){ _data.fec = activeRows(d); }),
+      ghgLoadTab('batch_plant').then(function(d){ _data.bpc = activeRows(d); }),
+      ghgLoadTab('energy_invoices').then(function(d){ _data.eni = activeRows(d); }),
+      ghgLoadTab('waste_management').then(function(d){ _data.waste = activeRows(d); }),
+      ghgLoadTab('scrap_sales').then(function(d){ _data.scrap = activeRows(d); }),
+      ghgLoadTab(TRAVEL_TAB.tabKey).then(function(d){ _data.travel = activeRows(d); })
+    ]).then(function(){
+      renderFactorsTable();
+      renderYearSelect();
+      renderMonthly();
+      renderGasBreakdown();
+      renderTravel();
+    });
+  }
+
+  window.GHG = {
+    onYearChange: function(y){ _year = y; renderMonthly(); renderGasBreakdown(); renderTravel(); },
+    editFactor: editFactor,
+    saveFactor: saveFactor,
+    seedDefaultFactors: seedDefaultFactors,
+    openTravelAdd: openTravelAdd,
+    saveTravel: saveTravel,
+    removeTravel: removeTravel,
+    closeModal: closeModal
+  };
+
+  document.getElementById('ghg-overlay').addEventListener('click', function(e){ if (e.target.id === 'ghg-overlay') closeModal(); });
+
+  if (typeof IMS_AUTH !== 'undefined'){
+    IMS_AUTH.init({ onReady: loadAndRenderAll });
+  } else {
+    loadAndRenderAll();
+  }
+})();
+</script>
+</body></html>

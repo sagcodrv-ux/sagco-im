@@ -1956,6 +1956,20 @@
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
   }
 
+  /* Rev.171 (Issam, voice, 2026-12-18) — mirrors
+     notifySourceScaffoldInspection() exactly, for the new Vehicle Gate
+     Pass register: writes the durable "Action Reference" back to the
+     one gate-pass row that escalated it, so the register's own
+     toolbar button can show its "✓ Escalated → ACT-…" state. Only
+     fires on first save. */
+  function notifySourceVehicleGatePass() {
+    if (!state.sourceVehicleGatePassId) return;
+    fetch(SHEETS_URL + '?action=update&tab=gate_pass&idCol=' + encodeURIComponent('Pass ID') + '&id=' + encodeURIComponent(state.sourceVehicleGatePassId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+
   /* Rev.08 (Issam, 2026-10-14) — mirrors notifySourceHeatStressLog()
      exactly, for the Scaffold Inspection Register: writes the durable
      "Action Reference" back to the one inspection row that escalated
@@ -2440,6 +2454,7 @@
             notifySourceCivilWork();
             notifySourcePipeline();
             notifySourceFireExtinguisherRound();
+            notifySourceVehicleGatePass();
             notifyIncidentActionCompleted();
             notifyIncidentResidual();
             notifyLotoAuditActionCompleted();
@@ -3659,6 +3674,23 @@
     loadUserDirectory(render);
   }
 
+  /* Rev.171 (Issam, voice, 2026-12-18) — Vehicle Gate Pass hand-off —
+     action-register.html?fromVehicleGatePass=GP-2026-0XXX&lane=ACT,
+     opened by vehicle-gate-pass.html's "⚡ Escalate to Action" button.
+     Same sessionStorage-plus-URL-verification pattern as every
+     hand-off above, context key 'incomingVehicleGatePassContext'. */
+  function openFromVehicleGatePass(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourceVehicleGatePassId = ctx.passId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'Vehicle Gate Pass';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+
   /* Rev.110 (Issam, voice, 2026-12-01) — Fire Extinguisher ROUND
      hand-off — action-register.html?fromFireExtinguisherRound=
      FE-R-2026-0XX&lane=ACT, opened by fire-extinguisher-log.html's
@@ -4236,6 +4268,24 @@
         loadUserDirectory(function () { openFromScaffold(sciCtx); });
       } else {
         loadUserDirectory(function () { openFromScaffold({ inspectionId: fromScaffold }); });
+      }
+      return;
+    }
+
+    /* Rev.171 (Issam, voice, 2026-12-18) — Vehicle Gate Pass hand-off —
+       action-register.html?fromVehicleGatePass=GP-2026-0XXX&lane=ACT,
+       opened by vehicle-gate-pass.html's "⚡ Escalate to Action" button.
+       Same sessionStorage-plus-URL-verification pattern as every
+       hand-off above. */
+    var fromVehicleGatePass = params.get('fromVehicleGatePass');
+    if (fromVehicleGatePass) {
+      showLoadingWizard();
+      var vgpCtx = null;
+      try { vgpCtx = JSON.parse(sessionStorage.getItem('incomingVehicleGatePassContext') || 'null'); } catch (e) { vgpCtx = null; }
+      if (vgpCtx && String(vgpCtx.passId) === String(fromVehicleGatePass)) {
+        loadUserDirectory(function () { openFromVehicleGatePass(vgpCtx); });
+      } else {
+        loadUserDirectory(function () { openFromVehicleGatePass({ passId: fromVehicleGatePass }); });
       }
       return;
     }
