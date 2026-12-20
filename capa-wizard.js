@@ -266,6 +266,80 @@
     }
     return out;
   }
+  /* Point (Issam, voice, 2026-12-20) — residual risk used to be a free
+     Low/Medium/High/Critical pick with no definition, and it was only
+     ever asked on an Action/CAPA linked to an incident — nothing
+     raised from a checklist or an Observation asked for it at all.
+     Rebuilt to mirror the SAME Likelihood x Consequence pick used at
+     intake (ratingFieldHTML()/classify() above): pick both again at
+     closure, the residual score/level are DERIVED through the same
+     classify() (never typed in), shown side by side with the starting
+     score, and a written reason is required whenever the residual
+     score has not actually gone down. Every closure path below now
+     calls this — not only ones with a sourceIncidentId.
+     REQUIRES two new columns on the live CAPA Register sheet tab: 'RA
+     Residual Likelihood', 'RA Residual Consequence' (the existing 'RA
+     Residual Level' / 'RA Residual Comment' columns are reused — Level
+     now always holds the DERIVED classify() key, never a free pick). */
+  function residualFieldHTML_(prefix, savedLikelihood, savedConsequence, savedComment) {
+    return '<div class="cw-field" style="margin-top:6px"><label style="font-weight:700">Residual Risk Rating <span style="font-weight:400;opacity:.7">(required to close — assess the risk again, after the fix)</span></label></div>'
+      + '<div class="cw-field"><label>Residual Likelihood</label><select id="' + prefix + '-residual-likelihood">' + selectOptionsHTML_(savedLikelihood || '', LIKELIHOOD_LABELS) + '</select></div>'
+      + '<div class="cw-field"><label>Residual Consequence</label><select id="' + prefix + '-residual-consequence">' + selectOptionsHTML_(savedConsequence || '', CONSEQUENCE_LABELS) + '</select></div>'
+      + '<div id="' + prefix + '-residual-compare" class="cw-hint"></div>'
+      + '<div class="cw-field"><label>Residual assessment comment <span style="font-weight:400;opacity:.7">(required if the residual score has not gone down)</span></label>'
+      + '<textarea id="' + prefix + '-residual-comment" placeholder="What changed since the raw assessment">' + esc(savedComment || '') + '</textarea></div>';
+  }
+  /* Live-recomputes the comparison line as either select changes — call
+     once right after render() inserts residualFieldHTML_()'s markup.
+     startScore is the record's OWN initial Likelihood x Consequence
+     score (state.score for the ACT lane; the row's 'Score' column for
+     a full CAPA), so "no reduction" is judged against the right
+     starting point even when editing an older record. */
+  function wireResidualCompare_(prefix, startScore) {
+    var lEl = document.getElementById(prefix + '-residual-likelihood');
+    var cEl = document.getElementById(prefix + '-residual-consequence');
+    var box = document.getElementById(prefix + '-residual-compare');
+    if (!lEl || !cEl || !box) return;
+    var sScore = Number(startScore) || 0;
+    function recompute() {
+      var l = Number(lEl.value), c = Number(cEl.value);
+      if (!l || !c) { box.innerHTML = 'Pick both to see the residual score.'; return; }
+      var rScore = l * c;
+      var rLabel = riskScoreLabel_(rScore) || 'Low';
+      var sLabel = sScore ? (riskScoreLabel_(sScore) || 'Low') : '—';
+      var improved = sScore ? rScore < sScore : true;
+      box.innerHTML = 'Starting score ' + (sScore || '—') + ' (' + esc(sLabel) + ') &rarr; Residual score ' + rScore + ' (' + esc(rLabel) + ')'
+        + (improved ? '' : ' — <strong style="color:#B71C1C">no reduction — a written reason is required below</strong>');
+    }
+    lEl.addEventListener('change', recompute);
+    cEl.addEventListener('change', recompute);
+    recompute();
+  }
+  /* Reads + validates the residual fields rendered by residualFieldHTML_
+     for the given prefix. Returns false (and alerts) when invalid,
+     null when the fields aren't present in this render at all (caller
+     should treat that as "nothing to validate here"), or the parsed
+     result otherwise. startScore is the initial Likelihood x
+     Consequence score to compare against. */
+  function readResidual_(prefix, startScore) {
+    var lEl = document.getElementById(prefix + '-residual-likelihood');
+    if (!lEl) return null;
+    var l = val(prefix + '-residual-likelihood');
+    var c = val(prefix + '-residual-consequence');
+    var comment = val(prefix + '-residual-comment');
+    if (!l || !c) {
+      alert('Residual Likelihood and Consequence are required before this can be closed — assess the risk again, as it stands after the corrective action.');
+      return false;
+    }
+    var score = Number(l) * Number(c);
+    var sScore = Number(startScore) || 0;
+    var improved = sScore ? score < sScore : true;
+    if (!improved && !comment.trim()) {
+      alert('The residual score has not gone down from the starting score (' + (sScore || '—') + ') — a written reason is required in the comment field before this can be closed.');
+      return false;
+    }
+    return { likelihood: l, consequence: c, score: score, level: riskScoreLabel_(score) || 'Low', comment: comment };
+  }
   /* Rev.122 — the live "this will become a CAPA" banner shown under
      the rating block once the picked Likelihood/Consequence classify
      as Major or Critical. Only shown before the record has ever been
@@ -436,8 +510,10 @@
       // earlier this session. Wired up now, and the page's Save button
       // also calls it automatically once Overall Result is FAIL.
       sourceVehiclePreuseId: '',
-      residualLevel: '', /* Point 4 — RA Residual Level, required before an incident-linked ACT/CAPA record can be set to Closed; see actionFormHtml()/onSaveAction(). */
+      residualLevel: '', /* Point (2026-12-20) — DERIVED key from classify(residualScore), stored for backward-compat with the sheet column; never typed in directly. Required before ANY ACT/CAPA record can be set to Closed; see residualFieldHTML_()/readResidual_(). */
       residualComment: '',
+      residualLikelihood: '', /* Point (2026-12-20) — residual Risk Rating re-pick at closure (1-5); see residualFieldHTML_()/readResidual_(). */
+      residualConsequence: '',
       likelihood: '', /* Rev.121 — ACT lane's mandatory Risk Rating pick (1-5); see ratingFieldHTML()/onSaveAction(). */
       consequence: '', /* Rev.121 — ACT lane's mandatory Risk Rating pick (1-5); see ratingFieldHTML()/onSaveAction(). */
       lockedFromIncident: false,
@@ -624,6 +700,7 @@
       bindShellEvents();
       bindStepEvents(); /* owner-select/manual-toggle bindings — score/evidence listeners no-op, those elements aren't in this form */
       wireActionRating_(); /* Rev.121 — live Risk Score/Severity recompute as Likelihood/Consequence are picked */
+      wireResidualCompare_('cw-act', state.score); /* Point (2026-12-20) — live residual-vs-starting-score comparison */
       var saveBtn = document.getElementById('cw-act-save');
       if (saveBtn) saveBtn.addEventListener('click', onSaveAction);
       /* Issam, 2026-10-07 — Continuing a saved Action had no progress-
@@ -741,20 +818,15 @@
                                                                   : (state.sourceElectricalId
                                                                     ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Electrical Work Checklist <strong>' + esc(state.sourceElectricalId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
                                                                     : '')))))))))))))))))))))))))))))));
-    /* Point 4 — RA Residual Level, required before closing an
-       incident-linked Action. Shown whenever this record is linked to
-       an incident (sourceIncidentId set) — not just when Status is
-       currently Closed, since the person may be about to set it to
-       Closed in this very save and the field needs to already be
-       visible and fillable for that. Validated in onSaveAction(). */
-    var residualHtml = state.sourceIncidentId
-      ? '<div class="cw-field"><label>RA Residual Level <span style="font-weight:400;opacity:.7">(required to close — risk level after this action is implemented)</span></label>'
-        + '<select id="cw-act-residual-level">' + ['', 'Low', 'Medium', 'High', 'Critical'].map(function (o) {
-          return '<option value="' + o + '"' + (o === state.residualLevel ? ' selected' : '') + '>' + (o || '-- select --') + '</option>';
-        }).join('') + '</select></div>'
-        + '<div class="cw-field"><label>Residual assessment comment <span style="font-weight:400;opacity:.7">(optional)</span></label>'
-        + '<textarea id="cw-act-residual-comment" placeholder="What changed since the raw assessment">' + esc(state.residualComment) + '</textarea></div>'
-      : '';
+    /* Point (2026-12-20) — RA Residual Risk Rating, required before
+       closing ANY Action (every source, not only incident-linked ones
+       — the old sourceIncidentId gate left checklist- and Observation-
+       sourced Actions with no residual capture at all). Shown
+       unconditionally — not just when Status is currently Closed,
+       since the person may be about to set it to Closed in this very
+       save and the field needs to already be visible and fillable for
+       that. Validated in onSaveAction()/submitActionProgressAndClose(). */
+    var residualHtml = residualFieldHTML_('cw-act', state.residualLikelihood, state.residualConsequence, state.residualComment);
     /* Progress log + evidence — only once the Action has a real ID to
        log against (i.e. this is "Continue ACT-…", not a first-time
        "Raise Action"). Filled in asynchronously right after render();
@@ -880,13 +952,13 @@
     var file = fileInput && fileInput.files ? fileInput.files[0] : null;
     if (!note.trim()) { alert('Add a closing note before marking this Action Closed.'); return; }
 
-    if (document.getElementById('cw-act-residual-level')) {
-      state.residualLevel = val('cw-act-residual-level');
-      state.residualComment = val('cw-act-residual-comment');
-    }
-    if (state.sourceIncidentId && !state.residualLevel) {
-      alert('RA Residual Level is required before this Action can be closed — select the risk level as it stands after the corrective action (in the field above), then try again.');
-      return;
+    var residual = readResidual_('cw-act', state.score);
+    if (residual === false) return;
+    if (residual) {
+      state.residualLikelihood = residual.likelihood;
+      state.residualConsequence = residual.consequence;
+      state.residualLevel = residual.level;
+      state.residualComment = residual.comment;
     }
 
     actProgressSaving = true;
@@ -920,9 +992,11 @@
             return;
           }
           var updatePayload = { 'Status': 'Closed' };
-          if (state.sourceIncidentId) {
+          if (state.residualLevel) {
             updatePayload['RA Residual Level'] = state.residualLevel;
             updatePayload['RA Residual Comment'] = state.residualComment || '';
+            updatePayload['RA Residual Likelihood'] = state.residualLikelihood || '';
+            updatePayload['RA Residual Consequence'] = state.residualConsequence || '';
           }
           fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
             method: 'POST', body: JSON.stringify(updatePayload),
@@ -970,10 +1044,6 @@
     state.caDueDate = val('cw-act-due');
     state.status = val('cw-act-status');
     if (document.getElementById('cw-owner')) { state.caOwner = val('cw-owner'); state.caOwnerEmail = val('cw-owner-email'); }
-    if (document.getElementById('cw-act-residual-level')) {
-      state.residualLevel = val('cw-act-residual-level');
-      state.residualComment = val('cw-act-residual-comment');
-    }
     if (!state.caAction.trim()) { alert('Enter a short action description.'); return; }
     if (!state.caOwnerEmail) { alert('Owner email is required — overdue reminders are sent there automatically.'); return; }
     /* Rev.121 (Issam, voice+text, 2026-12-04/05) — "It should be
@@ -988,13 +1058,20 @@
       return;
     }
     state.score = Number(state.likelihood) * Number(state.consequence);
-    /* Point 4 — closure is gated on a Residual Level for any Action
-       linked to an incident. This is a hard requirement, not a
-       reminder: closing without recording what the risk looks like
-       after the fix defeats the point of tracking it at all. */
-    if (state.status === 'Closed' && state.sourceIncidentId && !state.residualLevel) {
-      alert('RA Residual Level is required before this Action can be closed — select the risk level as it stands after the corrective action.');
-      return;
+    /* Point (2026-12-20) — closure is gated on a residual Risk Rating
+       for EVERY Action now, not only incident-linked ones. This is a
+       hard requirement, not a reminder: closing without recording what
+       the risk looks like after the fix defeats the point of tracking
+       it at all. */
+    if (state.status === 'Closed') {
+      var residual = readResidual_('cw-act', state.score);
+      if (residual === false) return;
+      if (residual) {
+        state.residualLikelihood = residual.likelihood;
+        state.residualConsequence = residual.consequence;
+        state.residualLevel = residual.level;
+        state.residualComment = residual.comment;
+      }
     }
     persistAction();
   }
@@ -1421,6 +1498,8 @@
       'Source Incident ID': state.sourceIncidentId || '',
       'RA Residual Level': state.residualLevel || '',
       'RA Residual Comment': state.residualComment || '',
+      'RA Residual Likelihood': state.residualLikelihood || '',
+      'RA Residual Consequence': state.residualConsequence || '',
       'Severity': state.severity ? state.severity.key : '',
       'Risk Score': state.score,
       'Source': state.source,
@@ -1491,6 +1570,8 @@
       'Source Vehicle Preuse ID': state.sourceVehiclePreuseId || '',
       'RA Residual Level': state.residualLevel || '',
       'RA Residual Comment': state.residualComment || '',
+      'RA Residual Likelihood': state.residualLikelihood || '',
+      'RA Residual Consequence': state.residualConsequence || '',
       /* Point (Issam, 2026-10-10): this used to be hardcoded to 'Low'
          regardless of the real score, which action-register.html's
          badgeForSeverity doesn't even recognize (hence a blank "—" on
@@ -1774,6 +1855,8 @@
       body: JSON.stringify({
         'RA Residual Level': state.residualLevel,
         'RA Residual Comment': state.residualComment || '',
+        'RA Residual Likelihood': state.residualLikelihood || '',
+        'RA Residual Consequence': state.residualConsequence || '',
       }),
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
   }
@@ -2472,6 +2555,7 @@
             notifyLotoJobActionCompleted();
             notifyFireExtinguisherRoundActionCompleted();
             carryOverObservationPhoto(state.capaId, state.sourceObservationCaseId);
+            carryOverChecklistPhotos(state.capaId);
             /* Rev.122 (Issam, voice, 2026-12-17) — "once you specify
                the owner and confirm the action... should be sent to
                the concerned person": a full CAPA already emails its
@@ -2829,6 +2913,8 @@
     state.sourceVehiclePreuseId = col('Source Vehicle Preuse ID');
     state.residualLevel = col('RA Residual Level');
     state.residualComment = col('RA Residual Comment');
+    state.residualLikelihood = col('RA Residual Likelihood');
+    state.residualConsequence = col('RA Residual Consequence');
     state.autoEscalatedFromAction = col('Auto-Escalated From Action') === 'Yes'; /* Rev.122 */
     state.downgradeOpen = false;
     state.downgradeReasonDraft = '';
@@ -2963,18 +3049,11 @@
           + '</div>';
       }
       if (canClose()) {
-        /* Point 4 — RA Residual Level, required before a CAPA linked to
-           an incident can actually close (result='Yes'). Only shown when
-           there's an incident to write it back onto; a result of 'No'
-           (reopen) never needs it since the CAPA doesn't close. */
-        var residualSection = col('Source Incident ID')
-          ? '<div class="cw-field"><label>RA Residual Level <span style="font-weight:400;opacity:.7">(required to close — risk level after this corrective action)</span></label>'
-            + '<select id="impl-residual-level">' + ['', 'Low', 'Medium', 'High', 'Critical'].map(function (o) {
-              return '<option value="' + o + '"' + (o === col('RA Residual Level') ? ' selected' : '') + '>' + (o || '-- select --') + '</option>';
-            }).join('') + '</select></div>'
-            + '<div class="cw-field"><label>Residual assessment comment <span style="font-weight:400;opacity:.7">(optional)</span></label>'
-            + '<textarea id="impl-residual-comment">' + esc(col('RA Residual Comment')) + '</textarea></div>'
-          : '';
+        /* Point (2026-12-20) — RA Residual Risk Rating, required before
+           ANY CAPA can actually close (result='Yes'), not only
+           incident-linked ones. A result of 'No' (reopen) never needs
+           it since the CAPA doesn't close. */
+        var residualSection = residualFieldHTML_('impl', col('RA Residual Likelihood'), col('RA Residual Consequence'), col('RA Residual Comment'));
         closureForm += '<div style="margin-top:22px;padding-top:16px;border-top:1px solid #eef1f6">'
           + '<div style="font-size:12px;font-weight:700;color:#1B2A4A;margin-bottom:10px">F-04 · Effectiveness Verification &amp; Closure</div>'
           + '<div class="cw-field"><label>Verification method</label>'
@@ -3014,6 +3093,7 @@
     if (logOnlyBtn) logOnlyBtn.addEventListener('click', function () { submitProgress(capaId, headers, row, null); });
     var advanceBtn = document.getElementById('impl-advance');
     if (advanceBtn) advanceBtn.addEventListener('click', function () { submitProgress(capaId, headers, row, advanceBtn.getAttribute('data-next'), entries); });
+    wireResidualCompare_('impl', col('Risk Score')); /* Point (2026-12-20) — live residual-vs-starting-score comparison */
     var verifySubmit = document.getElementById('impl-verify-submit');
     if (verifySubmit) verifySubmit.addEventListener('click', function () { submitVerification(capaId, headers, row); });
     var revertBtn = document.getElementById('impl-revert-btn');
@@ -3084,6 +3164,101 @@
      save-confirmation time rather than at hand-off time specifically
      to avoid stuffing a base64 image into sessionStorage, same
      reasoning as the equivalent fix on the Incident Register. */
+  /* Point (Issam, voice, 2026-12-20) — "whatever document that is, or
+     let's say whatever photo picked from the checklist, that one
+     should be moved to the action related on the action register":
+     mirrors carryOverObservationPhoto() just below, but for every
+     checklist type checklist-mobile.html itself owns. Unlike an
+     Observation's photos (fetched via the separate getObsPhotos Apps
+     Script action, since those live in Drive), a checklist's photos
+     already sit directly in its own sheet row's 'Photo Evidence' cell
+     — as a JSON array of data URLs (checklist-mobile.html's
+     photoArrayToCell_()), or, for a record saved before that Rev, one
+     bare data-URL string (photoEvidenceToArray_() below reads both).
+     Only covers the checklist types checklist-mobile.html itself owns
+     (CHECKLIST_PHOTO_SOURCES_); a checklist escalated from a different
+     mobile page (Patrol, Fire Pump, Area Inspection, Vehicle Pre-Use,
+     Mock Drill, LOTO Audit, Heat Stress, Contractor Compliance, OH
+     Surveillance, Chemical SDS — each already has its own separate
+     escalation/photo story, untouched here) isn't in this map and is
+     silently skipped, same as carryOverObservationPhoto() silently
+     no-ops with no sourceObservationCaseId. */
+  var CHECKLIST_PHOTO_SOURCES_ = [
+    { stateKey: 'sourceHotWorkId', tabKey: 'hotwork_checklist', idCol: 'Record ID' },
+    { stateKey: 'sourceElectricalId', tabKey: 'electrical_checklist', idCol: 'Checklist ID' },
+    { stateKey: 'sourcePaintingId', tabKey: 'painting_checklist', idCol: 'Checklist ID' },
+    { stateKey: 'sourceCivilWorkId', tabKey: 'civil_work_checklist', idCol: 'Checklist ID' },
+    { stateKey: 'sourcePipelineId', tabKey: 'pipeline_checklist', idCol: 'Checklist ID' },
+    { stateKey: 'sourceCraneInspectionId', tabKey: 'crane_checklist', idCol: 'Inspection ID' },
+    { stateKey: 'sourceScaffoldInspectionId', tabKey: 'scaffold_inspection', idCol: 'Inspection ID' },
+    { stateKey: 'sourceHarnessId', tabKey: 'harness_fall_protection', idCol: 'Inspection ID' },
+    { stateKey: 'sourceLotoJobId', tabKey: 'loto_register', idCol: 'LOTO ID' },
+    { stateKey: 'sourceConfinedSpaceEntryId', tabKey: 'cs_entry', idCol: 'Entry ID' },
+    { stateKey: 'sourceFireProtectionId', tabKey: 'fire_protection_systems', idCol: 'Inspection ID' },
+    { stateKey: 'sourceEyewashShowerId', tabKey: 'eyewash_shower_testing', idCol: 'Inspection ID' },
+    { stateKey: 'sourceMachineSafeguardId', tabKey: 'machine_safeguarding', idCol: 'Inspection ID' },
+    { stateKey: 'sourceCompressedGasId', tabKey: 'compressed_gas_inspection', idCol: 'Inspection ID' },
+    { stateKey: 'sourceForkliftInspectionId', tabKey: 'forklift_inspection', idCol: 'Inspection ID' },
+    { stateKey: 'sourceFirstAidKitId', tabKey: 'fak_inspection', idCol: 'Entry ID' },
+    { stateKey: 'sourceEmergencyReadinessId', tabKey: 'emergency_readiness', idCol: 'Inspection ID' },
+    { stateKey: 'sourceViolationId', tabKey: 'hse_violations', idCol: 'Violation Ref' },
+  ];
+  /* Same two on-disk shapes checklist-mobile.html's own
+     photoEvidenceToArray_() reads — kept in sync by hand since these
+     are two separate pages with no shared module between them. */
+  function photoEvidenceToArray_(raw) {
+    if (!raw) return [];
+    if (typeof raw === 'string' && raw.charAt(0) === '[') {
+      try { var arr = JSON.parse(raw); return Array.isArray(arr) ? arr : []; } catch (e) { /* fall through to legacy */ }
+    }
+    return [raw];
+  }
+  function carryOverChecklistPhotos(capaId) {
+    var src = null;
+    for (var i = 0; i < CHECKLIST_PHOTO_SOURCES_.length; i++) {
+      if (state[CHECKLIST_PHOTO_SOURCES_[i].stateKey]) { src = CHECKLIST_PHOTO_SOURCES_[i]; break; }
+    }
+    if (!src) return;
+    var recordId = state[src.stateKey];
+    fetch(SHEETS_URL + '?tab=' + src.tabKey + '&action=read')
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data || !data.headers || !data.rows) return;
+        var idIdx = data.headers.indexOf(src.idCol);
+        var photoIdx = data.headers.indexOf('Photo Evidence');
+        if (idIdx < 0 || photoIdx < 0) return;
+        var row = null;
+        for (var r = 0; r < data.rows.length; r++) {
+          if (String(data.rows[r][idIdx]) === String(recordId)) { row = data.rows[r]; break; }
+        }
+        if (!row) return;
+        var urls = photoEvidenceToArray_(row[photoIdx]);
+        urls.forEach(function (dataUrl, i) {
+          fetch(dataUrl)
+            .then(function (res) { return res.blob(); })
+            .then(function (blob) {
+              var file = new File([blob], recordId + '-photo' + (i + 1) + '.jpg', { type: blob.type || 'image/jpeg' });
+              uploadEvidence(file, capaId, function (evidenceLink) {
+                if (!evidenceLink) return; /* upload failed — nothing worth logging; the person can still attach it manually later */
+                var logRow = {
+                  'Log ID': 'LOG-' + capaId + '-' + Date.now() + '-' + i,
+                  'CAPA ID': capaId,
+                  'Date': new Date().toISOString().split('T')[0],
+                  'Note': 'Photo automatically carried over from source checklist ' + recordId + '.',
+                  'Photo URL': evidenceLink,
+                  'Logged By': currentUserName(),
+                  'Status Change': '',
+                };
+                fetch(SHEETS_URL + '?action=write&tab=' + LOG_TAB, { method: 'POST', body: JSON.stringify([logRow]) })
+                  .catch(function () { /* silent — the Action itself is already saved; a missed auto-log entry isn't worth alarming over */ });
+              });
+            })
+            .catch(function () { /* silent — same reasoning as above */ });
+        });
+      })
+      .catch(function () { /* silent — a missing/unreachable source checklist row is not worth surfacing an error for */ });
+  }
+
   function carryOverObservationPhoto(capaId, sourceCaseId) {
     if (!sourceCaseId) return;
     fetch(SHEETS_URL + '?action=getObsPhotos&caseId=' + encodeURIComponent(sourceCaseId))
@@ -3250,15 +3425,15 @@
     if (!method || !evidence) { alert('Verification method and evidence are required before submitting.'); return; }
 
     var sourceIncidentId = col('Source Incident ID');
-    var residualEl = document.getElementById('impl-residual-level');
-    var residualLevel = residualEl ? val('impl-residual-level') : '';
-    var residualComment = document.getElementById('impl-residual-comment') ? val('impl-residual-comment') : '';
-    /* Point 4 — same hard gate as the lightweight Action lane: closing
-       an incident-linked CAPA (result='Yes') requires a Residual Level.
-       A 'No' result reopens rather than closes, so it's never gated. */
-    if (result === 'Yes' && sourceIncidentId && !residualLevel) {
-      alert('RA Residual Level is required before this CAPA can be closed — select the risk level as it stands after the corrective action.');
-      return;
+    var startScore = Number(col('Risk Score')) || 0;
+    var residual = null;
+    /* Point (2026-12-20) — same hard gate as the lightweight Action
+       lane, now for EVERY CAPA, not only incident-linked ones: closing
+       (result='Yes') requires a residual Risk Rating re-pick. A 'No'
+       result reopens rather than closes, so it's never gated. */
+    if (result === 'Yes') {
+      residual = readResidual_('impl', startScore);
+      if (residual === false) return;
     }
 
     implSaving = true;
@@ -3273,9 +3448,11 @@
       'Status': result === 'Yes' ? 'Closed' : 'In Progress',
       'Verified': result === 'Yes' ? 'Yes' : 'No',
     };
-    if (residualEl) {
-      updates['RA Residual Level'] = residualLevel;
-      updates['RA Residual Comment'] = residualComment;
+    if (residual) {
+      updates['RA Residual Level'] = residual.level;
+      updates['RA Residual Comment'] = residual.comment;
+      updates['RA Residual Likelihood'] = residual.likelihood;
+      updates['RA Residual Consequence'] = residual.consequence;
     }
 
     fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(capaId), {
@@ -3285,7 +3462,7 @@
       .then(function (res) {
         implSaving = false;
         if (res && res.status === 'ok') {
-          if (result === 'Yes' && sourceIncidentId && residualLevel) {
+          if (result === 'Yes' && sourceIncidentId && residual) {
             /* Point 1 (Issam, 2026-10-08) — same principle as
                notifyIncidentActionCompleted() for the ACT lane: the
                incident's Status only becomes CLOSED here, once this
@@ -3294,7 +3471,7 @@
                raised. This block is already correctly gated on that. */
             fetch(SHEETS_URL + '?action=update&tab=incidents&idCol=' + encodeURIComponent('Incident ID') + '&id=' + encodeURIComponent(sourceIncidentId), {
               method: 'POST',
-              body: JSON.stringify({ 'RA Residual Level': residualLevel, 'RA Residual Comment': residualComment, 'Status': 'CLOSED' }),
+              body: JSON.stringify({ 'RA Residual Level': residual.level, 'RA Residual Comment': residual.comment, 'Status': 'CLOSED' }),
             }).catch(function () { /* fire-and-forget, same reasoning as notifyIncidentResidual() */ });
           }
           alert(result === 'Yes' ? capaId + ' verified effective and Closed.' : capaId + ' verification failed — reopened to In Progress.');

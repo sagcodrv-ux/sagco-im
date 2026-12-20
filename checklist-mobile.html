@@ -867,9 +867,12 @@
     'Annual Test': 'اختبار سنوي',
     'Six-Monthly Third-Party Test': 'اختبار نصف سنوي بواسطة طرف ثالث',
     'Add Photo (optional)': 'إضافة صورة (اختياري)',
+    'Add Another Photo (optional)': 'إضافة صورة أخرى (اختياري)',
     'Take Photo': 'التقاط صورة',
     'Choose from Gallery': 'اختيار من المعرض',
     'Remove Photo': 'إزالة الصورة',
+    'Photo limit reached': 'تم الوصول إلى الحد الأقصى للصور',
+    'That photo would push this record over the size Google Sheets allows per cell — remove one of the existing photos first, or use a smaller/lower-resolution photo.': 'ستتجاوز هذه الصورة الحجم المسموح به لكل خلية في Google Sheets — احذف إحدى الصور الحالية أولاً، أو استخدم صورة أصغر/أقل دقة.',
     // Rev.116 (routine-checklist round) — search box + Save-and-Escalate chrome
     'Search records…': 'ابحث في السجلات…',
     'No records match your search.': 'لا توجد سجلات مطابقة لبحثك.',
@@ -2210,7 +2213,7 @@
     // internal _photoDataUrl key photoBlockHtml()/handlePhotoFile_()
     // read and write, so editing a record that already has a photo
     // shows its thumbnail instead of looking like it has none.
-    if (_values['Photo Evidence']) _values['_photoDataUrl'] = _values['Photo Evidence'];
+    _values['_photoDataUrls'] = photoEvidenceToArray_(_values['Photo Evidence']);
   }
   function recMatchesSearch_(rec, needle){
     if (!needle) return true;
@@ -2284,9 +2287,11 @@
     // fields (it's injected into the form by photoBlockHtml()), so it
     // needs its own section here too, or a saved photo would be
     // invisible on the read-only slip.
-    var photoRowHtml = rec['Photo Evidence']
+    var photoRowUrls = photoEvidenceToArray_(rec['Photo Evidence']);
+    var photoRowHtml = photoRowUrls.length
       ? '<div class="pm-slip-section"><div class="pm-slip-section-title">' + esc(I18N.t('Photo Evidence')) + '</div>'
-        + '<div class="pm-photo-thumb"><img src="' + rec['Photo Evidence'] + '"></div></div>'
+        + photoRowUrls.map(function(u){ return '<div class="pm-photo-thumb"><img src="' + u + '"></div>'; }).join('')
+        + '</div>'
       : '';
     var editBtn = canEdit(rec)
       ? '<button type="button" class="pm-btn-next" style="flex:1" onclick="CHKM.editRecord()">' + esc(I18N.t('Edit')) + '</button>'
@@ -2347,35 +2352,76 @@
   // to. Identified by cfg.returnTo rather than a hardcoded type list,
   // so a routine checklist added later picks this up automatically too.
   function isRoutineType_(){ return cfg.returnTo === 'routine-checklist-mobile.html'; }
+  // Point (Issam, voice, 2026-12-20) — "make sure that even on the
+  // checklist you will have the possibility to make many photos, not
+  // only one photo": the single-photo field (_photoDataUrl / one
+  // 'Photo Evidence' string) is now an ARRAY (_photoDataUrls / a JSON-
+  // encoded array in that same column). photoEvidenceToArray_()/
+  // photoArrayToCell_() are the only two places that know the cell's
+  // on-disk shape, so every other spot in this file works with a plain
+  // array. Reads BOTH shapes on load: a legacy record saved before
+  // this change has 'Photo Evidence' as one raw data-URL string (not
+  // JSON) and is treated as a one-photo array; a record saved after
+  // this change has it as '["data:...","data:...",...]'.
+  function photoEvidenceToArray_(raw){
+    if (!raw) return [];
+    if (Array.isArray(raw)) return raw;
+    if (typeof raw === 'string' && raw.charAt(0) === '['){
+      try { var arr = JSON.parse(raw); return Array.isArray(arr) ? arr : []; } catch (e){ /* fall through to legacy */ }
+    }
+    return [raw]; // legacy: one bare data-URL string
+  }
+  function photoArrayToCell_(arr){
+    return (arr && arr.length) ? JSON.stringify(arr) : '';
+  }
+  // CHKM_MAX_PHOTOS caps the count, not Issam's own instruction — he
+  // asked for "many", not a number. The photo data lives directly in
+  // the sheet cell as base64 (no separate Drive upload step, Rev.118),
+  // and a Google Sheets cell tops out at ~50,000 characters, so an
+  // unlimited count risks silently losing photos past that limit on
+  // save. 6 photos at the existing 640px/quality-0.55 downscale stays
+  // safely under CHKM_PHOTO_CELL_SAFETY_CHARS even in the worst case —
+  // a judgment call to flag back to Issam, not something he specified.
+  var CHKM_MAX_PHOTOS = 6;
+  var CHKM_PHOTO_CELL_SAFETY_CHARS = 46000;
   // photoBlockHtml() — optional photo evidence, added to the Result
   // step's own fields (never required — only Remarks becomes required
-  // when an issue is found; the photo stays optional either way).
-  // Compressed client-side to a small JPEG data URL before it's ever
-  // stored in _values, so a phone photo of several MB doesn't blow
-  // past Google Sheets' ~50,000-character per-cell limit (see
-  // ensurePhotoEvidenceColumn() in the .gs file for the column itself).
+  // when an issue is found; photos stay optional either way). Each
+  // photo is compressed client-side to a small JPEG data URL before
+  // it's ever stored in _values (see handlePhotoFile_()).
   function photoBlockHtml(){
-    var existing = _values['_photoDataUrl'] || '';
-    var thumbHtml = existing
-      ? '<div class="pm-photo-thumb"><img src="' + existing + '"><button type="button" class="pm-photo-remove" onclick="CHKM.removePhoto()">×</button></div>'
-      : '';
+    var urls = _values['_photoDataUrls'] || [];
+    var thumbsHtml = urls.map(function(u, i){
+      return '<div class="pm-photo-thumb"><img src="' + u + '"><button type="button" class="pm-photo-remove" onclick="CHKM.removePhoto(' + i + ')">×</button></div>';
+    }).join('');
+    var atCap = urls.length >= CHKM_MAX_PHOTOS;
+    var addRowHtml = atCap
+      ? '<div style="font-size:11px;color:var(--pdw-text-muted)">' + esc(I18N.t('Photo limit reached')) + '</div>'
+      : '<input type="file" accept="image/*" capture="environment" id="pm-photo-cam" style="display:none">'
+        + '<input type="file" accept="image/*" id="pm-photo-gal" style="display:none">'
+        + '<div class="pm-photo-row">'
+          + '<div class="pm-photo-btn" onclick="document.getElementById(\'pm-photo-cam\').click()">📷 ' + esc(I18N.t('Take Photo')) + '</div>'
+          + '<div class="pm-photo-btn" onclick="document.getElementById(\'pm-photo-gal\').click()">🖼 ' + esc(I18N.t('Choose from Gallery')) + '</div>'
+        + '</div>';
     return '<div class="pm-field">'
-      + '<label>' + esc(I18N.t('Add Photo (optional)')) + '</label>'
-      + '<input type="file" accept="image/*" capture="environment" id="pm-photo-cam" style="display:none">'
-      + '<input type="file" accept="image/*" id="pm-photo-gal" style="display:none">'
-      + '<div class="pm-photo-row">'
-        + '<div class="pm-photo-btn" onclick="document.getElementById(\'pm-photo-cam\').click()">📷 ' + esc(I18N.t('Take Photo')) + '</div>'
-        + '<div class="pm-photo-btn" onclick="document.getElementById(\'pm-photo-gal\').click()">🖼 ' + esc(I18N.t('Choose from Gallery')) + '</div>'
-      + '</div>'
-      + thumbHtml
+      + '<label>' + esc(I18N.t(urls.length ? 'Add Another Photo (optional)' : 'Add Photo (optional)')) + '</label>'
+      + addRowHtml
+      + (thumbsHtml ? '<div class="pm-photo-row" style="flex-wrap:wrap">' + thumbsHtml + '</div>' : '')
       + '</div>';
   }
   // Shrinks a picked photo to a small JPEG data URL (max 640px on the
-  // long edge, quality 0.55 — comfortably under the sheet cell limit
-  // for a typical phone photo) before it's stored, then re-renders the
-  // step so the thumbnail/remove button appear.
+  // long edge, quality 0.55) and APPENDS it to _photoDataUrls, then
+  // re-renders the step so the new thumbnail/remove button appear.
+  // Refuses the add (with an alert, nothing lost) past CHKM_MAX_PHOTOS
+  // or if adding it would push the serialized cell past the safety
+  // margin under Sheets' real per-cell character limit.
   function handlePhotoFile_(file){
     if (!file) return;
+    var urls = _values['_photoDataUrls'] || (_values['_photoDataUrls'] = []);
+    if (urls.length >= CHKM_MAX_PHOTOS){
+      alert(I18N.t('Photo limit reached') + ' (' + CHKM_MAX_PHOTOS + ')');
+      return;
+    }
     var reader = new FileReader();
     reader.onload = function(e){
       var img = new Image();
@@ -2386,7 +2432,13 @@
         var canvas = document.createElement('canvas');
         canvas.width = w; canvas.height = h;
         canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-        _values['_photoDataUrl'] = canvas.toDataURL('image/jpeg', 0.55);
+        var dataUrl = canvas.toDataURL('image/jpeg', 0.55);
+        var candidate = urls.concat([dataUrl]);
+        if (photoArrayToCell_(candidate).length > CHKM_PHOTO_CELL_SAFETY_CHARS){
+          alert(I18N.t('That photo would push this record over the size Google Sheets allows per cell — remove one of the existing photos first, or use a smaller/lower-resolution photo.'));
+          return;
+        }
+        urls.push(dataUrl);
         renderStep();
       };
       img.src = e.target.result;
@@ -2813,7 +2865,7 @@
       // already do below, or a photo attached on a continue-mode stage
       // (Hot Work Execution/Post/Closure, LOTO Reinstatement) would be
       // silently dropped here.
-      if (_values['_photoDataUrl'] !== undefined) updateValues['Photo Evidence'] = _values['_photoDataUrl'];
+      if (_values['_photoDataUrls'] !== undefined) updateValues['Photo Evidence'] = photoArrayToCell_(_values['_photoDataUrls']);
       if (TYPE === 'loto_continue'){
         updateValues['Status'] = 'Closed';
         updateValues['Signatures'] = (_me || 'unknown') + ' — ' + new Date().toLocaleString();
@@ -2873,7 +2925,7 @@
       delete editValues['Record Status']; delete editValues[cfg.idCol];
       // Rev.118 — _photoDataUrl is the internal key the photo UI reads
       // and writes; the real sheet column is 'Photo Evidence'.
-      if (editValues['_photoDataUrl'] !== undefined){ editValues['Photo Evidence'] = editValues['_photoDataUrl']; delete editValues['_photoDataUrl']; }
+      if (editValues['_photoDataUrls'] !== undefined){ editValues['Photo Evidence'] = photoArrayToCell_(editValues['_photoDataUrls']); delete editValues['_photoDataUrls']; }
       var editId = _editRecordId;
       postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: editId}, editValues).then(function(res){
         if (res && res.status === 'error'){
@@ -2910,7 +2962,7 @@
     var values = {};
     Object.keys(_values).forEach(function(k){ values[k] = _values[k]; });
     // Rev.118 — same remap as the edit path above.
-    if (values['_photoDataUrl'] !== undefined){ values['Photo Evidence'] = values['_photoDataUrl']; delete values['_photoDataUrl']; }
+    if (values['_photoDataUrls'] !== undefined){ values['Photo Evidence'] = photoArrayToCell_(values['_photoDataUrls']); delete values['_photoDataUrls']; }
     values[cfg.idCol] = newId;
     if (PERMIT_ID) values[cfg.permitField] = PERMIT_ID;
     if (LOTO_ID_PARAM && TYPE === 'cs') values['LOTO Reference'] = LOTO_ID_PARAM;
@@ -3028,7 +3080,7 @@
       _screen = 'form';
       renderStep();
     },
-    removePhoto: function(){ delete _values['_photoDataUrl']; renderStep(); },
+    removePhoto: function(i){ if (_values['_photoDataUrls']) _values['_photoDataUrls'].splice(i, 1); renderStep(); },
     // Rev.123 — opens a fresh blank form for the SAME permit (PERMIT_ID
     // is already set from this session's own bootstrap — see the
     // PERMIT_ID branch near the top), leaving the old failed record
@@ -3133,7 +3185,7 @@
           // Evidence -> _photoDataUrl step, so a photo already attached
           // on an earlier stage shows its thumbnail here too, now that
           // every type (continue-mode included) can have one.
-          if (_values['Photo Evidence']) _values['_photoDataUrl'] = _values['Photo Evidence'];
+          _values['_photoDataUrls'] = photoEvidenceToArray_(_values['Photo Evidence']);
           // Rev.112 — LOTO Reinstatement: stamp the close-out time
           // automatically, same as loto-register.html's own Continue
           // modal, rather than asking the person to type it.
