@@ -55,14 +55,6 @@
     font-size:13px; font-weight:700; text-align:center; cursor:pointer; font-family:inherit; text-decoration:none}
   .pm-act-main{background:var(--pdw-gold); color:#15223f}
   .pm-act-view{background:var(--pdw-bg3); color:var(--pdw-gold-lt); border:1px solid var(--pdw-border-gold)}
-  /* Rev.124 (Issam, voice, 2026-12-18) — a permit past its 24-hour
-     limit since going Active: every normal action is locked, only
-     Redo PTW remains, and only for an authorized issuer. */
-  .pm-act-redo{background:var(--pdw-red); color:#fff}
-  .pm-act-disabled{display:block; width:100%; margin-top:10px; padding:10px; border-radius:8px;
-    text-align:center; font-size:12px; font-weight:600; background:rgba(255,255,255,.06);
-    color:var(--pdw-text-muted); border:1px solid var(--pdw-border); cursor:not-allowed}
-  .pm-card-expired{border-color:var(--pdw-red)}
   .pm-pack-link{display:block; width:100%; margin-top:8px; padding:9px; border-radius:8px; text-align:center;
     font-size:12.5px; font-weight:700; text-decoration:none; background:var(--pdw-bg3); color:var(--pdw-gold-lt);
     border:1px solid var(--pdw-border-gold)}
@@ -126,6 +118,13 @@
   .pm-chip-done{background:rgba(79,203,158,.16); color:var(--pdw-grn); border:1px solid rgba(79,203,158,.4)}
   .pm-chip-todo{background:rgba(232,179,57,.16); color:var(--pdw-amb); border:1px solid rgba(232,179,57,.4)}
   .pm-chip-locked{background:rgba(255,255,255,.06); color:var(--pdw-text-dim); border:1px solid var(--pdw-border); cursor:not-allowed}
+  /* Rev.127 (Issam, voice, 2026-12-05) — confirmed-live gap: a
+     checklist already saved with a failed result (Reject Crane, a
+     Hot Work/LOTO/Confined Space "No", etc.) looked IDENTICAL on this
+     card to one nobody had started yet (both rendered "+ Label" in
+     the same amber pm-chip-todo). This gives "failed" its own clearly
+     distinct, more alarming red. */
+  .pm-chip-failed{background:rgba(240,104,92,.16); color:var(--pdw-red); border:1px solid rgba(240,104,92,.55); font-weight:800}
   /* Rev.100 (Issam, voice, 2026-11-23) — a visibly different colour
      from both done (green) and todo (amber): this permit is Active,
      and Hot Work's Execution/Post/Closure or LOTO's Reinstatement is
@@ -205,6 +204,55 @@
   // live in Drive via two small backend additions (uploadPtwAttachmentFile
   // / getPtwAttachmentFile) since a sheet cell can't hold a real PDF.
   var _attachments = null;
+  // Rev.119 (Issam, voice, 2026-12-04) — Task 35's second half: "the
+  // permit just shows the count of our actions". The Action Register
+  // ('capa' tab) has no Permit ID column of its own — every escalation
+  // is tied to the SOURCE checklist record it came from (e.g. 'Source
+  // Harness Inspection ID'), per the real capa-wizard.js hand-off
+  // contract (Rev.18–23). So counting a permit's open actions means:
+  // find this permit's own linked record in each of the 9 PTW
+  // checklist tabs (same findLinkedRow_ lookup every readiness check
+  // above already uses), then count capa rows whose matching Source-
+  // <Type> ID column names one of those record IDs and whose Status
+  // isn't Closed. Mirrors ptw-register.html's own
+  // ACTION_LINK_MAP_/countOpenActionsForPermit_ exactly — keep both in
+  // step if a new checklist type is ever added.
+  var _capa = null;
+  var ACTION_LINK_MAP_ = {
+    cs:       { data: function(){ return _cs; },      permitCol:'PTW Number',    ownCol:'Entry ID',      srcCol:'Source Confined Space Entry ID' },
+    loto:     { data: function(){ return _loto; },    permitCol:'PTW Number',    ownCol:'LOTO ID',       srcCol:'Source LOTO Job ID' },
+    crane:    { data: function(){ return _crane; },   permitCol:'PTW Number',    ownCol:'Inspection ID', srcCol:'Source Crane Inspection ID' },
+    hotwork:  { data: function(){ return _hw; },      permitCol:'PTW Number',    ownCol:'Record ID',     srcCol:'Source Hot Work ID' },
+    scaffold: { data: function(){ return _scaffold; },permitCol:'Permit Number', ownCol:'Inspection ID', srcCol:'Source Scaffold Inspection ID' },
+    harness:  { data: function(){ return _harness; }, permitCol:'PTW Number',    ownCol:'Inspection ID', srcCol:'Source Harness Inspection ID' },
+    painting: { data: function(){ return _paint; },   permitCol:'PTW Number',    ownCol:'Checklist ID',  srcCol:'Source Painting Checklist ID' },
+    civilwork:{ data: function(){ return _civil; },   permitCol:'PTW Number',    ownCol:'Checklist ID',  srcCol:'Source Civil Work Checklist ID' },
+    pipeline: { data: function(){ return _pipe; },    permitCol:'PTW Number',    ownCol:'Checklist ID',  srcCol:'Source Pipeline Checklist ID' }
+  };
+  function openActionsCountForPermit_(rec){
+    var capa = _capa;
+    if (!capa || !capa.headers || !capa.rows) return 0;
+    var permitId = rec['Permit ID'];
+    var statusIdx = colIdx(capa.headers, 'Status');
+    var ids = [];
+    Object.keys(ACTION_LINK_MAP_).forEach(function(key){
+      var m = ACTION_LINK_MAP_[key];
+      var found = findLinkedRow_(m.data(), permitId, m.permitCol, m.ownCol);
+      if (found && found.id) ids.push({ srcCol: m.srcCol, id: found.id });
+    });
+    if (!ids.length) return 0;
+    var count = 0;
+    capa.rows.forEach(function(row){
+      var status = statusIdx>=0 ? String(row[statusIdx]||'').trim().toLowerCase() : '';
+      if (status === 'closed') return;
+      var matched = ids.some(function(entry){
+        var idx = colIdx(capa.headers, entry.srcCol);
+        return idx>=0 && String(row[idx]||'').trim() === entry.id;
+      });
+      if (matched) count++;
+    });
+    return count;
+  }
   function permitNeedsConfinedSpace(rec){ return /confined/i.test(String(rec['Work Involved']||'')); }
   function permitNeedsLoto(rec){
     if (String(rec['Service Isolation']||'').trim()) return true;
@@ -275,13 +323,13 @@
       fetchTab('hotwork_checklist'), fetchTab('electrical_checklist'), fetchTab('loto_register'), fetchTab('cs_entry'),
       fetchTab('crane_checklist'), fetchTab('scaffold_inspection'), fetchTab('harness_fall_protection'),
       fetchTab('painting_checklist'), fetchTab('civil_work_checklist'), fetchTab('pipeline_checklist'),
-      fetchTab('ptw_attachments')
+      fetchTab('ptw_attachments'), fetchTab('capa')
     ]).then(function(r){
       _reg = r[0]; _issuers = r[1]; _users = r[2];
       _hw = r[3]; _elec = r[4]; _loto = r[5]; _cs = r[6];
       _crane = r[7]; _scaffold = r[8]; _harness = r[9];
       _paint = r[10]; _civil = r[11]; _pipe = r[12];
-      _attachments = r[13];
+      _attachments = r[13]; _capa = r[14];
       // Rev.96 (Issam, voice, 2026-11-23) — the super admin account
       // counts as an authorized issuer as an exception, even when it
       // isn't itself listed on the ptw_authorized_issuers roster, so
@@ -383,6 +431,17 @@
   // attachments.
   function openAttachmentsModal_(permitId){
     var root = document.getElementById('pm-modal-root');
+    // Rev.115 (Issam, voice, 2026-12-03) — closed-permit lockdown:
+    // once a permit is Closed, Attachments becomes view-only for
+    // everyone except a Superadmin, who can still correct/add the
+    // record's annexes. Viewing and opening existing attachments is
+    // always allowed, Closed or not — only the ability to add a new
+    // one or remove an existing one is gated here.
+    var idIdx = _reg && _reg.headers ? colIdx(_reg.headers, REG_ID) : -1;
+    var permRow = (idIdx >= 0 && _reg.rows) ? _reg.rows.find(function(r){ return String(r[idIdx]) === String(permitId); }) : null;
+    var permRec = permRow ? recFromRow(_reg.headers, permRow) : null;
+    var isClosed = permRec && String(permRec['Status']||'').trim().toLowerCase() === 'closed';
+    var canModify = !isClosed || _amSuperAdmin;
     function draw(){
       var list = attachmentsForPermit_(permitId);
       var rowsHtml = list.length ? list.map(function(a){
@@ -390,16 +449,19 @@
           + '<div style="flex:1;min-width:0"><div style="font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(a['File Name']) + '</div>'
           + '<div style="font-size:10.5px;color:var(--pdw-text-muted)">' + esc(a['Uploaded Date']) + ' · ' + esc(a['Uploaded By']) + '</div></div>'
           + '<a href="' + esc(a['View URL']) + '" target="_blank" class="pm-mini-btn">View</a>'
-          + '<button type="button" class="pm-mini-btn pm-attach-remove" data-id="' + esc(a['Record ID']) + '" style="background:var(--pdw-red,#c0392b);color:#fff">✕</button>'
+          + (canModify ? '<button type="button" class="pm-mini-btn pm-attach-remove" data-id="' + esc(a['Record ID']) + '" style="background:var(--pdw-red,#c0392b);color:#fff">✕</button>' : '')
           + '</div>';
       }).join('') : '<div style="font-size:12px;color:var(--pdw-text-muted);padding:8px 0">No documents attached yet.</div>';
+      var closedNote = (isClosed && !canModify) ? '<div style="font-size:11px;color:var(--pdw-text-muted);margin-top:8px">This permit is Closed — attachments are view-only. Ask a Superadmin to add or remove one.</div>' : '';
       root.innerHTML = '<div class="pm-modal-bg"><div class="pm-modal">'
         + '<h3>Attachments — ' + esc(permitId) + '</h3>'
         + '<div class="pm-modal-sub">Method statement, risk assessment, JSA, etc. — PDF only, enclosed in the Permit Pack as annexes.</div>'
         + rowsHtml
-        + '<label class="pm-mini-btn pm-mini-primary" for="pm-attach-file" style="display:inline-block;margin-top:10px">📎 Add PDF'
-          + '<input type="file" id="pm-attach-file" accept="application/pdf" style="display:none"></label>'
-        + ' <span id="pm-attach-status" style="font-size:11px"></span>'
+        + (canModify
+            ? '<label class="pm-mini-btn pm-mini-primary" for="pm-attach-file" style="display:inline-block;margin-top:10px">📎 Add PDF'
+              + '<input type="file" id="pm-attach-file" accept="application/pdf" style="display:none"></label>'
+              + ' <span id="pm-attach-status" style="font-size:11px"></span>'
+            : closedNote)
         + '<div class="pm-modal-nav"><button type="button" class="pm-modal-cancel" id="pm-attach-close" style="flex:1">Close</button></div>'
         + '</div></div>';
       document.getElementById('pm-attach-close').onclick = function(){ root.innerHTML = ''; };
@@ -448,6 +510,22 @@
     var status = fieldVal_(found, 'Status').toLowerCase();
     if (status !== 'open' && status !== 'closed') return false;
     return LOTO_PRE_TASK_CHECKS.every(function(f){ return fieldVal_(found, f).toLowerCase() === 'yes'; });
+  }
+  // Point (Issam, voice, 2026-12-20) — ptw-register.html's own
+  // isPermitExpired_ comment claims this mirrors it "exactly," but it
+  // never actually existed here until now — confirmed missing, not
+  // just unused. Copied verbatim from ptw-register.html (same field,
+  // same 24-hour threshold, same Active-only gating): a permit can
+  // only be expired once it's actually Active, counted from 'Safety
+  // Officer Approval Date' (already written the moment Status flips
+  // to Active — no new column needed), never before.
+  function isPermitExpired_(rec){
+    if (String(rec['Status']||'').trim().toLowerCase() !== 'active') return false;
+    var raw = rec['Safety Officer Approval Date'];
+    if (!raw) return false;
+    var t = new Date(raw).getTime();
+    if (isNaN(t)) return false;
+    return (Date.now() - t) / 3600000 > 24;
   }
   // Rev.98 — mirrors ptw-register.html's own getChecklistNeeds /
   // checklistWaitingNames_ exactly (same "release" gate that already
@@ -558,9 +636,27 @@
   // checklist-mobile.html, never duplicate its logic; a Confined Space
   // chip is shown disabled, matching the desktop lock, when this
   // permit also needs a LOTO job and that job isn't ready yet.
+  // Point (Issam, voice, 2026-12-20) — module-scoped so chip_() (a
+  // sibling function, not a nested one) can read it for the current
+  // permit without every one of its ~11 call sites below having to
+  // pass it through individually. Set fresh at the start of every
+  // checklistChipsHtml(rec) call, read-only everywhere else.
+  var _chipsExpired = false;
   function checklistChipsHtml(rec){
     var permitId = rec['Permit ID'];
     var chips = [];
+    // Point (Issam, voice, 2026-12-20) — "if it's not yet done, and
+    // once the PTW is expired, the slip it shows that it's just only
+    // this checklist is expired": a not-yet-ready checklist chip on an
+    // expired permit no longer links into checklist-mobile.html at
+    // all (there's nothing to do there — the real next step is Redo
+    // PTW on the permit itself, not a sub-checklist redo). An already-
+    // done chip stays a normal link, since viewing a finished slip is
+    // still fine.
+    _chipsExpired = isPermitExpired_(rec);
+    var expiredBannerHtml = _chipsExpired
+      ? '<div class="pm-chip" style="background:#F0685C;color:#fff;cursor:default">⛔ Expired — Redo PTW first</div>'
+      : '';
     if (permitNeedsHotWork(rec)){
       var f = findLinkedRow_(_hw, permitId, 'PTW Number', 'Record ID');
       // Rev.100 — once the permit is Active and Pre Hot Work is
@@ -570,9 +666,19 @@
       // colour rather than reading as just another todo item.
       var hwClosed = f && fieldVal_(f,'Closure Result') === 'Cleared';
       if (String(rec['Status']||'').trim() === 'Active' && f && !hwClosed){
-        chips.push('<a class="pm-chip pm-chip-continue" href="checklist-mobile.html?type=hotwork_continue&permitId=' + encodeURIComponent(permitId) + '&recordId=' + encodeURIComponent(f.id) + '" target="_blank">▶ Continue Hot Work</a>');
+        chips.push(_chipsExpired
+          ? '<span class="pm-chip pm-chip-locked" title="This permit has expired — redo the PTW first">⛔ Hot Work — Expired</span>'
+          : '<a class="pm-chip pm-chip-continue" href="checklist-mobile.html?type=hotwork_continue&permitId=' + encodeURIComponent(permitId) + '&recordId=' + encodeURIComponent(f.id) + '" target="_blank">▶ Continue Hot Work</a>');
       } else {
-        chips.push(chip_('Hot Work', f, 'hotwork', permitId));
+        // Rev.127 — this used to default to done=!!f (any saved
+        // record counted as done), which was correct back when a "No"
+        // on Pre Hot Work couldn't be saved at all. Rev.124 changed
+        // that (a "No" now saves and offers Escalate), so this chip
+        // needs the SAME Pre Hot Work readiness check
+        // checklistWaitingNames_mobile_ above already uses, or a
+        // failed Pre Hot Work record would still show green here.
+        var hwReady = f && HOT_WORK_PRE_ITEMS.every(function(h){ var v = fieldVal_(f,h); return v==='Yes'||v==='N/A'; });
+        chips.push(chip_('Hot Work', f, 'hotwork', permitId, hwReady));
       }
     }
     if (permitNeedsElectrical(rec)){
@@ -590,7 +696,9 @@
       // actually Closed, so this gets its own colour too.
       var lotoClosed = lotoFound && fieldVal_(lotoFound,'Status') === 'Closed';
       if (String(rec['Status']||'').trim() === 'Active' && lReady && !lotoClosed){
-        chips.push('<a class="pm-chip pm-chip-continue" href="checklist-mobile.html?type=loto_continue&permitId=' + encodeURIComponent(permitId) + '&lotoId=' + encodeURIComponent(lotoFound.id) + '" target="_blank">▶ Continue LOTO Reinstatement</a>');
+        chips.push(_chipsExpired
+          ? '<span class="pm-chip pm-chip-locked" title="This permit has expired — redo the PTW first">⛔ LOTO Reinstatement — Expired</span>'
+          : '<a class="pm-chip pm-chip-continue" href="checklist-mobile.html?type=loto_continue&permitId=' + encodeURIComponent(permitId) + '&lotoId=' + encodeURIComponent(lotoFound.id) + '" target="_blank">▶ Continue LOTO Reinstatement</a>');
       } else {
         chips.push(chip_('LOTO', lotoFound, 'loto', permitId, lReady));
       }
@@ -603,7 +711,12 @@
       } else {
         var extra = (lotoFound && lotoFound.id) ? '&lotoId=' + encodeURIComponent(lotoFound.id) : '';
         var f3 = findLinkedRow_(_cs, permitId, 'PTW Number');
-        chips.push(chip_('Confined Space', f3, 'cs', permitId, null, extra));
+        // Rev.127 — same fix as Hot Work above: was passing `null`
+        // (done=!!f3, any saved record counted as ready), which missed
+        // a failed "All Safe to Enter" = No. Matches
+        // checklistWaitingNames_mobile_'s own Confined Space check.
+        var csReady = f3 && fieldVal_(f3,'All Safe to Enter (Y/N)') === 'Yes';
+        chips.push(chip_('Confined Space', f3, 'cs', permitId, csReady, extra));
       }
     }
     if (permitNeedsCrane(rec)){
@@ -630,12 +743,29 @@
       var fPl = findLinkedRow_(_pipe, permitId, 'PTW Number');
       chips.push(chip_('Pipeline', fPl, 'pipeline', permitId, fPl && fieldVal_(fPl,'Result')==='Cleared'));
     }
-    return chips.length ? '<div class="pm-chip-row">' + chips.join('') + '</div>' : '';
+    return chips.length ? '<div class="pm-chip-row">' + expiredBannerHtml + chips.join('') + '</div>' : '';
   }
+  // Rev.127 (Issam, voice, 2026-12-05) — a record that EXISTS but
+  // isn't ready is now its own "Failed" state, distinct from "not
+  // started yet" (no record at all). Every create-mode checklist
+  // requires every one of its own fields to be filled before it can
+  // save at all (missingFieldsInStep), so a saved record always means
+  // the whole form was actually answered — `found` with `ready` false
+  // is therefore a genuine failed result, never a half-filled draft.
   function chip_(label, found, type, permitId, readyOverride, extraQS){
-    var done = readyOverride !== undefined && readyOverride !== null ? readyOverride : !!found;
-    var cls = done ? 'pm-chip-done' : 'pm-chip-todo';
-    var text = done ? ('✓ ' + label) : ('+ ' + label);
+    var ready = readyOverride !== undefined && readyOverride !== null ? readyOverride : !!found;
+    var cls, text;
+    if (ready){ cls = 'pm-chip-done'; text = '✓ ' + label; }
+    else if (found){ cls = 'pm-chip-failed'; text = '✗ Failed: ' + label; }
+    else { cls = 'pm-chip-todo'; text = '+ ' + label; }
+    // Point (Issam, voice, 2026-12-20) — a not-yet-ready chip (todo or
+    // failed) on an expired permit no longer links anywhere; a done
+    // chip still does, since its slip is just history and fine to
+    // view. _chipsExpired is set once per checklistChipsHtml(rec) call,
+    // just above.
+    if (!ready && _chipsExpired){
+      return '<span class="pm-chip pm-chip-locked" title="This permit has expired — redo the PTW first">⛔ ' + esc(label) + ' — Expired</span>';
+    }
     return '<a class="pm-chip ' + cls + '" href="checklist-mobile.html?type=' + type + '&permitId=' + encodeURIComponent(permitId) + (extraQS||'') + '" target="_blank">' + esc(text) + '</a>';
   }
 
@@ -977,7 +1107,7 @@
     // Renamed to match exactly — same fields either page writes.
     openSimpleApprovalModal_(permitId, 'Close Permit — ' + permitId,
       'Every linked checklist is finished. This sends the permit to ' + esc(rec['Permit Receiver - Name']||'the Receiver') + ' for their closing signature, then to a Safety Officer for final closure approval.',
-      'Start Closing', { 'Status':'Awaiting Closing Signature', 'Closing Initiated By': (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser && IMS_AUTH.getUser().displayName) || _me || 'unknown', 'Closing Initiated Date': new Date().toLocaleString() });
+      'Start Closing', { 'Status':'Awaiting Closing Signature', 'Closing Initiated By': _me || 'unknown', 'Closing Initiated Date': new Date().toLocaleString() });
   }
   // 5b. Receiver's closing signature — the checklist gate and the
   // issuer's own authority were both already confirmed at the Close
@@ -1111,28 +1241,6 @@
     'Awaiting Controller': ['pm-b-blue','Awaiting Controller'],
     'Awaiting Controller Closure': ['pm-b-blue','Awaiting Controller Closure']
   };
-  // Rev.124 (Issam, voice, 2026-12-18) — "the age of the PTW will not
-  // overpass the 1 day, otherwise the concerned person should redo
-  // again the permit." Confirmed same day: the clock starts once the
-  // permit becomes Active (the Safety Officer's final approval at the
-  // START of the permit), not at issuance and not at the Receiver's
-  // signature — so a permit still waiting on signatures never expires
-  // this way; only an Active one can. 'Safety Officer Approval Date'
-  // is the exact timestamp already written the moment Status flips to
-  // Active (see the 'Status':'Active' save above), so it doubles as
-  // the Active-since clock with no new column needed.
-  function permitAgeHours_(rec){
-    var raw = rec['Safety Officer Approval Date'];
-    if (!raw) return null;
-    var t = new Date(raw).getTime();
-    if (isNaN(t)) return null;
-    return (Date.now() - t) / 3600000;
-  }
-  function isPermitExpired_(rec){
-    if (String(rec['Status']||'').trim() !== 'Active') return false;
-    var age = permitAgeHours_(rec);
-    return age !== null && age > 24;
-  }
   function badgeHtml(status, permitId){
     var b = STATUS_BADGE[status] || ['pm-b-grey', status || '—'];
     // Rev.98 — a tappable button instead of a plain span only when
@@ -1239,6 +1347,20 @@
     if (status === 'Waiting') return 'Open Checklist';
     return 'Open Permit';
   }
+  // Point (Issam, voice, 2026-12-20) — "add when the permit of work
+  // was start to be active... the timer will be started" — shows the
+  // existing 'Safety Officer Approval Date' (the same field
+  // isPermitExpired_ already counts 24 hours from) as plain text on
+  // every Active card, so the clock's start is visible, not just
+  // implied. Nothing before Active — there's no clock running yet.
+  function activeSinceHtml_(rec){
+    if (String(rec['Status']||'').trim().toLowerCase() !== 'active') return '';
+    var raw = rec['Safety Officer Approval Date'];
+    if (!raw) return '';
+    return '<br>' + (isPermitExpired_(rec)
+      ? '<span style="color:#F0685C;font-weight:800">⛔ Expired — active since ' + esc(displayDate_(raw)) + ', more than 24 hours ago</span>'
+      : 'Active since ' + esc(displayDate_(raw)));
+  }
   function cardHtml(rec){
     var id = esc(rec['Permit ID']);
     var role = myRoleOnPermit_(rec);
@@ -1246,11 +1368,7 @@
     var permitUrl = 'ptw-register.html?permitId=' + encodeURIComponent(rec['Permit ID']);
     var isNew = _justCreatedId && rec['Permit ID'] === _justCreatedId;
     var cardId = isNew ? ' id="pm-just-created"' : '';
-    // Rev.124 — checked before approvalStage_ so an expired permit
-    // never offers its old next-step action (e.g. "Close Permit")
-    // any more; Redo PTW replaces it below instead.
-    var expired = isPermitExpired_(rec);
-    var stage = expired ? null : approvalStage_(rec, role);
+    var stage = approvalStage_(rec, role);
     // Rev.99 (Issam, voice, 2026-11-23) — a View Only card is exactly
     // that: there is nothing the person can change on it, so the big
     // action button (which used to say "View Permit" and open the
@@ -1266,52 +1384,42 @@
     // still linking out to the classic desktop register underneath —
     // that gap was exactly what left "Close Permit" with nowhere
     // mobile-native to go.
-    // Rev.124 (Issam, voice, 2026-12-18) — once expired, EVERY normal
-    // action is replaced by one single button: Redo PTW. Open to an
-    // authorized issuer only (_amAuthorizedIssuer already covers the
-    // roster + super admin, same gate used everywhere else for
-    // issuer-only actions) — anyone else sees it, disabled, so it's
-    // clear what has to happen and who has to do it.
-    var actionHtml;
-    if (expired){
-      actionHtml = _amAuthorizedIssuer
-        ? '<button type="button" class="pm-card-action pm-act-redo" onclick="event.stopPropagation(); PM.redoPermit(\'' + esc(rec['Permit ID']) + '\')">↻ Redo PTW</button>'
-        : '<span class="pm-card-action pm-act-disabled">↻ Redo PTW — authorized issuer only</span>';
-    } else {
-      actionHtml = mine
-        ? (stage
-            ? '<button type="button" class="pm-card-action pm-act-main" onclick="PM.openApproval(\'' + esc(rec['Permit ID']) + '\')">' + esc(actionLabel(rec, role)) + '</button>'
-            : '<a class="pm-card-action pm-act-main" href="' + permitUrl + '" target="_blank">' + esc(actionLabel(rec, role)) + '</a>')
-        : '';
-    }
-    // The status badge itself: a plain, non-interactive "Expired —
-    // Redo Required" red badge replaces the normal (Active, tappable
-    // for the issuer) badge once expired.
-    var badgeOut = expired
-      ? '<span class="pm-badge pm-b-red" title="Past the 24-hour limit since it became Active">Expired — Redo Required</span>'
-      : badgeHtml(rec['Status'], stage ? rec['Permit ID'] : null);
-    return '<div' + cardId + ' class="pm-card' + (mine ? ' pm-card-mine' : ' pm-card-viewonly') + (isNew ? ' pm-card-justcreated' : '') + (expired ? ' pm-card-expired' : '') + '" onclick="PM.cardTap(event,\'' + esc(permitUrl) + '\')">'
+    // Rev.115 (Issam, voice, 2026-12-03) — closed-permit lockdown:
+    // "Open Permit" is disabled for everyone once a permit is Closed,
+    // except a Superadmin, who gets it still (and the Reopen action
+    // lives inside the classic page's own Edit view once they're in).
+    // Permit Pack below stays active for everyone regardless.
+    var isClosedCard = String(rec['Status']||'').trim().toLowerCase() === 'closed';
+    // Rev.119 (Issam, voice, 2026-12-04) — Task 35's permit-side count
+    // of open actions raised off this permit's own checklists.
+    var openActions = openActionsCountForPermit_(rec);
+    var openActionsHtml = openActions > 0
+      ? '<span class="pm-badge pm-b-red" style="margin-left:6px">⚡ ' + openActions + ' Open Action' + (openActions > 1 ? 's' : '') + '</span>'
+      : '';
+    var actionHtml = (mine && (!isClosedCard || _amSuperAdmin))
+      ? (stage
+          ? '<button type="button" class="pm-card-action pm-act-main" onclick="PM.openApproval(\'' + esc(rec['Permit ID']) + '\')">' + esc(actionLabel(rec, role)) + '</button>'
+          : '<a class="pm-card-action pm-act-main" href="' + permitUrl + '" target="_blank">' + esc(actionLabel(rec, role)) + '</a>')
+      : '';
+    return '<div' + cardId + ' class="pm-card' + (mine ? ' pm-card-mine' : ' pm-card-viewonly') + (isNew ? ' pm-card-justcreated' : '') + '" onclick="PM.cardTap(event,\'' + esc(permitUrl) + '\')">'
       + (isNew ? '<div class="pm-new-badge">✓ Just created</div>' : '')
       + '<div class="pm-card-top"><span class="pm-card-id">' + id + '</span>'
         + (mine ? '' : '<span class="pm-badge pm-b-grey" style="margin-right:6px">View Only</span>')
-        + badgeOut + '</div>'
+        + badgeHtml(rec['Status'], stage ? rec['Permit ID'] : null) + openActionsHtml + '</div>'
       + '<div class="pm-card-meta">'
         + '<b>' + esc(rec['Area']||'—') + '</b>' + (rec['Location'] ? ' · ' + esc(rec['Location']) : '') + (rec['Date'] ? ' · ' + esc(displayDate_(rec['Date'])) : '') + '<br>'
         + esc(rec['Work Involved']||'—') + '<br>'
         + 'Issuer: ' + esc(displayNameFromField(rec['Permit Issuer - Name'])||'—') + ' · Receiver: ' + esc(rec['Permit Receiver - Name']||'—')
+        + activeSinceHtml_(rec)
       + '</div>'
       + actionHtml
       // Rev.96 (Issam, voice, 2026-11-23) — every card gets a Permit
       // Pack link, View Only included; it's the exact same read-only
       // pack the desktop register already builds (deep link &pack=1,
       // same one the approval emails use), not a separate mobile page.
-      // Rev.124 — kept available even on an expired permit: these are
-      // read-only history views, not a workflow action, so "every
-      // button disabled except Redo PTW" is read as every ACTION
-      // button; Permit Pack / Attachments still open normally.
       + '<a class="pm-pack-link" href="' + permitUrl + '&pack=1" target="_blank">📦 Permit Pack</a>'
       + '<button type="button" class="pm-pack-link" onclick="PM.openAttachments(\'' + esc(rec['Permit ID']) + '\')" style="background:none;border:none;cursor:pointer">📎 Attachments</button>'
-      + (expired ? '<div class="pm-chip-row"><span class="pm-chip pm-chip-locked">🔒 Checklists locked — redo the permit to continue</span></div>' : checklistChipsHtml(rec))
+      + checklistChipsHtml(rec)
       + '</div>';
   }
 
@@ -1455,7 +1563,15 @@
     // Rev.93 — one ticked-labels array and one "Others:" detail string
     // per checkbox-group field, keyed by the exact sheet column name
     // so createPermit() can join and write them straight through.
-    cb: { 'Equipment & Tools':[], 'Potential Hazards':[], 'Safety Precautions':[], 'PPE Required':[], 'Service Isolation':[] },
+    // Rev.117 (Issam, voice, 2026-12-03) — Work Involved joins the
+    // other five checkbox-group fields here: a permit can tick more
+    // than one job family (e.g. hot work done at height), mirroring
+    // the desktop register's own Rev.26 fix, which mobile's create
+    // flow hadn't picked up yet. Still one semicolon-joined string on
+    // the 'Work Involved' sheet column, so permitNeeds*() everywhere
+    // (already regex-substring-matched) and the Permit Pack both keep
+    // working unchanged.
+    cb: { 'Work Involved':[], 'Equipment & Tools':[], 'Potential Hazards':[], 'Safety Precautions':[], 'PPE Required':[], 'Service Isolation':[] },
     cbOther: { 'Equipment & Tools':'', 'Potential Hazards':'', 'Safety Precautions':'', 'PPE Required':'' }
   };
   // Rev.93 — one multi-select chip grid per checkbox-group field.
@@ -1684,16 +1800,15 @@
       + buildDatalist_('pm-dl-area', 'Area')
       + '<div class="pm-field"><label>Location</label><input id="pm-f-location" list="pm-dl-location" value="' + esc(_new.location) + '" placeholder="e.g. Batch House, Switchgear Room"></div>'
       + buildDatalist_('pm-dl-location', 'Location')
-      + '<div class="pm-field"><label>Work Involved <span style="color:var(--pdw-red)">*</span></label><select id="pm-f-work" onchange="PM.onWorkInvolvedChange(this.value)">'
-        + '<option value="">— select —</option>'
-        + PTW_WORK_TYPES.map(function(w){ return '<option value="'+esc(w)+'"'+(w===_new.workInvolved?' selected':'')+'>'+esc(w)+'</option>'; }).join('')
-      + '</select></div>'
+      + '<div class="pm-field"><label>Work Involved <span style="color:var(--pdw-red)">*</span></label>' + cbChipsHtml_('Work Involved', PTW_WORK_TYPES) + '</div>'
       // Rev.92 (Issam, voice, 2026-11-22) — only shown for Working at
       // height, same as the desktop register's own field: it decides
       // whether the Crane Inspection or the Scaffold Inspection chip
       // is required (Harness applies to height work either way, so
-      // isn't affected by this choice).
-      + '<div class="pm-field" id="pm-f-ham-wrap" style="display:' + (_new.workInvolved === 'Working at height' ? 'block' : 'none') + '">'
+      // isn't affected by this choice). Rev.117 — Work Involved can now
+      // have several ticks, so this checks whether 'Working at height'
+      // is ONE of them, not the field's single value.
+      + '<div class="pm-field" id="pm-f-ham-wrap" style="display:' + (_new.cb['Work Involved'].indexOf('Working at height') > -1 ? 'block' : 'none') + '">'
         + '<label>Height Access Method <span style="color:var(--pdw-red)">*</span></label>'
         + '<select id="pm-f-ham">'
           + ['', 'Crane', 'Scaffolding'].map(function(o){ return '<option value="'+o+'"'+(o===_new.heightAccessMethod?' selected':'')+'>'+(o||'— select —')+'</option>'; }).join('')
@@ -1888,96 +2003,6 @@
       else if (stage === 'safetyOfficerCloseApprove') openSafetyOfficerCloseApproveModal_(permitId, rec);
     },
     openAttachments: function(permitId){ openAttachmentsModal_(permitId); },
-    // Rev.124 (Issam, voice, 2026-12-18) — "once it's expired... all
-    // the buttons will be unavailable, but just only one button to say
-    // redo the PTW... a record of a PTW will be created with the
-    // migration of the basic information that existing on the PTW...
-    // the checklist should be done again." And on the two follow-ups:
-    // signatures are redone, not copied, and only an authorized issuer
-    // may do this (same roster as _amAuthorizedIssuer everywhere else).
-    // So: carry over the descriptive/basic fields only — never Status,
-    // never any signature, approval date/name, Toolbox Talk, or
-    // checklist link — and restart the new permit at the very first
-    // stage, exactly like a brand-new permit. The old permit is marked
-    // Renewed and stays on file as history, cross-linked both ways with
-    // the new permit's ID — the exact same mechanism ptw-register.html's
-    // own pre-existing "Renew Permit" feature (Rev.73) already uses in
-    // production for its own, separate, optional renewal; this just
-    // forces the same outcome once the 24-hour limit has passed, and
-    // restricts it to an authorized issuer. ptw-register.html itself
-    // gained the equivalent forced lock + gate the same day (see its
-    // renderPtwApprovalBlock / isPermitExpired_ / renewPermitFlow).
-    redoPermit: function(permitId){
-      var rec = regRecords().find(function(r){ return String(r['Permit ID']) === String(permitId); });
-      if (!rec) return;
-      if (!isPermitExpired_(rec)){ alert('This permit has not passed its 24-hour limit yet.'); return; }
-      if (!_amAuthorizedIssuer){ alert('Only an authorized issuer can redo this permit.'); return; }
-      if (!confirm('PTW ' + permitId + ' has passed its 24-hour limit and must be redone.\n\nA new permit will be created with the same basic details (area, work, hazards, PPE, issuer, receiver, manager, safety officer). All signatures and checklists must be completed again from the start. Continue?')) return;
-      fetchTab(REG_TAB).then(function(freshReg){
-        _reg = freshReg;
-        var id = nextSequentialId();
-        var now = new Date();
-        var validTo = new Date(now.getTime() + 12*60*60*1000);
-        var values = {
-          'Permit ID': id,
-          'Date': now.toISOString().slice(0,10),
-          'Permit Created At': now.toLocaleString(),
-          'Area': rec['Area'],
-          'Location': rec['Location'],
-          'Work Involved': rec['Work Involved'],
-          'Height Access Method': rec['Height Access Method'],
-          'Name of Project / Job': rec['Name of Project / Job'],
-          'Contracting Company': rec['Contracting Company'],
-          'Description of Work': rec['Description of Work'],
-          'Equipment & Tools': rec['Equipment & Tools'],
-          'Equipment & Tools - Other': rec['Equipment & Tools - Other'],
-          'Potential Hazards': rec['Potential Hazards'],
-          'Potential Hazards - Other': rec['Potential Hazards - Other'],
-          'Safety Precautions': rec['Safety Precautions'],
-          'Safety Precautions - Other': rec['Safety Precautions - Other'],
-          'PPE Required': rec['PPE Required'],
-          'PPE Required - Other': rec['PPE Required - Other'],
-          'Service Isolation': rec['Service Isolation'],
-          'Permit Issuer - Name': rec['Permit Issuer - Name'],
-          'Permit Issuer - Dept.': rec['Permit Issuer - Dept.'],
-          'Permit Receiver - Name': rec['Permit Receiver - Name'],
-          'Unit Manager': rec['Unit Manager'],
-          'Unit Manager Email': rec['Unit Manager Email'],
-          'Assigned Safety Officer': rec['Assigned Safety Officer'],
-          'Assigned Safety Officer Email': rec['Assigned Safety Officer Email'],
-          'Permit Valid From': toDatetimeLocalValue(now),
-          'Permit Valid To': toDatetimeLocalValue(validTo),
-          'Status': 'Awaiting Receiver Signature',
-          'Record Status': 'Active',
-          // Rev.124 fix — reuse the SAME two fields ptw-register.html's
-          // own pre-existing Renew Permit feature (Rev.73) already
-          // writes ('Renewed From' / 'Renewed To'), rather than
-          // inventing new column names. Those columns already exist on
-          // the live sheet (Renew Permit has been in production use),
-          // so no backend column-add step is needed for this.
-          'Renewed From': permitId
-        };
-        postJSON('write', {tab: REG_TAB}, [values]).then(function(res){
-          if (res && res.status === 'error'){
-            alert('Could not create the redo permit: ' + (res.message||'unknown error'));
-            return;
-          }
-          postJSON('update', {tab:REG_TAB, idCol:REG_ID, id:permitId}, {
-            'Status': 'Renewed', 'Renewed To': id
-          }).then(function(){
-            _justCreatedId = id;
-            _listFilter = 'all';
-            _listSearch = '';
-            loadAll(function(){
-              renderMainList();
-              PM.scrollToJustCreated();
-            });
-          });
-        }).catch(function(){
-          alert('Could not reach the server — the redo permit was not created. Try again.');
-        });
-      });
-    },
     onSearchInput: function(val){
       // only the list below redraws — '#pm-search' itself is never
       // touched, so typing keeps its focus and cursor naturally.
@@ -1997,21 +2022,21 @@
       if (!pid){ alert('Enter the Permit ID this checklist is for.'); return; }
       window.open('checklist-mobile.html?type=' + encodeURIComponent(window._pmCkType) + '&permitId=' + encodeURIComponent(pid), '_blank');
     },
-    onWorkInvolvedChange: function(val){
-      var wrap = document.getElementById('pm-f-ham-wrap');
-      if (wrap) wrap.style.display = (val === 'Working at height') ? 'block' : 'none';
-    },
     toStepEquip: function(){
       _new.area = document.getElementById('pm-f-area').value.trim();
       _new.location = document.getElementById('pm-f-location').value.trim();
-      _new.workInvolved = document.getElementById('pm-f-work').value;
+      // Rev.117 — Work Involved is now a multi-select chip grid, same
+      // as the other checkbox-group fields: stored as the same
+      // semicolon-joined string the sheet column and every
+      // permitNeeds*() already expect.
+      _new.workInvolved = _new.cb['Work Involved'].join('; ');
+      var needsHam = _new.cb['Work Involved'].indexOf('Working at height') > -1;
       var hamEl = document.getElementById('pm-f-ham');
-      _new.heightAccessMethod = (_new.workInvolved === 'Working at height' && hamEl) ? hamEl.value : '';
+      _new.heightAccessMethod = (needsHam && hamEl) ? hamEl.value : '';
       _new.projectName = document.getElementById('pm-f-project').value.trim();
       _new.contractingCompany = document.getElementById('pm-f-contractor').value.trim();
       _new.description = document.getElementById('pm-f-desc').value.trim();
-      var needsHam = _new.workInvolved === 'Working at height';
-      if (!_new.area || !_new.workInvolved || (needsHam && !_new.heightAccessMethod)){ document.getElementById('pm-err1').style.display = 'block'; return; }
+      if (!_new.area || !_new.cb['Work Involved'].length || (needsHam && !_new.heightAccessMethod)){ document.getElementById('pm-err1').style.display = 'block'; return; }
       renderNewEquip();
     },
     toggleCbChip: function(btn){
@@ -2024,6 +2049,14 @@
       if (/^others:?$/i.test(val.trim())){
         var otherInput = document.getElementById('pm-other-' + group.replace(/[^a-zA-Z0-9]/g,''));
         if (otherInput) otherInput.style.display = nowOn ? 'block' : 'none';
+      }
+      // Rev.117 — Height Access Method only applies once 'Working at
+      // height' is one of the ticked Work Involved chips; it disappears
+      // again the moment that chip is unticked (its own value is kept
+      // in the DOM until toStepEquip re-reads it, same as before).
+      if (group === 'Work Involved' && val === 'Working at height'){
+        var wrap = document.getElementById('pm-f-ham-wrap');
+        if (wrap) wrap.style.display = nowOn ? 'block' : 'none';
       }
     },
     backFromEquip: function(){ captureOtherFields_(); renderNew1(); },
@@ -2140,7 +2173,16 @@
   else {
     IMS_AUTH.init({ onReady: function(session){
       if (!allowed(session)){ blockPage(); return; }
-      _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
+      // Rev.118 (Issam, voice, 2026-12-03) — confirmed-live bug:
+      // IMS_AUTH.getCurrentUserName() doesn't exist anywhere in auth.js,
+      // so _me was silently '' in real production use (every namesMatch
+      // role check below it, plus "Uploaded By"/"Closing Initiated By",
+      // was quietly degrading to its no-match/unknown fallback). The
+      // onReady session object itself (and IMS_AUTH.getUser(), the same
+      // object) already carries the real name on 'name' — 'displayName'/
+      // 'username' are accepted too, so this also works against a test
+      // harness session shaped either way.
+      _me = (session && (session.name || session.displayName || session.username)) || '';
       loadAll(function(){ renderMainList(); });
     }});
   }
