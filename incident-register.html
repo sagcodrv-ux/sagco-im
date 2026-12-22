@@ -258,7 +258,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   <div class="kpi-card kc-nvy inc-clickable" onclick="INC.cardClick('total')" title="Click to view the full Incident Register"><div class="kpi-lbl">Total Incidents</div><div class="kpi-val" id="inc-kpi-total">—</div><div class="kpi-sub">2026 — Incident Register</div></div>
   <div class="kpi-card kc-red inc-clickable" onclick="INC.cardClick('lti')" title="Click to filter the register to LTI incidents"><div class="kpi-lbl">LTI Count</div><div class="kpi-val" id="inc-kpi-lti">—</div><div class="kpi-sub" id="inc-kpi-lti-sub">Loading…</div></div>
   <div class="kpi-card kc-amb inc-clickable" onclick="INC.cardClick('fatal')" title="Click to filter the register to fatalities"><div class="kpi-lbl">Fatalities / High-Severity</div><div class="kpi-val" id="inc-kpi-fatal">—</div><div class="kpi-sub">Nature of Injury = Fatality</div></div>
-  <div class="kpi-card kc-blue inc-clickable" onclick="INC.cardClick('risk')" title="Click to filter the register to Moderate+ Risk incidents"><div class="kpi-lbl">Moderate+ Risk (RA Level)</div><div class="kpi-val" id="inc-kpi-risk">—</div><div class="kpi-sub">RA Level ≥ Moderate — no High/Critical on file for 2026</div></div>
+  <div class="kpi-card kc-blue inc-clickable" onclick="INC.cardClick('risk')" title="Click to filter the register to Medium+ Risk incidents"><div class="kpi-lbl">Medium+ Risk (RA Level)</div><div class="kpi-val" id="inc-kpi-risk">—</div><div class="kpi-sub">RA Level ≥ Medium — no High/Critical on file for 2026</div></div>
   <div class="kpi-card kc-amb inc-clickable" onclick="INC.cardClick('pending')" title="Click to filter the register to incidents awaiting a CAPA/Action decision"><div class="kpi-lbl">Awaiting CAPA/Action Decision</div><div class="kpi-val" id="inc-kpi-pending">—</div><div class="kpi-sub">Not yet raised, and not yet closed without escalation</div></div>
 </div>
 
@@ -353,19 +353,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 
   function can(perm){ return (typeof IMS_AUTH !== 'undefined') && IMS_AUTH.can(perm); }
 
-  /* RA Score -> RA Level, derived from the 2026 historical register:
-     every score 1-6 on file is Low, every score 9-15 on file is Moderate
-     - nothing in between exists yet. 8 is placed in Low and 9 is the
-     start of Moderate, following the same break point as the data;
-     High/Critical bands follow the standard 5x5 matrix progression
-     above the range actually seen so far, and should be reviewed by
-     the SHEE team once a real High/Critical incident occurs. */
+  /* RA Score -> RA Level. Rev.2026-12-22 (Issam, voice, confirmed) —
+     this used to be its own historical band (Low<=8, Moderate<=15,
+     High<=20, Critical>20), deliberately kept separate from the
+     Observation/Action scale per the doc comment that used to sit
+     here. Issam tested a 4x5 (score 20) Observation forwarded to the
+     Incident Register and got "High" here, "Critical" everywhere else
+     on the portal — confirmed live that this page should match the
+     same 1-5 Low / 6-11 Medium / 12-19 High / 20-25 Critical band as
+     Observation and Action. 'Moderate' is renamed 'Medium' to match;
+     every other place in this file that compared against the literal
+     word 'moderate' (KPI counts/labels) is updated alongside this. */
   function raScoreToLevel(score){
     var n = parseFloat(score);
     if (isNaN(n)) return '';
-    if (n <= 8) return 'Low';
-    if (n <= 15) return 'Moderate';
-    if (n <= 20) return 'High';
+    if (n <= 5) return 'Low';
+    if (n <= 11) return 'Medium';
+    if (n <= 19) return 'High';
     return 'Critical';
   }
 
@@ -532,7 +536,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         }).join('') + '</select>';
     }
 
-    var specialLabels = { lti: 'LTI only', fatal: 'Fatalities only', risk: 'Moderate+ Risk only', pending: 'Awaiting CAPA/Action Decision' };
+    var specialLabels = { lti: 'LTI only', fatal: 'Fatalities only', risk: 'Medium+ Risk only', pending: 'Awaiting CAPA/Action Decision' };
     var specialPillHtml = f.special ? ('<span class="inc-special-pill">' + (specialLabels[f.special] || f.special) +
       ' <span class="inc-special-pill-x" onclick="INC.clearFilters(\''+tKeyName+'\')">✕</span></span>') : '';
 
@@ -654,7 +658,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       } else if (f.special === 'risk'){
         visibleRows = visibleRows.filter(function(r){
           var lvl = raLevelIdxF>=0 ? String(r[raLevelIdxF]||'').trim().toLowerCase() : '';
-          return lvl==='moderate' || lvl==='high' || lvl==='critical';
+          return lvl==='moderate' || lvl==='medium' || lvl==='high' || lvl==='critical'; /* 'moderate' kept for rows saved before the Rev.2026-12-22 rename */
         });
       } else if (f.special === 'pending'){
         var decIdxF = colIdx(data.headers, 'Decision');
@@ -863,7 +867,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var highRiskCount = 0;
     visibleRows.forEach(function(r){
       var lvl = raLevelIdx>=0 ? String(r[raLevelIdx]||'').trim().toLowerCase() : '';
-      if (lvl === 'moderate' || lvl === 'high' || lvl === 'critical') highRiskCount++;
+      if (lvl === 'moderate' || lvl === 'medium' || lvl === 'high' || lvl === 'critical') highRiskCount++; /* 'moderate' kept for rows saved before the Rev.2026-12-22 rename */
     });
     document.getElementById('inc-kpi-risk').textContent = highRiskCount;
 
@@ -1147,7 +1151,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 
     root.innerHTML = '<div class="inc-modal-bg" id="inc-decide-modal-bg"><div class="inc-modal">' +
       '<h3>⚖ Decide — ' + idEsc + '</h3>' +
-      '<div class="req-text">RA Level' + (eligible ? ' (High/Critical, or LTI/fatality)' : ' (Low/Moderate)') + ' decides which option applies here — only one path is offered below. This is always your call to make; nothing here fires automatically.</div>' +
+      '<div class="req-text">RA Level' + (eligible ? ' (High/Critical, or LTI/fatality)' : ' (Low/Medium)') + ' decides which option applies here — only one path is offered below. This is always your call to make; nothing here fires automatically.</div>' +
       raiseOptHtml +
       '<div class="inc-decide-opt inc-decide-close" onclick="INC.toggleCloseComment()">' +
         '<strong>✕ Close — No Escalation</strong>' +
