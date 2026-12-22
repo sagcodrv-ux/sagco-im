@@ -445,6 +445,20 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
       .catch(function(){ return null; })
       .then(function(data){ return (data && !data.error) ? data : { headers: [], rows: [] }; });
 
+    /* Point (Issam, voice, 2026-12-22) — "the observation never shows
+       that its Action was completed... I'd like to fix that." Same
+       non-blocking pattern as every other join here: a missing/broken
+       read of the shared Action/CAPA tab just means this page can't
+       yet tell a closed Action from an open one, so it falls back to
+       the plain "Redirected to Action Tracker" wording it always
+       showed — never a reason to show the whole page as down. Only
+       'CAPA ID' and 'Status' are actually used (see capaStatusLookup
+       below); the rest of this tab's many columns are ignored here. */
+    var capaFetch = fetch(SHEETS_URL + '?action=read&tab=capa')
+      .then(function(r){ return r.json(); })
+      .catch(function(){ return null; })
+      .then(function(data){ return (data && !data.error) ? data : { headers: [], rows: [] }; });
+
     // Rev.1 (Issam, voice, 2026-11-24) — Security Patrol observations,
     // same non-blocking pattern: the tab may not exist yet on the live
     // sheet (it's new — see security-hub.html), so a missing/broken
@@ -465,12 +479,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         return;
       }
 
-      return Promise.all([escalationsFetch, riskFetch, reviewFetch, patrolFetch]).then(function(extras){
-        var escData = extras[0], riskData = extras[1], reviewData = extras[2], patrolData = extras[3];
+      return Promise.all([escalationsFetch, riskFetch, reviewFetch, patrolFetch, capaFetch]).then(function(extras){
+        var escData = extras[0], riskData = extras[1], reviewData = extras[2], patrolData = extras[3], capaData = extras[4];
         byTab['obs_risk'] = riskData;
         byTab['obs_escalations'] = escData;
         byTab['obs_review'] = reviewData;
         byTab['obs_patrol'] = patrolData;
+        byTab['capa'] = capaData;
         var fresh = buildRecords(byTab);
         _loaded = true;
         setBanner(liveBannerHtml(), false);
@@ -650,6 +665,75 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
       });
     }
 
+    /* Point (Issam, voice, 2026-12-22) — "Redirected to Action Tracker"
+       reads the same whether the Action is still open or has long
+       since been closed, so the observation never shows the loop
+       actually finished. CAPA ID -> Status off the shared Action/CAPA
+       tab (byTab['capa'], fetched above as capaFetch), so the Action
+       column can tell the two apart. Only Status is read; no closing
+       date is tracked on the Action record itself (only in its own
+       progress log), so none is shown here — "Closed via Action" is
+       as precise as this join can honestly be. */
+    var capaStatusLookup = {};
+    {
+      var capaTab = byTab['capa'] || { headers: [], rows: [] };
+      var cIdIdx = colIdx(capaTab.headers, 'CAPA ID'), cStatusIdx = colIdx(capaTab.headers, 'Status');
+      if (cIdIdx >= 0 && cStatusIdx >= 0){
+        capaTab.rows.forEach(function(r){ capaStatusLookup[r[cIdIdx]] = r[cStatusIdx]; });
+      }
+    }
+
+    /* Point (Issam, voice, 2026-12-22) — "I didn't see how the
+       calculation is done for the recurrence flag." The flag used to
+       come ONLY from the original AppSheet question ("did the same
+       event happen before?") — a human had to remember and say yes.
+       Cases accepted right here in the portal never ask that question
+       at all, so they always defaulted to No. Adds an automatic check
+       alongside it: a case is ALSO flagged recurring when an EARLIER
+       case shares the same Location and Category within the last 90
+       days. Computed once over every Main row before the per-case
+       map() below (not inside it — needs the whole dataset, not just
+       the one row being built). OR'd with the existing isRecurrence
+       source further down, never replacing it — an explicit "yes" from
+       the original question still counts even outside the 90-day
+       window. Scope: Main rows only (the AppSheet/shop-floor source);
+       Security Patrol cases (byTab['obs_patrol'], handled in its own
+       branch further below) aren't included in this pass. */
+    function parseMainDate_(s){
+      var t = Date.parse(s);
+      if (!isNaN(t)) return t;
+      return parseRiskTimestamp(s); // falls back to the "M/D/YYYY H:MM:SS" shape
+    }
+    var autoRecurCid = {};
+    {
+      var mHForRecur = main.headers;
+      var rCidIdx = colIdx(mHForRecur,'case_id'), rDateIdx = colIdx(mHForRecur,'datetime_of_case'),
+          rCatIdx = colIdx(mHForRecur,'category'), rQrIdx = colIdx(mHForRecur,'qr_code_id');
+      if (rCidIdx >= 0 && rDateIdx >= 0 && rCatIdx >= 0){
+        var groups = {};
+        main.rows.forEach(function(r){
+          var loc = (rQrIdx >= 0 && qrLoc[r[rQrIdx]]) ? qrLoc[r[rQrIdx]] : (rQrIdx >= 0 ? r[rQrIdx] : '');
+          var cat = r[rCatIdx];
+          if (!loc || !cat) return;
+          var key = loc + '||' + cat;
+          var ms = parseMainDate_(r[rDateIdx]);
+          if (!ms) return;
+          (groups[key] = groups[key] || []).push({ cid: r[rCidIdx], ms: ms });
+        });
+        var NINETY_DAYS_MS = 90 * 24 * 3600 * 1000;
+        Object.keys(groups).forEach(function(key){
+          var list = groups[key];
+          list.sort(function(a,b){ return a.ms - b.ms; });
+          for (var i = 1; i < list.length; i++){
+            // Any earlier case in the same group within 90 days flags this one.
+            if (list[i].ms - list[i-1].ms <= NINETY_DAYS_MS){
+              autoRecurCid[list[i].cid] = true;
+            }
+          }
+        });
+      }
+    }
+
     /* Main: build the record list */
     var mH = main.headers;
     var iCid = colIdx(mH,'case_id'), iDate = colIdx(mH,'datetime_of_case'), iQr = colIdx(mH,'qr_code_id'),
@@ -677,7 +761,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
       var mainHasScore = iRawScoreMain >= 0 && r[iRawScoreMain] !== undefined && r[iRawScoreMain] !== null && r[iRawScoreMain] !== '';
       var reviewInfo = reviewLookup[cid]; /* undefined unless decided here in the portal */
       var isRecurrenceKnown = Object.prototype.hasOwnProperty.call(riskLookup, cid) || mainHasScore || !!reviewInfo;
-      var isRecurrence = riskInfo.recurrence === 1 || riskInfo.recurrence === '1' || riskInfo.recurrence === true;
+      /* Point (Issam, voice, 2026-12-22) — OR'd with the automatic
+         same-location/same-category/90-day check computed above
+         (autoRecurCid); see that comment for why. */
+      var isRecurrence = riskInfo.recurrence === 1 || riskInfo.recurrence === '1' || riskInfo.recurrence === true || !!autoRecurCid[cid];
       /* Portal decision wins once it exists — see reviewLookup's doc
          comment above. Falls back to the legacy AppSheet Acceptance/
          Rejection tabs for cases decided before this feature existed. */
@@ -777,14 +864,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
            any other non-empty value is the destination register name,
            matching what render() already expects for the badge. */
         'Escalated': (function(){
-          var o = (escLookup[cid] || {}).outcome || '';
-          return o === 'Closed - No Escalation' ? 'Closed' : o;
+          var e = escLookup[cid] || {};
+          var o = e.outcome || '';
+          if (o === 'Closed - No Escalation') return 'Closed';
+          /* Point (Issam, voice, 2026-12-22) — see capaStatusLookup's
+             doc comment above. */
+          if (e.actionRef && capaStatusLookup[e.actionRef] === 'Closed') return 'Closed via Action';
+          return o;
         })(),
         'Incident Reference': (escLookup[cid] || {}).incidentRef || '',
         'Action Reference': (escLookup[cid] || {}).actionRef || '',
         'Employee Num': iEmp >= 0 ? normalizeEmployeeNum(r[iEmp]) : '',
       };
-    }).concat(buildPatrolRecords_(patrol, reviewLookup, escLookup));
+    }).concat(buildPatrolRecords_(patrol, reviewLookup, escLookup, capaStatusLookup));
   }
 
   // Rev.1 (Issam, voice, 2026-11-24) — builds records for patrol-sourced
@@ -797,7 +889,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
   // for a patrol case); 'Photo Links'/'Document Link' are carried
   // through as extra keys (see openPhotoModal) — not part of the
   // table's own column set, so they don't disturb it.
-  function buildPatrolRecords_(patrol, reviewLookup, escLookup){
+  function buildPatrolRecords_(patrol, reviewLookup, escLookup, capaStatusLookup){
     var pH = patrol.headers || [];
     var pCid = colIdx(pH,'Case ID'), pDate = colIdx(pH,'Date Reported'), pLoc = colIdx(pH,'Location'),
         pCat = colIdx(pH,'Category'), pDesc = colIdx(pH,'Description'), pBy = colIdx(pH,'Reported By'),
@@ -842,8 +934,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         'Decided Date': reviewInfo ? reviewInfo.decidedAt : '',
         'Needs Attention': isUrgent && !isReviewed ? 'Yes' : 'No',
         'Escalated': (function(){
-          var o = (escLookup[cid] || {}).outcome || '';
-          return o === 'Closed - No Escalation' ? 'Closed' : o;
+          var e = escLookup[cid] || {};
+          var o = e.outcome || '';
+          if (o === 'Closed - No Escalation') return 'Closed';
+          if (e.actionRef && (capaStatusLookup||{})[e.actionRef] === 'Closed') return 'Closed via Action';
+          return o;
         })(),
         'Incident Reference': (escLookup[cid] || {}).incidentRef || '',
         'Action Reference': (escLookup[cid] || {}).actionRef || '',
@@ -1210,6 +1305,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         var escBtn;
         if (r.Escalated === 'Closed') {
           escBtn = '<span class="badge b-dim">Closed — No Action</span>';
+        } else if (r.Escalated === 'Closed via Action') {
+          /* Point (Issam, voice, 2026-12-22) — "the observation never
+             shows that its Action was completed." Distinct wording and
+             a dimmer badge (not the same green "still open" look as
+             the plain Redirected case below) once the linked Action's
+             own Status is Closed — see capaStatusLookup's doc comment
+             in buildRecords(). */
+          escBtn = '<span class="badge b-dim">✓ Closed via Action '+escHtml(r['Action Reference']||'')+'</span>';
         } else if (r.Escalated) {
           /* Outcome is durable now (obs_escalations join) — the exact
              destination register name, same badge as before, just
@@ -1667,6 +1770,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
       date: (r['Date Reported'] || '').slice(0, 10),
       rawRiskLevel: rawRiskLevel || '',
       rawRiskScore: (rawRiskScore !== undefined && rawRiskScore !== null && rawRiskScore !== '') ? rawRiskScore : undefined,
+      /* Point (Issam, voice, 2026-12-22) — "the two dropdowns come up
+         empty, even though the case was already scored." r['Likelihood']/
+         r['Severity'] are the actual numbers HSSE picked in THIS case's
+         Accept form (merged onto the record by buildRecords() from
+         obs_review — reviewInfo.likelihood/severity), not re-derived
+         from the combined score. Carried here so capa-wizard.js's
+         openFromObservation() can pre-fill AND lock the Action's own
+         Likelihood/Consequence selects instead of leaving them blank
+         for the owner to guess at and re-pick. */
+      likelihood: (r['Likelihood'] !== undefined && r['Likelihood'] !== null && r['Likelihood'] !== '') ? r['Likelihood'] : undefined,
+      severity: (r['Severity'] !== undefined && r['Severity'] !== null && r['Severity'] !== '') ? r['Severity'] : undefined,
     };
     try { sessionStorage.setItem('incomingObservationContext', JSON.stringify(ctx)); } catch(e){}
 

@@ -362,30 +362,46 @@
      readonly computed display, recomputed live via wireActionRating_()
      below as each select changes, and recomputed/defended again in
      onSaveAction() before it can gate the save. */
+  /* Point (Issam, voice, 2026-12-22) — locked once this Action's
+     starting rating came from a safety-side assessment (Observation
+     Accept or Incident RA Level), same reasoning as the full-CAPA
+     lane's lockedFromIncident fields above; see canEditActionRating_(). */
+  function actionRatingLocked_() {
+    return !!(state.sourceObservationCaseId || state.sourceIncidentId) && !canEditActionRating_();
+  }
   function ratingFieldHTML() {
     var l = state.likelihood || '';
     var c = state.consequence || '';
     var score = (l && c) ? (Number(l) * Number(c)) : '';
     var label = riskScoreLabel_(score);
     var color = riskScoreColor_(score);
+    var locked = actionRatingLocked_();
+    var dis = locked ? ' disabled' : '';
+    var lockHint = locked
+      ? '<div class="cw-hint">Set by the safety department when this case was accepted — not editable here. Only the Safety Manager or Super Admin can change it.</div>'
+      : '';
     return '<div class="cw-field" id="cw-act-rating-block" style="border:1px solid #e3e8ef;border-radius:8px;padding:10px 12px;background:#fafbfc">'
       + '<label style="font-weight:700">Risk Rating <span style="font-weight:400;opacity:.7">— required before this Action can be saved</span></label>'
       + '<div style="display:flex;gap:10px;margin-top:4px;flex-wrap:wrap">'
       + '<div style="flex:1;min-width:150px"><label style="font-size:11px;font-weight:400;opacity:.75">Likelihood</label>'
-      + '<select id="cw-act-likelihood">' + selectOptionsHTML_(l, LIKELIHOOD_LABELS) + '</select></div>'
+      + '<select id="cw-act-likelihood"' + dis + '>' + selectOptionsHTML_(l, LIKELIHOOD_LABELS) + '</select></div>'
       + '<div style="flex:1;min-width:150px"><label style="font-size:11px;font-weight:400;opacity:.75">Consequence</label>'
-      + '<select id="cw-act-consequence">' + selectOptionsHTML_(c, CONSEQUENCE_LABELS) + '</select></div>'
+      + '<select id="cw-act-consequence"' + dis + '>' + selectOptionsHTML_(c, CONSEQUENCE_LABELS) + '</select></div>'
       + '<div style="flex:1;min-width:130px"><label style="font-size:11px;font-weight:400;opacity:.75">Risk Score / Severity</label>'
       + '<input type="text" id="cw-act-score-display" readonly value="' + (score ? (score + ' — ' + label) : '') + '"'
       + (color ? ' style="color:' + color + ';font-weight:700;border-color:' + color + '"' : '') + '></div>'
-      + '</div></div>'
+      + '</div>' + lockHint + '</div>'
       + switchBannerHTML_(score);
   }
   /* Wires the two selects above to recompute live, same reasoning as
      hot-work.html's wireClosureResultCompute_ — nothing here blocks
      Save by itself; onSaveAction() does that. Called once per render()
-     of the ACT lane, right after the form's innerHTML is set. */
+     of the ACT lane, right after the form's innerHTML is set. No-ops
+     entirely when actionRatingLocked_() — the selects are disabled, so
+     nothing can change them, and state.likelihood/consequence/score
+     stay exactly as carried over from the source. */
   function wireActionRating_() {
+    if (actionRatingLocked_()) return;
     var lSel = document.getElementById('cw-act-likelihood');
     var cSel = document.getElementById('cw-act-consequence');
     var disp = document.getElementById('cw-act-score-display');
@@ -599,6 +615,23 @@
     if (session.role === 'superadmin') return true;
     return isSafetyManager_(session);
   }
+  /* Point (Issam, voice, 2026-12-22) — "once the raw risk score is
+     done [by the safety department], the owner... should not have
+     the ability to change it." Same role gate as canDowngrade() above
+     (superadmin or Safety Manager), applied to the ACT lane's starting
+     Likelihood/Consequence pick — but ONLY when that pick came from a
+     safety-side assessment in the first place (an Observation's Accept
+     decision, or an Incident's RA Level), never on a plain Action
+     raised directly by anyone else (a checklist escalation, a Mock
+     Drill, etc.), where Rev.121's "whoever is raising it" rating still
+     applies unchanged. See ratingFieldHTML(). */
+  function canEditActionRating_() {
+    if (!global.IMS_AUTH) return true;
+    var session = IMS_AUTH.getUser();
+    if (!session) return true;
+    if (session.role === 'superadmin') return true;
+    return isSafetyManager_(session);
+  }
   /* Step 1 (the original NC record — description, evidence, source,
      date, severity score, owner assignment) locks once a CAPA has
      been saved at least once. Only the person who CREATED it (not
@@ -700,7 +733,8 @@
       bindShellEvents();
       bindStepEvents(); /* owner-select/manual-toggle bindings — score/evidence listeners no-op, those elements aren't in this form */
       wireActionRating_(); /* Rev.121 — live Risk Score/Severity recompute as Likelihood/Consequence are picked */
-      wireResidualCompare_('cw-act', state.score); /* Point (2026-12-20) — live residual-vs-starting-score comparison */
+      if (state.status === 'Closed') wireResidualCompare_('cw-act', state.score); /* Point (2026-12-20) — live residual-vs-starting-score comparison; only present in the DOM at all once Status is Closed, see actionFormHtml() */
+      wireActionStatus_(); /* Point (2026-12-22) — shows/hides the residual block live as Status is switched to/from Closed */
       var saveBtn = document.getElementById('cw-act-save');
       if (saveBtn) saveBtn.addEventListener('click', onSaveAction);
       /* Issam, 2026-10-07 — Continuing a saved Action had no progress-
@@ -818,15 +852,24 @@
                                                                   : (state.sourceElectricalId
                                                                     ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Electrical Work Checklist <strong>' + esc(state.sourceElectricalId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
                                                                     : '')))))))))))))))))))))))))))))));
-    /* Point (2026-12-20) — RA Residual Risk Rating, required before
-       closing ANY Action (every source, not only incident-linked ones
-       — the old sourceIncidentId gate left checklist- and Observation-
-       sourced Actions with no residual capture at all). Shown
-       unconditionally — not just when Status is currently Closed,
-       since the person may be about to set it to Closed in this very
-       save and the field needs to already be visible and fillable for
-       that. Validated in onSaveAction()/submitActionProgressAndClose(). */
-    var residualHtml = residualFieldHTML_('cw-act', state.residualLikelihood, state.residualConsequence, state.residualComment);
+    /* Point (2026-12-20, revised 2026-12-22 per Issam voice) — RA
+       Residual Risk Rating, required before closing ANY Action (every
+       source, not only incident-linked ones). Originally shown
+       unconditionally from the moment the form opened, which Issam
+       flagged as confusing — "why show residual risk before any
+       progress has been made on the fix?" Now shown only once Status
+       is actually set to Closed. wireActionStatus_() below inserts/
+       removes this same markup live the moment the Status dropdown is
+       switched to/from Closed, with no full re-render (so nothing
+       mid-typed elsewhere on the form is lost) — mirrors
+       wireActionRating_()'s switch-banner insert/remove pattern.
+       Validated in onSaveAction()/submitActionProgressAndClose() via
+       readResidual_(), which already treats "fields not in the DOM" as
+       "nothing to validate" — exactly what we want when Status isn't
+       Closed. */
+    var residualHtml = state.status === 'Closed'
+      ? residualFieldHTML_('cw-act', state.residualLikelihood, state.residualConsequence, state.residualComment)
+      : '';
     /* Progress log + evidence — only once the Action has a real ID to
        log against (i.e. this is "Continue ACT-…", not a first-time
        "Raise Action"). Filled in asynchronously right after render();
@@ -846,8 +889,29 @@
       + '<select id="cw-act-status">' + ['Open', 'In Progress', 'Closed'].map(function (o) {
         return '<option' + (o === state.status ? ' selected' : '') + '>' + o + '</option>';
       }).join('') + '</select></div>'
-      + residualHtml
+      + '<div id="cw-act-residual-wrap">' + residualHtml + '</div>'
       + progressHtml;
+  }
+  /* Point (Issam, voice, 2026-12-22) — inserts/removes the residual
+     block live the moment Status is switched to/from Closed, without a
+     full render() (same reasoning as every other live-patch in this
+     file: a full render() would wipe whatever's mid-typed in
+     Description/Due Date elsewhere on the form). Called once per
+     render() of the ACT lane, right after the form's innerHTML is set
+     — see render()'s state.lane === 'ACT' branch. */
+  function wireActionStatus_() {
+    var statusSel = document.getElementById('cw-act-status');
+    var wrap = document.getElementById('cw-act-residual-wrap');
+    if (!statusSel || !wrap) return;
+    statusSel.addEventListener('change', function () {
+      state.status = statusSel.value;
+      if (state.status === 'Closed') {
+        wrap.innerHTML = residualFieldHTML_('cw-act', state.residualLikelihood, state.residualConsequence, state.residualComment);
+        wireResidualCompare_('cw-act', state.score);
+      } else {
+        wrap.innerHTML = '';
+      }
+    });
   }
 
   /* Fills in #cw-act-progress-area once loadLog() resolves — same feed
@@ -3742,12 +3806,32 @@
     state.description = ctx.description || '';
     state.source = 'Observation';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
-    /* Carries the Observation's Raw Risk Score through to the saved
-       Action row (buildActionRow()'s 'Risk Score' field below) — same
-       column name the full CAPA lane already uses for this value, so
-       it reads the same whether a record arrived via Incident or
-       straight from an Observation. */
-    state.score = (ctx.rawRiskScore !== undefined && ctx.rawRiskScore !== null) ? ctx.rawRiskScore : '';
+    /* Point (Issam, voice, 2026-12-22) — "the two dropdowns come up
+       empty, even though the case was already scored." Likelihood and
+       Consequence are the actual numbers the safety department picked
+       in the Observation Register's Accept form (ctx.likelihood/
+       ctx.severity, carried in obs_review — see observations-
+       register.html's escalate()), not re-derived from the combined
+       score (a score like 16 could be 4x4 or several other pairs, so
+       it can't be split back apart). These also drive
+       actionRatingLocked_() above, via sourceObservationCaseId. ctx.
+       rawRiskScore is kept only as a fallback for a case decided
+       before this field existed, or through the old AppSheet app
+       directly — reviewInfo would be absent there, so Likelihood/
+       Severity were never captured at all. */
+    state.likelihood = (ctx.likelihood !== undefined && ctx.likelihood !== null) ? String(ctx.likelihood) : '';
+    state.consequence = (ctx.severity !== undefined && ctx.severity !== null) ? String(ctx.severity) : '';
+    if (state.likelihood && state.consequence) {
+      state.score = Number(state.likelihood) * Number(state.consequence);
+    } else {
+      /* Carries the Observation's Raw Risk Score through to the saved
+         Action row (buildActionRow()'s 'Risk Score' field below) — same
+         column name the full CAPA lane already uses for this value, so
+         it reads the same whether a record arrived via Incident or
+         straight from an Observation. Fallback-only path: see the doc
+         comment above. */
+      state.score = (ctx.rawRiskScore !== undefined && ctx.rawRiskScore !== null) ? ctx.rawRiskScore : '';
+    }
     loadUserDirectory(render);
   }
 
