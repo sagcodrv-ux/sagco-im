@@ -99,7 +99,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   align-items:center;justify-content:center;z-index:9999}
 .inc-dark-wrap .inc-modal{background:var(--idw-bg2);border:1px solid var(--idw-border-gold);border-radius:14px;
   padding:20px;width:440px;max-width:92vw;max-height:86vh;overflow-y:auto;box-shadow:0 12px 40px rgba(0,0,0,.5);color:var(--idw-text)}
+.inc-dark-wrap .inc-modal.inc-modal-wide{width:620px}
 .inc-dark-wrap .inc-modal h3{margin:0 0 12px;font-size:14px;color:var(--idw-gold-lt)}
+/* Point (Issam, voice, 2026-12-22) — "it will be better if it follows
+   the same concept as the Action form": grouped sections instead of
+   one long column of fields. Scoped to the Incident Register's own
+   modal only (see sectionForField_()/showModal() — other tables keep
+   the plain flat list, untouched). */
+.inc-dark-wrap .inc-section-title{font-weight:700;font-size:11px;color:var(--idw-gold-lt);
+  margin:14px 0 6px;padding-top:10px;border-top:1px solid var(--idw-border)}
+.inc-dark-wrap .inc-section-title:first-child{margin-top:0;padding-top:0;border-top:none}
+.inc-dark-wrap .inc-section-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+.inc-dark-wrap .inc-section-grid .inc-field.inc-span2{grid-column:1 / -1}
 .inc-dark-wrap .inc-field{margin-bottom:10px}
 .inc-dark-wrap .inc-field label{display:block;font-size:10px;font-weight:600;color:var(--idw-text-muted);margin-bottom:3px}
 .inc-dark-wrap .inc-field input,.inc-dark-wrap .inc-field textarea{width:100%;padding:6px 8px;font-size:12px;
@@ -1268,6 +1279,39 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     });
   }
 
+  /* Point (Issam, voice, 2026-12-22) — "it will be better if it follows
+     the same concept and layout" as the Action form: grouped sections
+     instead of one field after another. Scoped to the Incident
+     Register's own 'register' field names only (showModal() is shared
+     by other tables, left completely untouched — see the tKeyName
+     check at the call site below). Any field name not listed here
+     (a future column added to TABLES.register.fields) falls into
+     'Other', so nothing is ever silently dropped from the form. */
+  function sectionForField_(f){
+    if (f === 'Classification' || f === 'Description') return 'What happened';
+    if (f === 'Location' || f === 'Date') return 'Where & when';
+    if (f === 'Injury?' || f === 'Injured Person' || f === 'Nature of Injury' || f === 'LTI?' || f === 'LWD') return 'People involved';
+    if (f === 'Consequence' || f === 'Likelihood' || f === 'RA Score' || f === 'RA Level') return 'Risk rating';
+    if (f === 'Root Cause' || f === 'Direct Cause' || f === 'Corrective Action' || f === 'Total Cost' || f === 'Status') return 'Corrective action';
+    return 'Other';
+  }
+  function groupFieldsIntoSections_(fields, htmls){
+    var out = '';
+    var lastSection = null;
+    var openGrid = false;
+    fields.forEach(function(f, i){
+      var section = sectionForField_(f);
+      if (section !== lastSection){
+        if (openGrid) out += '</div>';
+        out += '<div class="inc-section-title">' + section + '</div><div class="inc-section-grid">';
+        openGrid = true;
+        lastSection = section;
+      }
+      out += htmls[i];
+    });
+    if (openGrid) out += '</div>';
+    return out;
+  }
   function showModal(tKeyName, title, fields, initialValues, onSubmit, opts){
     var root = document.getElementById('inc-modal-root');
     var injuryDetailFields = TABLES[tKeyName].injuryDetailFields || [];
@@ -1283,7 +1327,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       });
       injuryInitial = hasInjuryData ? 'Yes' : 'No';
     }
-    var fieldsHtml = fields.map(function(f, fi){
+    var fieldHtmlList = fields.map(function(f, fi){
       var v = (initialValues && initialValues[f] !== undefined) ? initialValues[f] : '';
       var vEsc = String(v).replace(/"/g,'&quot;');
       var suggestions = getSuggestions(tKeyName, f);
@@ -1298,7 +1342,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var isTextarea = (f === 'Description' || f === 'Corrective Action' || f === 'Root Cause' || f === 'Direct Cause');
       var inputType = isDateField ? 'date' : 'text';
       if (isTextarea){
-        return '<div class="inc-field"><label>'+f+'</label>' +
+        return '<div class="inc-field inc-span2"><label>'+f+'</label>' +
           '<textarea data-field="'+f+'" rows="2">'+vEsc+'</textarea></div>';
       }
       // Not every escalated observation/incident involves a person
@@ -1389,7 +1433,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       return '<div class="inc-field"><label>'+f+'</label>' +
         '<input type="'+inputType+'" data-field="'+f+'"'+extraAttr+' value="'+vEsc+'"' + (suggestions.length?' list="'+dlId+'"':'') + '>' +
         dlHtml + '</div>';
-    }).join('');
+    });
+    var fieldsHtml = (tKeyName === 'register')
+      ? groupFieldsIntoSections_(fields, fieldHtmlList)
+      : fieldHtmlList.join('');
 
     // Photo evidence can be attached right on the Add/Edit form itself,
     // same as PTW — files picked here are only staged in the browser
@@ -1409,7 +1456,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         '<div id="inc-modal-photo-preview" class="inc-photo-stage"></div>' +
       '</div>' : '';
 
-    root.innerHTML = '<div class="inc-modal-bg" id="inc-modal-bg"><div class="inc-modal">' +
+    root.innerHTML = '<div class="inc-modal-bg" id="inc-modal-bg"><div class="inc-modal' + (tKeyName === 'register' ? ' inc-modal-wide' : '') + '">' +
       '<h3>'+title+'</h3>' + fieldsHtml + photoFieldHtml +
       '<div id="inc-modal-save-status" style="font-size:10px;min-height:14px;margin-top:2px"></div>' +
       '<div class="inc-modal-actions"><button class="inc-btn inc-btn-cancel" id="inc-modal-cancel">Cancel</button>' +
@@ -1746,6 +1793,36 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }, 50);
   }
 
+  /* Point (Issam, voice, 2026-12-22) — "the form opens only after a
+     refresh." Reading loadTab()/renderShell()/_cache carefully, by the
+     time loadTab('register')'s own promise resolves, _cache['register']
+     is already set — the hand-off here was already correctly waiting
+     for it. No single confirmed cause was found for the first-load
+     miss. Rather than guess at a fix for an unconfirmed cause, this
+     hardens the hand-off two ways instead: (1) a short retry loop, in
+     case something it depends on (the row-count/ID helpers below) is
+     genuinely not ready the first time for a reason not visible from
+     the code alone; (2) the hand-off itself is now wrapped so a thrown
+     error is never silent — it was quietly swallowed before (an
+     unhandled rejection inside this .then(), no .catch() on the whole
+     chain), which is exactly how "the wizard just didn't open, no
+     message" can happen whatever the underlying cause turns out to be.
+     If it still needs a refresh after this, the alert below will say
+     so and name the real error — tell me what it says. */
+  function openHandOffWhenReady_(fn, args, triesLeft){
+    triesLeft = (triesLeft === undefined) ? 10 : triesLeft;
+    try {
+      var reg = _cache['register'];
+      if (!reg || !reg.headers || !reg.rows) {
+        if (triesLeft > 0) { setTimeout(function(){ openHandOffWhenReady_(fn, args, triesLeft - 1); }, 200); return; }
+        alert('The Incident Register\'s data did not finish loading in time to open this form automatically. Please refresh the page once more, or use "+ Add Incident" directly.');
+        return;
+      }
+      fn.apply(null, args);
+    } catch (e) {
+      alert('Could not open the new-incident form automatically (' + (e && e.message ? e.message : e) + '). Please use "+ Add Incident" directly, and let IMS Coordination know what this said.');
+    }
+  }
   document.addEventListener('DOMContentLoaded', function(){
     setTimeout(function(){
       /* The fromObservation hand-off only needs the register's data
@@ -1757,11 +1834,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       loadTab('register').then(function(){
         try { renderDashboard(); } catch(e){ /* dashboard rendering is cosmetic; never block on it */ }
         var fromObservation = new URLSearchParams(window.location.search).get('fromObservation');
-        if (fromObservation) { openAddFromObservation(fromObservation); return; }
+        if (fromObservation) { openHandOffWhenReady_(openAddFromObservation, [fromObservation]); return; }
         var fromChemicalSpill = new URLSearchParams(window.location.search).get('fromChemicalSpill');
-        if (fromChemicalSpill) { openAddFromChemicalSpill(fromChemicalSpill); return; }
+        if (fromChemicalSpill) { openHandOffWhenReady_(openAddFromChemicalSpill, [fromChemicalSpill]); return; }
         var deepLinkIncident = new URLSearchParams(window.location.search).get('incident');
         if (deepLinkIncident) jumpToIncident(deepLinkIncident);
+      }).catch(function(e){
+        alert('Could not load the Incident Register to open the new-incident form (' + (e && e.message ? e.message : e) + '). Please refresh the page.');
       });
     }, 100);
   });

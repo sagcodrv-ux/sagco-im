@@ -545,6 +545,7 @@
       autoEscalatedFromAction: false,
       downgradeOpen: false, /* Rev.122 — true once "⬇ Downgrade" is clicked, showing the reason box */
       downgradeReasonDraft: '',
+      pendingClosureConfirmation: false, /* Point (2026-12-22) — true once a Critical Action's owner has logged a close but a Safety Manager/Super Admin hasn't confirmed it yet; see submitActionProgressAndClose(). */
     };
   }
 
@@ -943,20 +944,42 @@
        closing note/evidence and flips Status to Closed. The RA
        Residual Level gate (onSaveAction's own hard requirement for any
        incident-linked Action) applies here too. */
+    /* Point (Issam, voice, 2026-12-22) — "the residual score should be
+       defined by the owner, but confirmed by the Safety Manager" —
+       applies only to a Critical Action (score classifies as Critical;
+       see classify()/SEVERITY_RULES). Everything Minor/Major still
+       closes directly on the owner's own Log & Close, exactly as
+       before. See submitActionProgressAndClose()/
+       confirmCriticalActionClosure() below. */
+    var sev = classify(state.score);
+    var isCriticalAction = !!(sev && sev.key === 'Critical');
+    var confirmBanner = '';
+    if (state.pendingClosureConfirmation) {
+      confirmBanner = canEditActionRating_()
+        ? '<div class="cw-sev-banner" style="background:#fff7ed;border-color:#fed7aa;color:#7a4a10">⚠ This Critical Action has been logged as fixed, with a residual score, and is waiting for your confirmation before it can close.</div>'
+          + '<button class="cw-btn primary" id="cw-act-confirm-close-btn">Confirm &amp; Close Action</button>'
+        : '<div class="cw-sev-banner" style="background:#fff7ed;border-color:#fed7aa;color:#7a4a10">⚠ Logged as fixed — waiting for the Safety Manager or Super Admin to confirm before this Critical Action can close.</div>';
+    }
     var addForm = state.status !== 'Closed'
-      ? '<div class="cw-field"><label>Add progress update</label>'
+      ? confirmBanner
+        + '<div class="cw-field"><label>Add progress update</label>'
         + '<textarea id="cw-act-note" placeholder="What was done since the last update"></textarea></div>'
         + '<div class="cw-field"><label>Evidence file (optional)</label>'
         + '<input type="file" id="cw-act-evidence-file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation">'
         + '<div class="cw-hint">Photo, PDF, Word, Excel, or PowerPoint — whatever the actual evidence is.</div></div>'
         + '<button class="cw-btn ghost" id="cw-act-log-btn">Log Update</button> '
-        + '<button class="cw-btn primary" id="cw-act-log-close-btn">Log &amp; Close Action</button>'
+        + (state.pendingClosureConfirmation
+          ? '' /* already proposed a closure once — the button above re-logs it, Confirm & Close above is the only path to Closed now */
+          : '<button class="cw-btn primary" id="cw-act-log-close-btn">Log &amp; Close Action'
+            + (isCriticalAction && !canEditActionRating_() ? ' (needs Safety Manager confirmation)' : '') + '</button>')
       : '<div class="cw-hint">Closed — no further progress updates.</div>';
     area.innerHTML = feed + addForm;
     var logBtn = document.getElementById('cw-act-log-btn');
     if (logBtn) logBtn.addEventListener('click', submitActionProgress);
     var logCloseBtn = document.getElementById('cw-act-log-close-btn');
     if (logCloseBtn) logCloseBtn.addEventListener('click', submitActionProgressAndClose);
+    var confirmCloseBtn = document.getElementById('cw-act-confirm-close-btn');
+    if (confirmCloseBtn) confirmCloseBtn.addEventListener('click', confirmCriticalActionClosure);
   }
 
   /* Saving-lock mirrors submitProgress()'s own guard — prevents a
@@ -1037,6 +1060,15 @@
       if (logOnlyBtn) logOnlyBtn.disabled = false;
     }
 
+    /* Point (Issam, voice, 2026-12-22) — "it should be defined by the
+       owner, but confirmed by the Safety Manager" — for a Critical
+       Action only, and only on the FIRST time it's logged as fixed; a
+       Safety Manager/Super Admin closing it directly (e.g. because
+       they ARE the owner) skips the detour, same as Minor/Major. */
+    var sev = classify(state.score);
+    var isCriticalAction = !!(sev && sev.key === 'Critical');
+    var needsConfirmation = isCriticalAction && !canEditActionRating_() && !state.pendingClosureConfirmation;
+
     uploadEvidence(file, state.capaId, function (evidenceLink) {
       var logRow = {
         'Log ID': 'LOG-' + state.capaId + '-' + Date.now(),
@@ -1045,7 +1077,7 @@
         'Note': note,
         'Photo URL': evidenceLink || '',
         'Logged By': currentUserName(),
-        'Status Change': '→ Closed',
+        'Status Change': needsConfirmation ? '→ Pending Safety Manager Confirmation' : '→ Closed',
       };
       fetch(SHEETS_URL + '?action=write&tab=' + LOG_TAB, { method: 'POST', body: JSON.stringify([logRow]) })
         .then(function (r) { return r.json(); })
@@ -1055,7 +1087,15 @@
             alert('Log entry did not confirm success: ' + JSON.stringify(result) + '\nConfirm the "' + LOG_TAB + '" tab exists on the live sheet with the right headers.');
             return;
           }
-          var updatePayload = { 'Status': 'Closed' };
+          /* needsConfirmation: Status is left exactly as it was (still
+             Open/In Progress, never forced to Closed) — only the new
+             Pending Closure Confirmation flag changes, so every other
+             part of the system (overdue scans, the register's own
+             open/closed filters) keeps treating this Action as not yet
+             done, which is correct: it isn't, until confirmed. */
+          var updatePayload = needsConfirmation
+            ? { 'Pending Closure Confirmation': 'Yes' }
+            : { 'Status': 'Closed', 'Pending Closure Confirmation': '' };
           if (state.residualLevel) {
             updatePayload['RA Residual Level'] = state.residualLevel;
             updatePayload['RA Residual Comment'] = state.residualComment || '';
@@ -1068,7 +1108,16 @@
             .then(function (r) { return r.json(); })
             .then(function () {
               actProgressSaving = false;
+              if (needsConfirmation) {
+                state.pendingClosureConfirmation = true;
+                alert(state.capaId + ' — residual risk logged. This is a Critical Action, so it stays open until a Safety Manager or Super Admin confirms the closure.');
+                render();
+                if (state.capaId) loadLog(state.capaId, function (entries) { renderActionProgressArea(entries); });
+                if (global.reloadLive) reloadLive();
+                return;
+              }
               state.status = 'Closed';
+              state.pendingClosureConfirmation = false;
               notifyIncidentActionCompleted();
               notifyIncidentResidual();
               notifyLotoAuditActionCompleted();
@@ -1094,6 +1143,67 @@
           alert('Could not reach the live sheet: ' + err);
         });
     });
+  }
+
+  /* Point (Issam, voice, 2026-12-22) — the Safety Manager/Super Admin's
+     confirmation step for a Critical Action already logged as fixed by
+     submitActionProgressAndClose() above (state.pendingClosureConfirmation
+     true). Only a role gate — canEditActionRating_() is the same
+     superadmin-or-Safety-Manager check used everywhere else in this
+     file for "the safety side only." No new note/evidence/residual
+     pick here; those were already captured when the owner logged the
+     closure — this step only confirms them and actually flips Status
+     to Closed. */
+  function confirmCriticalActionClosure() {
+    if (actProgressSaving) return;
+    if (!canEditActionRating_()) { alert('Only a Safety Manager or Super Admin can confirm this closure.'); return; }
+    actProgressSaving = true;
+    var btn = document.getElementById('cw-act-confirm-close-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Confirming…'; }
+    var logRow = {
+      'Log ID': 'LOG-' + state.capaId + '-' + Date.now(),
+      'CAPA ID': state.capaId,
+      'Date': new Date().toISOString().split('T')[0],
+      'Note': 'Closure confirmed by Safety Manager/Super Admin.',
+      'Photo URL': '',
+      'Logged By': currentUserName(),
+      'Status Change': '→ Closed',
+    };
+    fetch(SHEETS_URL + '?action=write&tab=' + LOG_TAB, { method: 'POST', body: JSON.stringify([logRow]) })
+      .then(function (r) { return r.json(); })
+      .then(function () {
+        return fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
+          method: 'POST', body: JSON.stringify({ 'Status': 'Closed', 'Pending Closure Confirmation': '' }),
+        });
+      })
+      .then(function (r) { return r.json(); })
+      .then(function () {
+        actProgressSaving = false;
+        state.status = 'Closed';
+        state.pendingClosureConfirmation = false;
+        notifyIncidentActionCompleted();
+        notifyIncidentResidual();
+        notifyLotoAuditActionCompleted();
+        notifyConfinedSpaceEntryActionCompleted();
+        notifyHeatStressLogActionCompleted();
+        notifyScaffoldInspectionActionCompleted();
+        notifyFirePumpActionCompleted();
+        notifyCraneLiftingActionCompleted();
+        notifyCraneInspectionActionCompleted();
+        notifyFirstAidKitActionCompleted();
+        notifyContractorComplianceActionCompleted();
+        notifyOhSurveillanceActionCompleted();
+        notifyChemicalSdsActionCompleted();
+        notifyForkliftInspectionActionCompleted();
+        notifyLotoJobActionCompleted();
+        notifyFireExtinguisherRoundActionCompleted();
+        alert(state.capaId + ' closure confirmed — marked Closed.'); closeWizard(); if (global.reloadLive) reloadLive();
+      })
+      .catch(function (err) {
+        actProgressSaving = false;
+        if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Close Action'; }
+        alert('Could not reach the live sheet: ' + err);
+      });
   }
 
   function actionFooterHTML() {
@@ -1636,6 +1746,7 @@
       'RA Residual Comment': state.residualComment || '',
       'RA Residual Likelihood': state.residualLikelihood || '',
       'RA Residual Consequence': state.residualConsequence || '',
+      'Pending Closure Confirmation': state.pendingClosureConfirmation ? 'Yes' : '',
       /* Point (Issam, 2026-10-10): this used to be hardcoded to 'Low'
          regardless of the real score, which action-register.html's
          badgeForSeverity doesn't even recognize (hence a blank "—" on
@@ -2980,6 +3091,13 @@
     state.residualLikelihood = col('RA Residual Likelihood');
     state.residualConsequence = col('RA Residual Consequence');
     state.autoEscalatedFromAction = col('Auto-Escalated From Action') === 'Yes'; /* Rev.122 */
+    /* Point (Issam, voice, 2026-12-22) — "the residual score should be
+       defined by the owner, but confirmed by the Safety Manager" — for
+       a Critical Action only. See submitActionProgressAndClose() and
+       confirmCriticalActionClosure() below. REQUIRES a new column on
+       the live CAPA/Action register sheet: 'Pending Closure Confirmation'
+       (Yes / blank) — see SAGCO_Critical_Action_Confirmation_Column.xlsx. */
+    state.pendingClosureConfirmation = col('Pending Closure Confirmation') === 'Yes';
     state.downgradeOpen = false;
     state.downgradeReasonDraft = '';
 
