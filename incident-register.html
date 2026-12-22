@@ -1931,10 +1931,36 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         var fromObservation = new URLSearchParams(window.location.search).get('fromObservation');
         if (fromObservation) {
           _hoTrace('calling can("add")...');
-          var canAdd = can('add');
-          _hoTrace('can("add") = ' + canAdd + ' — calling openAddFromObservation');
-          if (!canAdd){ _hoTrace('STUCK: can("add") returned false — the form will never open, this is the cause'); return; }
-          openHandOffWhenReady_(function(){ openAddFromObservation(fromObservation); _hoTraceDone(); }, []);
+          /* Point (Issam, voice, 2026-12-22) — the trace confirmed it:
+             "STUCK: can('add') returned false." can('add') reads
+             IMS_AUTH's session out of sessionStorage, and a brand-new
+             tab opened via window.open() only gets that session as a
+             CLONE of the opener tab's sessionStorage — a clone this
+             browser doesn't always finish writing before this tab's
+             own DOMContentLoaded fires. A manual hard refresh never
+             needed a clone at all (same tab, same sessionStorage
+             already in place), which is exactly why it always "fixed"
+             it. The real fix isn't a longer fixed delay (an arbitrary
+             number can still lose the race) — it's to retry the
+             permission check itself for a few seconds, the same way
+             openHandOffWhenReady_() below already retries the modal
+             open, instead of taking a single reading as final. */
+          (function waitForCanAdd_(triesLeft){
+            var canAdd = can('add');
+            if (canAdd) {
+              _hoTrace('can("add") = true — calling openAddFromObservation');
+              openHandOffWhenReady_(function(){ openAddFromObservation(fromObservation); _hoTraceDone(); }, []);
+              return;
+            }
+            if (triesLeft <= 0) {
+              _hoTrace('STUCK: can("add") still false after retrying for ~4s — the form will never open, this is the cause');
+              alert('Could not confirm your permissions in time to open the new-incident form. Please refresh the page and press "Forward to Incident Register" again.');
+              _hoTraceDone();
+              return;
+            }
+            _hoTrace('can("add") = false — retrying (' + triesLeft + ' left)');
+            setTimeout(function(){ waitForCanAdd_(triesLeft - 1); }, 200);
+          })(20);
           return;
         }
         var fromChemicalSpill = new URLSearchParams(window.location.search).get('fromChemicalSpill');
