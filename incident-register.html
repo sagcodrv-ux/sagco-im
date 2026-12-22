@@ -1123,6 +1123,29 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      never both CAPA and Action together, and never anything auto-fired
      on save. A row that already has a Decision can't be decided again
      (the toolbar button disables itself — see renderShell). */
+  /* Point (Issam, voice, 2026-12-22) — "if there is an incident with a
+     critical level... we need to take it up to CAPA" — a Critical
+     incident must not be closeable with no escalation, and shouldn't
+     even be offered the lightweight Action path; only CAPA. Confirmed
+     design: Critical -> CAPA only, no Action, no Close option at all.
+     High -> keeps the CAPA/Action choice (previously only one or the
+     other ever showed, chosen by isCapaEligible — now both show for
+     High specifically), plus Close - No Escalation, already gated by
+     decideCloseNoEscalation()'s existing required-comment check.
+     Medium/Low -> unchanged: Action + Close, same as before. */
+  function raLevelKey_(row, headers){
+    var raLevelIdx = colIdx(headers, 'RA Level');
+    var ltiIdx = colIdx(headers, 'LTI?');
+    var natIdx = colIdx(headers, 'Nature of Injury');
+    var lvl = raLevelIdx>=0 ? String(row[raLevelIdx]||'').trim().toLowerCase() : '';
+    var isLti = ltiIdx>=0 && String(row[ltiIdx]||'').trim().toUpperCase()==='YES';
+    var isFatal = natIdx>=0 && String(row[natIdx]||'').trim().toLowerCase()==='fatality';
+    if (lvl === 'critical' || isFatal) return 'critical';
+    if (lvl === 'high' || isLti) return 'high';
+    if (lvl === 'medium' || lvl === 'moderate') return 'medium';
+    if (lvl === 'low') return 'low';
+    return '';
+  }
   function openDecisionModal(tKeyName, idVal){
     if (idVal === null || idVal === undefined || idVal === '') return alert('Select a row first.');
     var data = _cache[tKeyName];
@@ -1134,26 +1157,21 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (decIdx>=0 && String(row[decIdx]||'').trim()){
       return alert('This incident already has a decision recorded: ' + row[decIdx]);
     }
-    var eligible = isCapaEligible(row, data.headers);
+    var levelKey = raLevelKey_(row, data.headers);
+    var isCritical = levelKey === 'critical';
     var root = document.getElementById('inc-modal-root');
     var idEsc = String(idVal).replace(/</g,'&lt;');
     var idJs = String(idVal).replace(/'/g,"\\'");
 
-    var raiseOptHtml = eligible
-      ? '<div class="inc-decide-opt" onclick="INC.decideRaise(\''+tKeyName+'\',\''+idJs+'\',\'CAPA\')">' +
-          '<strong>⚠ Raise CAPA</strong>' +
-          '<span>Full 7-step process — root cause, corrective action plan, IMS Manager approval, SLA tracking. For the incidents that genuinely warrant it.</span>' +
-        '</div>'
-      : '<div class="inc-decide-opt" onclick="INC.decideRaise(\''+tKeyName+'\',\''+idJs+'\',\'ACT\')">' +
-          '<strong>➕ Raise Action</strong>' +
-          '<span>Owner, due date, status — no RCA, no approval gate. Closes quickly, same register, ACT- ID.</span>' +
-        '</div>';
-
-    root.innerHTML = '<div class="inc-modal-bg" id="inc-decide-modal-bg"><div class="inc-modal">' +
-      '<h3>⚖ Decide — ' + idEsc + '</h3>' +
-      '<div class="req-text">RA Level' + (eligible ? ' (High/Critical, or LTI/fatality)' : ' (Low/Medium)') + ' decides which option applies here — only one path is offered below. This is always your call to make; nothing here fires automatically.</div>' +
-      raiseOptHtml +
-      '<div class="inc-decide-opt inc-decide-close" onclick="INC.toggleCloseComment()">' +
+    var capaOptHtml = '<div class="inc-decide-opt" onclick="INC.decideRaise(\''+tKeyName+'\',\''+idJs+'\',\'CAPA\')">' +
+        '<strong>⚠ Raise CAPA</strong>' +
+        '<span>Full 7-step process — root cause, corrective action plan, IMS Manager approval, SLA tracking. For the incidents that genuinely warrant it.</span>' +
+      '</div>';
+    var actionOptHtml = '<div class="inc-decide-opt" onclick="INC.decideRaise(\''+tKeyName+'\',\''+idJs+'\',\'ACT\')">' +
+        '<strong>➕ Raise Action</strong>' +
+        '<span>Owner, due date, status — no RCA, no approval gate. Closes quickly, same register, ACT- ID.</span>' +
+      '</div>';
+    var closeOptHtml = '<div class="inc-decide-opt inc-decide-close" onclick="INC.toggleCloseComment()">' +
         '<strong>✕ Close — No Escalation</strong>' +
         '<span>Review complete, nothing further needed. Requires a short justification — this becomes the audit record for why no CAPA/Action was raised.</span>' +
       '</div>' +
@@ -1161,7 +1179,24 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       '<div class="inc-modal-actions" id="inc-decide-close-actions" style="display:none">' +
         '<button class="inc-btn inc-btn-cancel" onclick="INC.toggleCloseComment()">Back</button>' +
         '<button class="inc-btn inc-btn-add" onclick="INC.decideCloseNoEscalation(\''+tKeyName+'\',\''+idJs+'\')">Confirm Close</button>' +
-      '</div>' +
+      '</div>';
+
+    var levelNote, optsHtml;
+    if (isCritical){
+      levelNote = 'RA Level is <strong>Critical</strong> — a Critical incident must be escalated to a CAPA. Closing with no escalation, or a lightweight Action, is not offered here.';
+      optsHtml = capaOptHtml;
+    } else if (levelKey === 'high'){
+      levelNote = 'RA Level is <strong>High</strong> — raise whichever fits: a full CAPA, or a quicker Action. Closing with no escalation needs a written reason below.';
+      optsHtml = capaOptHtml + actionOptHtml + closeOptHtml;
+    } else {
+      levelNote = 'RA Level (Low/Medium) decides which option applies here — only one path is offered below. This is always your call to make; nothing here fires automatically.';
+      optsHtml = actionOptHtml + closeOptHtml;
+    }
+
+    root.innerHTML = '<div class="inc-modal-bg" id="inc-decide-modal-bg"><div class="inc-modal">' +
+      '<h3>⚖ Decide — ' + idEsc + '</h3>' +
+      '<div class="req-text">' + levelNote + '</div>' +
+      optsHtml +
       '<div class="inc-modal-actions"><button class="inc-btn inc-btn-cancel" id="inc-decide-cancel">Cancel</button></div>' +
     '</div></div>';
     document.getElementById('inc-decide-cancel').onclick = function(){ root.innerHTML = ''; };
