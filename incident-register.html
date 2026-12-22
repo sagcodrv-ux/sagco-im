@@ -1288,28 +1288,49 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      (a future column added to TABLES.register.fields) falls into
      'Other', so nothing is ever silently dropped from the form. */
   function sectionForField_(f){
-    if (f === 'Classification' || f === 'Description') return 'What happened';
+    if (f === 'Incident ID' || f === 'Classification' || f === 'Description') return 'What happened';
     if (f === 'Location' || f === 'Date') return 'Where & when';
     if (f === 'Injury?' || f === 'Injured Person' || f === 'Nature of Injury' || f === 'LTI?' || f === 'LWD') return 'People involved';
     if (f === 'Consequence' || f === 'Likelihood' || f === 'RA Score' || f === 'RA Level') return 'Risk rating';
     if (f === 'Root Cause' || f === 'Direct Cause' || f === 'Corrective Action' || f === 'Total Cost' || f === 'Status') return 'Corrective action';
     return 'Other';
   }
+  /* Point (Issam, voice, 2026-12-22) — "where and when" and "what
+     happened" each showed up as a section title TWICE, and "corrective
+     action" three times. Root cause: TABLES.register.fields lists
+     fields in sheet-column order (Date, Classification, Location,
+     Description, ...), which interleaves sections — Date(Where&when),
+     Classification(What happened), Location(Where&when AGAIN),
+     Description(What happened AGAIN). The original version of this
+     function only merged CONSECUTIVE same-section fields, so every
+     time the section flipped back it opened a brand new header with
+     the same title. Fixed by bucketing ALL fields by section first
+     (stable — original relative order preserved within each bucket),
+     then emitting each section exactly once, in a fixed reading order,
+     regardless of where its fields fall in the underlying column
+     order. A field section() doesn't recognize still lands in
+     'Other' so nothing is silently dropped; 'Other' itself is only
+     emitted if something is actually in it. */
+  var SECTION_ORDER_ = ['What happened', 'Where & when', 'People involved', 'Risk rating', 'Corrective action', 'Other'];
+  /* Issam, voice, 2026-12-22 — "corrective action... the field is
+     labeled corrective action, right under a section ALSO titled
+     corrective action" — reads as the same word twice in a row. Only
+     this one field's displayed label changes; the data key/column
+     name ('Corrective Action') is untouched. */
+  var FIELD_LABEL_OVERRIDE_ = { 'Corrective Action': 'Action taken / planned' };
   function groupFieldsIntoSections_(fields, htmls){
-    var out = '';
-    var lastSection = null;
-    var openGrid = false;
+    var buckets = {};
     fields.forEach(function(f, i){
       var section = sectionForField_(f);
-      if (section !== lastSection){
-        if (openGrid) out += '</div>';
-        out += '<div class="inc-section-title">' + section + '</div><div class="inc-section-grid">';
-        openGrid = true;
-        lastSection = section;
-      }
-      out += htmls[i];
+      if (!buckets[section]) buckets[section] = [];
+      buckets[section].push(htmls[i]);
     });
-    if (openGrid) out += '</div>';
+    var out = '';
+    SECTION_ORDER_.forEach(function(section){
+      var items = buckets[section];
+      if (!items || !items.length) return;
+      out += '<div class="inc-section-title">' + section + '</div><div class="inc-section-grid">' + items.join('') + '</div>';
+    });
     return out;
   }
   function showModal(tKeyName, title, fields, initialValues, onSubmit, opts){
@@ -1342,7 +1363,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var isTextarea = (f === 'Description' || f === 'Corrective Action' || f === 'Root Cause' || f === 'Direct Cause');
       var inputType = isDateField ? 'date' : 'text';
       if (isTextarea){
-        return '<div class="inc-field inc-span2"><label>'+f+'</label>' +
+        var taLabelText = (tKeyName === 'register' && FIELD_LABEL_OVERRIDE_[f]) ? FIELD_LABEL_OVERRIDE_[f] : f;
+        return '<div class="inc-field inc-span2"><label>'+taLabelText+'</label>' +
           '<textarea data-field="'+f+'" rows="2">'+vEsc+'</textarea></div>';
       }
       // Not every escalated observation/incident involves a person
@@ -1430,7 +1452,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           '</div>';
       }
       var extraAttr = '';
-      return '<div class="inc-field"><label>'+f+'</label>' +
+      var labelText = (tKeyName === 'register' && FIELD_LABEL_OVERRIDE_[f]) ? FIELD_LABEL_OVERRIDE_[f] : f;
+      return '<div class="inc-field"><label>'+labelText+'</label>' +
         '<input type="'+inputType+'" data-field="'+f+'"'+extraAttr+' value="'+vEsc+'"' + (suggestions.length?' list="'+dlId+'"':'') + '>' +
         dlHtml + '</div>';
     });
