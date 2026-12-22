@@ -1857,6 +1857,16 @@
      entry) — until that's redeployed, this just gets back "Unknown
      POST action" and the Action itself still saves fine regardless,
      same fail-soft reasoning as every other notifyX() in this file. */
+  /* Point (Issam, voice, 2026-12-22) — "could we apply the same
+     concept, the same structure done for CAPA, to apply it even for
+     the Action?" The CAPA owner email (notifyNewCapaOwner, server
+     side) includes the risk level in its message line and an evidence-
+     attached block with clickable icons; this one sent neither, even
+     though the Action lane carries both (state.score via
+     riskScoreLabel_(), and state.initialEvidenceUrls — the same
+     array the CAPA lane's own evidence step populates). Only the
+     payload changes here; the HTML layout itself is built server-side
+     in notifyNewActionOwner() to match notifyNewCapaOwner()'s. */
   function notifyNewActionOwner_() {
     if (!state.caOwnerEmail) return;
     fetch(SHEETS_URL, {
@@ -1868,7 +1878,9 @@
         ownerName: state.caOwner,
         description: state.caAction,
         sourceRef: actionSourceRefLabel_(),
+        severity: riskScoreLabel_(state.score) || '',
         dueDate: state.caDueDate,
+        evidenceUrls: state.initialEvidenceUrls,
       }),
     })
       .then(function (r) { return r.json(); })
@@ -3858,6 +3870,15 @@
     if (state.lane === 'CAPA') {
       state.lockedFromIncident = true;
       state.severity = classify(state.score);
+      /* Point (Issam, voice, 2026-12-22) — "could we pre-fill that
+         one" (the CAPA's Root Cause) from the incident's own quick
+         Root Cause note, so nobody re-types it. This is a STARTING
+         POINT only — the incident's note is a short first-look guess,
+         the CAPA's own Root Cause Analysis step is where the safety
+         team does the real, formal RCA, and they can freely overwrite
+         this. Direct Cause/Total Cost/Corrective Action were not asked
+         for and are left as the CAPA's own separate fields, untouched. */
+      state.rcaDetail = ctx.rootCause || '';
     }
     loadUserDirectory(render);
 
