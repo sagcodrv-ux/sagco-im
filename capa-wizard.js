@@ -2741,7 +2741,6 @@
             notifyForkliftInspectionActionCompleted();
             notifyLotoJobActionCompleted();
             notifyFireExtinguisherRoundActionCompleted();
-            carryOverObservationPhoto(state.capaId, state.sourceObservationCaseId);
             carryOverChecklistPhotos(state.capaId);
             /* Rev.122 (Issam, voice, 2026-12-17) — "once you specify
                the owner and confirm the action... should be sent to
@@ -2750,12 +2749,25 @@
                persist() above); a plain Action never did. Fixed here —
                an auto-switched record gets the CAPA-style email
                (genuinely a CAPA now), a genuine Action gets its own. */
+            /* Rev.2026-12-22 (Issam, voice) — the owner email now needs
+               a carried-over Observation photo's URL in its own
+               evidenceUrls payload (see carryOverObservationPhoto()'s
+               doc comment below), so it can no longer fire in the same
+               tick the carry-over merely starts — it waits for
+               carryOverObservationPhoto's done callback instead
+               (fires immediately, same as before, when there's no
+               sourceObservationCaseId to carry a photo from at all). */
+            carryOverObservationPhoto(state.capaId, state.sourceObservationCaseId, function () {
+              if (autoSev) {
+                state.lane = 'CAPA';
+                notifyAutoCapaOwner_();
+              } else {
+                notifyNewActionOwner_();
+              }
+            });
             if (autoSev) {
-              state.lane = 'CAPA';
-              notifyAutoCapaOwner_();
               alert(state.capaId + ' saved as a CAPA — this scored ' + autoSev.key + ' (' + state.score + '), so it needs root cause analysis and an approved corrective action plan, not just a plain Action. No extra approval was needed to raise it; continue it anytime from "Continue a CAPA."');
             } else {
-              notifyNewActionOwner_();
               alert(state.capaId + ' saved.');
             }
             closeWizard();
@@ -3453,19 +3465,40 @@
       .catch(function () { /* silent — a missing/unreachable source checklist row is not worth surfacing an error for */ });
   }
 
-  function carryOverObservationPhoto(capaId, sourceCaseId) {
-    if (!sourceCaseId) return;
+  /* Point (Issam, voice, 2026-12-22) — "there is no photo link, as
+     well as what is existing on the CAPA email... the evidence
+     attached, you get my idea." This carry-over only ever logged the
+     carried photo into the Implementation Log's own 'Photo URL' cell
+     — it never reached state.initialEvidenceUrls, the array
+     notifyNewActionOwner_() actually reads for its evidenceUrls
+     payload (see that function above). So the owner email's "Evidence
+     attached" block was always empty for a photo that arrived this
+     way, even though the record itself shows the photo fine. Fixed by
+     (1) pushing each uploaded evidenceLink onto
+     state.initialEvidenceUrls too, and (2) accepting an optional done
+     callback so the caller (persistAction's save handler) can hold
+     off sending the owner email until every carried photo has
+     actually finished uploading, instead of firing the email in the
+     same tick the upload merely starts. */
+  function carryOverObservationPhoto(capaId, sourceCaseId, done) {
+    done = done || function () {};
+    if (!sourceCaseId) { done(); return; }
     fetch(SHEETS_URL + '?action=getObsPhotos&caseId=' + encodeURIComponent(sourceCaseId))
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        if (!data || data.error || !data.photos || !data.photos.length) return;
-        data.photos.filter(function (p) { return p.dataUrl; }).forEach(function (p) {
+        if (!data || data.error || !data.photos || !data.photos.length) { done(); return; }
+        var toUpload = data.photos.filter(function (p) { return p.dataUrl; });
+        if (!toUpload.length) { done(); return; }
+        var remaining = toUpload.length;
+        function oneDone() { remaining--; if (remaining <= 0) done(); }
+        toUpload.forEach(function (p) {
           fetch(p.dataUrl)
             .then(function (res) { return res.blob(); })
             .then(function (blob) {
               var file = new File([blob], p.fileName || (sourceCaseId + '-photo.jpg'), { type: blob.type || 'image/jpeg' });
               uploadEvidence(file, capaId, function (evidenceLink) {
-                if (!evidenceLink) return; /* upload failed — nothing worth logging; the person can still attach it manually later */
+                if (!evidenceLink) { oneDone(); return; } /* upload failed — nothing worth logging; the person can still attach it manually later */
+                state.initialEvidenceUrls.push(evidenceLink);
                 var logRow = {
                   'Log ID': 'LOG-' + capaId + '-' + Date.now(),
                   'CAPA ID': capaId,
@@ -3476,13 +3509,14 @@
                   'Status Change': '',
                 };
                 fetch(SHEETS_URL + '?action=write&tab=' + LOG_TAB, { method: 'POST', body: JSON.stringify([logRow]) })
-                  .catch(function () { /* silent — the Action itself is already saved; a missed auto-log entry isn't worth alarming over */ });
+                  .catch(function () { /* silent — the Action itself is already saved; a missed auto-log entry isn't worth alarming over */ })
+                  .then(oneDone, oneDone);
               });
             })
-            .catch(function () { /* silent — same reasoning as above */ });
+            .catch(function () { oneDone(); /* silent — same reasoning as above */ });
         });
       })
-      .catch(function () { /* silent — a missing/unreachable source photo is not worth surfacing an error for */ });
+      .catch(function () { done(); /* silent — a missing/unreachable source photo is not worth surfacing an error for */ });
   }
 
   function submitProgress(capaId, headers, row, statusChange, entries) {
