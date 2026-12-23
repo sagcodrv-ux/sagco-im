@@ -206,7 +206,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
                'Scenario Description','Time of Declaration','First Responder Response Time',
                'Alarm Sounded','Assembled at Point','Ambulance/Medical Called',
                'Finish Time','Total Time Elapsed','Previous Total Time','Production Lines Affected',
-               'Deficiency Observed','Corrective Actions','Photos','Attachments','Remarks',
+               'Deficiency Observed','Corrective Actions','Attachments','Remarks',
                'Observer(s)','HSE In Charge','Status'],
       selectFields: {
         'Emergency Situation': SCENARIOS,
@@ -217,7 +217,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // Multi-line by nature on the real paper form — a scenario
       // narrative, a deficiency write-up, a list of corrective actions,
       // or a per-photo log can't realistically be one line.
-      textareaFields: ['Scenario Description','Deficiency Observed','Corrective Actions','Photos','Remarks'],
+      textareaFields: ['Scenario Description','Deficiency Observed','Corrective Actions','Remarks'],
       filterField: 'Emergency Situation',
       // Rev.2 (Issam, screenshot of the real SST-FRM-40 print output,
       // 2026-11-11) — corrected to match the actual paper form's own
@@ -241,7 +241,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         { title: 'Action Recommended for Improvement', fields: ['Corrective Actions'] },
         { title: 'Attachments & Remarks', fields: ['Attachments','Remarks'] },
         { title: 'Sign-off', fields: ['Observer(s)','HSE In Charge','Status'] },
-        { title: 'Photos', fields: ['Photos'] },
+        // Point (Issam, voice, 2026-12-23) — dropped the old "Photos"
+        // section (a free-text Date|Time|Location|Description box,
+        // matched to uploaded images purely by typing order — "not
+        // that much a good idea"). Each photo now carries its own
+        // comment and editable date/time directly, via the 📷 Photos
+        // button/modal (see managePhotosModal()) — no separate text
+        // log to keep in sync by hand.
       ]
     }
   };
@@ -593,7 +599,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       if (taFields.indexOf(f) > -1){
         var hint = '';
         if (f === 'Corrective Actions') hint = '<span class="md-hint">One per line: Recommendation | Responsibility | Date</span>';
-        if (f === 'Photos') hint = '<span class="md-hint">One per line: Date | Time | Location | Description (actual image files go via the 📷 Photos button)</span>';
         return '<div class="md-field"><label>'+f+'</label><textarea data-field="'+f+'">'+String(v).replace(/</g,'&lt;')+'</textarea>'+hint+'</div>';
       }
       var isDateField = /date$/i.test(f.trim());
@@ -636,10 +641,28 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   /* ── Photo evidence — reuses the EXACT SAME Google Drive attachment
      backend already live for PTW/Document Register (uploadFilePicker /
      listFiles / deleteAttachment), keyed by this record's own Drill ID
-     in the same generic "docId" slot. Zero Apps Script changes needed —
-     identical mechanism to ptw-register.html's managePhotosModal. ──── */
+     in the same generic "docId" slot.
+     Rev.2026-12-23 (Issam, voice) — was multi-select-and-upload with no
+     per-photo comment, pairing a photo with its date/time/location/
+     description purely by matching the order it was typed in a
+     separate free-text field on the Edit Drill form ("not that much a
+     good idea" — Issam's words). Replaced with one photo at a time:
+     pick the file, write its own short comment, confirm or adjust the
+     date/time (pre-filled to now), then Add — each photo is now a real,
+     self-contained entry, stored directly on the attachment record
+     itself (the 'Revision Note'/caption and date/time columns already
+     existed on the Attachments sheet but were unused here — see
+     uploadFileFromPicker()/recordAttachmentInSheet() in the Apps
+     Script, both now updated to accept and store them). Needs that
+     updated Apps Script deployed — the caption/date are silently
+     dropped against the old one, with the photo still uploading fine. */
   function photoThumbUrl(fileId){
     return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(fileId) + '&sz=w400';
+  }
+  function nowForDatetimeLocal(){
+    var d = new Date();
+    var pad = function(n){ return (n<10?'0':'')+n; };
+    return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
   }
   function loadAndRenderPhotoGrid(idVal){
     var gridEl = document.getElementById('md-photo-grid');
@@ -655,46 +678,45 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         }
         var canDel = can('delete');
         gridEl.innerHTML = files.map(function(f){
+          var caption = String(f.revNote||'').trim();
           return '<div class="md-photo-item">' +
             '<a href="'+String(f.webViewLink||'#').replace(/"/g,'&quot;')+'" target="_blank" title="'+String(f.fileName||'').replace(/"/g,'&quot;')+'">' +
               '<img src="'+photoThumbUrl(f.fileId)+'" alt="" loading="lazy"></a>' +
             (canDel ? '<span class="md-photo-del" title="Remove photo" onclick="MD.deletePhoto(\''+idVal+'\',\''+String(f.fileId).replace(/'/g,"\\'")+'\')">✕</span>' : '') +
+            (caption ? '<div class="md-photo-meta" style="white-space:normal;font-weight:600;color:var(--mdw-text)">'+caption.replace(/</g,'&lt;')+'</div>' : '') +
             '<div class="md-photo-meta">'+String(f.date||f.uploadedDate||'').replace(/</g,'&lt;')+(f.uploadedBy?' · '+String(f.uploadedBy).replace(/</g,'&lt;'):'')+'</div>' +
           '</div>';
         }).join('');
       })
       .catch(function(){ gridEl.innerHTML = '<div style="padding:16px;text-align:center;color:#E06060;font-size:11px">Could not load photos — check your connection.</div>'; });
   }
-  function uploadStagedPhotos(files, idVal, done){
-    var uploaded = 0, failed = 0;
-    function uploadOne(file){
-      return new Promise(function(resolve){
-        var reader = new FileReader();
-        reader.onerror = function(){ failed++; resolve(); };
-        reader.onload = function(ev){
-          var b64 = ev.target.result.split(',')[1];
-          fetch(SHEETS_URL, { method:'POST', body: JSON.stringify({
-            action:'uploadFilePicker', docId: idVal, username: currentUsername(),
-            fileName: file.name, mimeType: file.type || 'image/jpeg', b64: b64
-          }) }).then(function(r){ return r.json(); })
-            .then(function(res){ if (res && res.ok) uploaded++; else failed++; resolve(); })
-            .catch(function(){ failed++; resolve(); });
-        };
-        reader.readAsDataURL(file);
-      });
-    }
-    var chain = Promise.resolve();
-    files.forEach(function(file){ chain = chain.then(function(){ return uploadOne(file); }); });
-    chain.then(function(){ done(uploaded, failed); });
+  function uploadOnePhoto(file, caption, capturedAt, idVal, done){
+    var reader = new FileReader();
+    reader.onerror = function(){ done(false); };
+    reader.onload = function(ev){
+      var b64 = ev.target.result.split(',')[1];
+      fetch(SHEETS_URL, { method:'POST', body: JSON.stringify({
+        action:'uploadFilePicker', docId: idVal, username: currentUsername(),
+        fileName: file.name, mimeType: file.type || 'image/jpeg', b64: b64,
+        caption: caption || '', capturedAt: capturedAt || ''
+      }) }).then(function(r){ return r.json(); })
+        .then(function(res){ done(!!(res && res.ok)); })
+        .catch(function(){ done(false); });
+    };
+    reader.readAsDataURL(file);
   }
   function managePhotosModal(idVal){
     var root = document.getElementById('md-modal-root');
     var canUpload = can('edit');
     root.innerHTML = '<div class="md-modal-bg" id="md-photo-modal-bg"><div class="md-modal" style="width:560px">' +
       '<h3>📷 Photos — ' + String(idVal).replace(/</g,'&lt;') + '</h3>' +
-      (canUpload ? '<div class="md-field"><label>Add Photos <span style="font-weight:400;opacity:.7">(select one or more, JPG/PNG)</span></label>' +
-        '<input type="file" id="md-photo-input" accept="image/*" multiple>' +
-        '<div id="md-photo-upload-status" style="font-size:10px;margin-top:6px;min-height:14px"></div></div>' : '') +
+      (canUpload ?
+        '<div class="md-field"><label>Add a Photo</label><input type="file" id="md-photo-input" accept="image/*"></div>' +
+        '<div class="md-field"><label>Comment</label><textarea id="md-photo-caption" placeholder="What does this photo show?"></textarea></div>' +
+        '<div class="md-field"><label>Date &amp; Time</label><input type="datetime-local" id="md-photo-datetime" value="'+nowForDatetimeLocal()+'"></div>' +
+        '<div class="md-field" style="margin-bottom:14px"><button class="md-btn md-btn-add" id="md-photo-add-btn">+ Add Photo</button>' +
+        '<span id="md-photo-upload-status" style="font-size:10px;margin-left:8px"></span></div>'
+        : '') +
       '<div id="md-photo-grid" class="md-photo-grid"></div>' +
       '<div class="md-modal-actions"><button class="md-btn md-btn-cancel" id="md-photo-close">Close</button></div>' +
     '</div></div>';
@@ -702,19 +724,28 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     document.getElementById('md-photo-modal-bg').onclick = function(e){ if (e.target.id==='md-photo-modal-bg') root.innerHTML=''; };
     loadAndRenderPhotoGrid(idVal);
     if (canUpload){
-      var fi = document.getElementById('md-photo-input');
-      fi.addEventListener('change', function(){
-        var files = Array.from(fi.files||[]);
-        if (!files.length) return;
+      var addBtn = document.getElementById('md-photo-add-btn');
+      addBtn.onclick = function(){
+        var fi = document.getElementById('md-photo-input');
+        var file = (fi.files||[])[0];
         var statusEl = document.getElementById('md-photo-upload-status');
-        fi.disabled = true;
-        if (statusEl) statusEl.textContent = 'Uploading ' + files.length + ' photo(s)…';
-        uploadStagedPhotos(files, idVal, function(done, failed){
-          fi.disabled = false; fi.value = '';
-          if (statusEl){ statusEl.textContent = done+' uploaded'+(failed?', '+failed+' failed':'')+'.'; statusEl.style.color = failed ? '#E06060' : '#6FCF97'; }
-          loadAndRenderPhotoGrid(idVal);
+        if (!file){ if (statusEl){ statusEl.textContent = 'Choose a photo first.'; statusEl.style.color = '#E06060'; } return; }
+        var caption = document.getElementById('md-photo-caption').value.trim();
+        var dtVal = document.getElementById('md-photo-datetime').value;
+        var capturedAt = dtVal ? dtVal.replace('T',' ') : '';
+        addBtn.disabled = true;
+        if (statusEl){ statusEl.textContent = 'Uploading…'; statusEl.style.color = ''; }
+        uploadOnePhoto(file, caption, capturedAt, idVal, function(ok){
+          addBtn.disabled = false;
+          if (statusEl){ statusEl.textContent = ok ? 'Added.' : 'Upload failed — try again.'; statusEl.style.color = ok ? '#6FCF97' : '#E06060'; }
+          if (ok){
+            fi.value = '';
+            document.getElementById('md-photo-caption').value = '';
+            document.getElementById('md-photo-datetime').value = nowForDatetimeLocal();
+            loadAndRenderPhotoGrid(idVal);
+          }
         });
-      });
+      };
     }
   }
 
@@ -783,32 +814,39 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       return '<tr><td style="width:24px;text-align:center">'+(i+1)+'</td><td>'+pfEsc(a.rec)+'</td><td>'+pfEsc(a.resp)+'</td><td>'+pfEsc(a.date)+'</td></tr>';
     }).join('');
 
+    // Rev.2026-12-23 (Issam, voice) — the old free-text "Photos" field
+    // (Date|Time|Location|Description, one line per photo, matched to
+    // an uploaded file purely by typing order — Rev.4 below) is gone
+    // from the Edit Drill form now; each photo carries its own comment
+    // and date/time directly on the attachment record (see
+    // managePhotosModal()). Still read for OLD drills recorded before
+    // this change: parsePhotoLines()/photoBlocks[i] only fills in for
+    // a file that has no caption of its own (f.revNote empty) — a
+    // drill photographed after this change never needs it, since
+    // every new upload carries its own caption and date already.
     var photoBlocks = parsePhotoLines(rec['Photos']);
-    // Rev.4 (Issam, voice, 2026-11-11) — each printed photo box now
-    // holds BOTH the uploaded image and its own date/time/location/
-    // description together, matched by order: the first uploaded
-    // file pairs with the first typed log line, the second with the
-    // second, and so on — same pairing rule Issam asked for, by
-    // position rather than file name. Entries and files are entered
-    // in the same order, so this needs no extra data. An uploaded
-    // file with no matching log line still prints with just its
-    // upload date; a log line with no matching file still prints as
-    // text only, same as before this fix.
     uploadedFiles = uploadedFiles || [];
     var pairCount = Math.max(photoBlocks.length, uploadedFiles.length);
     var photoHtml = pairCount ? (function(){
       var out = '';
       for (var i = 0; i < pairCount; i++){
-        var p = photoBlocks[i];
         var f = uploadedFiles[i];
+        var caption = f ? String(f.revNote||'').trim() : '';
+        var p = (!caption) ? photoBlocks[i] : null; // legacy fallback only when this file has no caption of its own
         var imgHtml = f
           ? '<a href="'+String(f.webViewLink||'#').replace(/"/g,'&quot;')+'" target="_blank">'
             + '<img class="pf-photo-combo-img" src="'+photoThumbUrl(f.fileId)+'" alt=""></a>'
           : '<div class="pf-photo-combo-noimg">No image uploaded for this entry</div>';
-        var detailsHtml = p
-          ? '<div class="pf-grid4">'+pfField('Date', p.date)+pfField('Time', p.time)+pfField('Location', p.loc)+'</div>'
-            + '<div class="pf-field"><span class="pf-label">Description:</span><span class="pf-value">'+pfEsc(p.desc)+'</span></div>'
-          : '<div class="pf-note">'+(f ? 'No log entry typed for this photo — uploaded '+pfEsc(f.date||f.uploadedDate||'')+(f.uploadedBy?' by '+pfEsc(f.uploadedBy):'') : '')+'</div>';
+        var detailsHtml;
+        if (caption){
+          detailsHtml = '<div class="pf-field"><span class="pf-label">Date/Time:</span><span class="pf-value">'+pfEsc(f.date||f.uploadedDate||'')+'</span></div>'
+            + '<div class="pf-field"><span class="pf-label">Comment:</span><span class="pf-value">'+pfEsc(caption)+'</span></div>';
+        } else if (p){
+          detailsHtml = '<div class="pf-grid4">'+pfField('Date', p.date)+pfField('Time', p.time)+pfField('Location', p.loc)+'</div>'
+            + '<div class="pf-field"><span class="pf-label">Description:</span><span class="pf-value">'+pfEsc(p.desc)+'</span></div>';
+        } else {
+          detailsHtml = '<div class="pf-note">'+(f ? 'No comment entered for this photo — uploaded '+pfEsc(f.date||f.uploadedDate||'')+(f.uploadedBy?' by '+pfEsc(f.uploadedBy):'') : '')+'</div>';
+        }
         out += '<div class="pf-photo-combo"><div class="pf-photo-hdr">Photo #'+(i+1)+'</div>'
           + '<div class="pf-photo-combo-row">' + imgHtml + '<div class="pf-photo-combo-details">' + detailsHtml + '</div></div></div>';
       }
