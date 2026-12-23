@@ -146,6 +146,16 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 .md-dark-wrap .md-yn-btn:first-child{border-right:1px solid var(--mdw-border)}
 .md-dark-wrap .md-yn-btn.md-yn-sel-yes{background:var(--mdw-grn);color:#06241a}
 .md-dark-wrap .md-yn-btn.md-yn-sel-no{background:var(--mdw-red);color:#2a0a08}
+.md-dark-wrap .md-ca-table{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.md-dark-wrap .md-ca-row{display:grid;grid-template-columns:2fr 1fr 1fr 24px;gap:6px;align-items:center}
+.md-dark-wrap .md-ca-row input{width:100%}
+.md-dark-wrap .md-ca-removerow{background:transparent;border:1px solid var(--mdw-border);color:var(--mdw-text-muted);
+  border-radius:6px;cursor:pointer;padding:2px 5px;font-size:11px;line-height:1}
+.md-dark-wrap .md-ca-removerow:hover{border-color:var(--mdw-red);color:var(--mdw-red)}
+.md-dark-wrap .md-ca-addrow{margin-top:8px;background:transparent;border:1px dashed var(--mdw-border-gold);
+  color:var(--mdw-gold-lt);border-radius:8px;cursor:pointer;padding:5px 12px;font-size:11px;font-weight:600}
+.md-dark-wrap .md-ca-addrow:hover{background:var(--mdw-bg3)}
+.md-dark-wrap .md-ca-addrow:disabled{opacity:.4;cursor:not-allowed}
 .md-dark-wrap .md-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 .md-dark-wrap .md-modal-actions .md-btn-cancel{background:var(--mdw-bg3)}
 .md-dark-wrap .md-photo-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;
@@ -192,6 +202,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 .md-dark-wrap .nb-red{background:rgba(240,104,92,.15);color:var(--mdw-red);border-color:rgba(240,104,92,.4)}
 .md-dark-wrap .nb-amb{background:rgba(232,179,57,.15);color:var(--mdw-amb);border-color:rgba(232,179,57,.4)}
 .md-dark-wrap .nb-grn{background:rgba(79,203,158,.15);color:var(--mdw-grn);border-color:rgba(79,203,158,.4)}
+.md-dark-wrap .nb-blu{background:rgba(91,155,213,.15);color:var(--mdw-blue);border-color:rgba(91,155,213,.4)}
 .md-dark-wrap .md-detail-row td{background:rgba(255,255,255,.03);padding:10px 14px;border-top:1px dashed rgba(255,255,255,.12)}
 .md-dark-wrap .md-detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 18px}
 .md-dark-wrap .md-detail-item{font-size:11px;line-height:1.5}
@@ -229,22 +240,31 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // Register the same way every other OC-01 register works, no
       // pass/fail gating.
       hasEscalate: true,
+      // Point (Issam, voice, 2026-12-23) — "why specify attachment as a
+      // text field... nothing" — dropped entirely; the photo section
+      // (real uploaded files, each with its own comment/date) already
+      // does that job, so a typed text duplicate of it is gone.
       fields: ['Drill ID','Date','Time','Area & Location','Number of Participants','Emergency Situation',
                'Scenario Description','Time of Declaration','First Responder Response Time',
                'Alarm Sounded','Assembled at Point','Ambulance/Medical Called',
                'Finish Time','Total Time Elapsed','Previous Total Time','Production Lines Affected',
-               'Deficiency Observed','Corrective Actions','Attachments','Remarks',
+               'Deficiency Observed','Corrective Actions','Remarks',
                'Observer(s)','HSE In Charge','Status'],
       selectFields: {
         'Emergency Situation': SCENARIOS,
         'Alarm Sounded': YESNO, 'Assembled at Point': YESNO, 'Ambulance/Medical Called': YESNO,
-        'Production Lines Affected': YESNO,
-        'Status': ['Open','Closed']
+        'Production Lines Affected': YESNO
+        // Point (Issam, voice, 2026-12-23) — "the status should be
+        // initially open automatically, not to be selected by us."
+        // Status is no longer a manual dropdown (was ['Open','Closed']
+        // here) — see renderStatusField(), computed from whether
+        // Corrective Actions is empty and which Save button was used.
       },
       // Multi-line by nature on the real paper form — a scenario
-      // narrative, a deficiency write-up, a list of corrective actions,
-      // or a per-photo log can't realistically be one line.
-      textareaFields: ['Scenario Description','Deficiency Observed','Corrective Actions','Remarks'],
+      // narrative, a deficiency write-up can't realistically be one
+      // line. Corrective Actions renders as its own row-table now (see
+      // renderCorrectiveActionsTable()), not a plain textarea.
+      textareaFields: ['Scenario Description','Deficiency Observed','Remarks'],
       filterField: 'Emergency Situation',
       // Rev.2 (Issam, screenshot of the real SST-FRM-40 print output,
       // 2026-11-11) — corrected to match the actual paper form's own
@@ -287,7 +307,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         { title: 'Production Lines and Finish Goods Pallets Situation', fields: ['Production Lines Affected'] },
         { title: 'Deficiency Observed During the Exercise', fields: ['Deficiency Observed'] },
         { title: 'Action Recommended for Improvement', fields: ['Corrective Actions'] },
-        { title: 'Attachments & Remarks', fields: ['Attachments','Remarks'] },
+        { title: 'Remarks', fields: ['Remarks'] },
         { title: 'Sign-off', fields: ['Observer(s)','HSE In Charge','Status'],
           rows: [['Observer(s)','HSE In Charge']] },
         // Point (Issam, voice, 2026-12-23) — dropped the old "Photos"
@@ -505,7 +525,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           var cell = row[ci];
           if (data.headers[ci] === 'Status'){
             var stv = String(cell||'').trim();
-            var cls = stv.toLowerCase()==='closed' ? 'nb-grn' : 'nb-amb';
+            var stvLower = stv.toLowerCase();
+            var cls = stvLower==='closed' ? 'nb-grn' : (stvLower==='ready to close' ? 'nb-blu' : 'nb-amb');
             html += '<td>'+(stv?'<span class="nb '+cls+'">'+stv+'</span>':formatCell(cell))+'</td>';
           } else {
             html += '<td>' + formatCell(cell) + '</td>';
@@ -632,6 +653,61 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      write-up) in a way PTW's own fields weren't. ─────────────────── */
   function fieldHiddenId(f){ return 'md-hidden-' + f.replace(/[^a-zA-Z0-9]/g,'_'); }
 
+  // Point (Issam, voice, 2026-12-23) — "for the corrective action, you
+  // cannot do a simple table better than this, better than the bars?"
+  // Replaces the old one-line-per-action, bar-separated textarea with
+  // a real row table (Recommendation / Responsibility / Date + Add
+  // Row), while still storing and loading the exact same
+  // "Recommendation | Responsibility | Date" text in the Corrective
+  // Actions cell — parseActionLines() (already used by the print
+  // report) and this table read/write the identical format, so
+  // nothing on the backend or in old records changes. Capped at 4 rows
+  // to match the printed SST-FRM-40's own 4-row table — same limit
+  // the old textarea silently had already (parseActionLines only ever
+  // read the first 4 lines).
+  var MD_CA_MAX_ROWS = 4;
+  function caRowHtml(r, i){
+    var canRemove = i > 0;
+    return '<div class="md-ca-row" data-idx="'+i+'">' +
+      '<input type="text" placeholder="Recommendation" data-ca="rec" value="'+String(r.rec||'').replace(/"/g,'&quot;')+'" oninput="MD._caSync()">' +
+      '<input type="text" placeholder="Responsibility" data-ca="resp" value="'+String(r.resp||'').replace(/"/g,'&quot;')+'" oninput="MD._caSync()">' +
+      '<input type="text" placeholder="Date" data-ca="date" value="'+String(r.date||'').replace(/"/g,'&quot;')+'" oninput="MD._caSync()">' +
+      (canRemove ? '<button type="button" class="md-ca-removerow" title="Remove row" onclick="MD._caRemoveRow(this)">✕</button>' : '<span></span>') +
+    '</div>';
+  }
+  function renderCorrectiveActionsTable(f, v){
+    var parsed = parseActionLines(v).filter(function(r){ return r.rec || r.resp || r.date; });
+    if (!parsed.length) parsed = [{rec:'',resp:'',date:''}];
+    var hid = '<input type="hidden" id="'+fieldHiddenId(f)+'" data-field="'+f+'" value="'+String(v||'').replace(/"/g,'&quot;')+'">';
+    var rowsHtml = parsed.map(caRowHtml).join('');
+    var addBtn = '<button type="button" class="md-ca-addrow" id="md-ca-addrow-btn" onclick="MD._caAddRow()">+ Add Row</button>';
+    return '<div class="md-field md-ca-field"><label>'+f+'</label>' + hid +
+      '<div class="md-ca-table" id="md-ca-table">'+rowsHtml+'</div>' + addBtn +
+      '<span class="md-hint">Recommendation · Responsibility · Date — up to '+MD_CA_MAX_ROWS+' rows print on the report.</span></div>';
+  }
+
+  // Point (Issam, voice, 2026-12-23) — "the status should be initially
+  // open automatically, not to be selected by us... if there is no
+  // action, ready to close... once save and close, it will be
+  // closed... if there is some corrective action, status should be
+  // directly open." Status is read-only in the form now — a badge
+  // computed from whether Corrective Actions has any content — and
+  // the actual value saved depends on which Save button was pressed
+  // (see showModal()'s two save buttons below), not on anything typed
+  // here.
+  function computeDrillStatus(caText){
+    return String(caText||'').trim() ? 'Open' : 'Ready to Close';
+  }
+  function renderStatusField(f, v){
+    // The real computed value is set right after the modal is
+    // inserted (see syncStatusBadge() call in showModal), once the
+    // Corrective Actions hidden field exists in the DOM to read from.
+    return '<div class="md-field"><label>'+f+'</label>' +
+      '<input type="hidden" id="'+fieldHiddenId(f)+'" data-field="'+f+'" value="'+String(v||'').replace(/"/g,'&quot;')+'">' +
+      '<span class="nb nb-amb" id="md-status-badge" style="font-size:12px">'+(v||'Ready to Close')+'</span>' +
+      '<span class="md-hint">Set automatically from Corrective Actions and the Save button used.</span></div>';
+  }
+
   function showModal(tKeyName, title, fields, initialValues, onSubmit, photoIdVal){
     var root = document.getElementById('md-modal-root');
     var cfg = TABLES[tKeyName];
@@ -664,10 +740,50 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           '<button type="button" class="md-yn-btn'+(vLower==='no'?' md-yn-sel-no':'')+'" onclick="MD._yesNoSelect(this,\''+f+'\',\'No\')">No</button>' +
         '</div></div>';
     }
+    // Point (Issam, voice, 2026-12-23) — "the observer should be the
+    // safety manager... HSE in charge should be based on the user
+    // profile... check whether you have safety controller... if we
+    // have many HSE controller, we should have the list." Pull real
+    // people from User Management (IMS_AUTH.getUsers()) by job title,
+    // instead of a free-typed name — Observer(s) from whoever's title
+    // says Safety Manager, HSE In Charge from whoever's title says
+    // Safety/HSE Controller. If no one in User Management carries that
+    // title yet (none of the seeded accounts do), this quietly falls
+    // back to a plain text field rather than blocking the form on an
+    // empty dropdown — add that person's title in User Management and
+    // reopen the form to get the dropdown.
+    var ROLE_FIELD_TITLES = {
+      'Observer(s)':   ['safety manager'],
+      'HSE In Charge': ['safety controller','hse controller']
+    };
+    function usersMatchingTitle(keywords){
+      if (typeof IMS_AUTH === 'undefined' || !IMS_AUTH.getUsers) return [];
+      return IMS_AUTH.getUsers().filter(function(u){
+        if (!u || u.status === 'Inactive') return false;
+        var t = String(u.title||'').toLowerCase();
+        return keywords.some(function(k){ return t.indexOf(k) > -1; });
+      });
+    }
+    function renderRoleField(f, v){
+      var matches = usersMatchingTitle(ROLE_FIELD_TITLES[f]);
+      if (!matches.length){
+        return '<div class="md-field"><label>'+f+'</label><input type="text" data-field="'+f+'" value="'+String(v).replace(/"/g,'&quot;')+'">' +
+          '<span class="md-hint">No one with that title in User Management yet — add them there for a dropdown here.</span></div>';
+      }
+      var names = matches.map(function(u){ return u.name; });
+      var sel = v && names.indexOf(v) > -1 ? v : (names.length === 1 ? names[0] : '');
+      var optsHtml = '<option value=""></option>' + names.map(function(n){
+        return '<option value="'+n.replace(/"/g,'&quot;')+'"'+(n===sel?' selected':'')+'>'+n+'</option>';
+      }).join('');
+      return '<div class="md-field"><label>'+f+'</label><select data-field="'+f+'">'+optsHtml+'</select></div>';
+    }
     function renderField(f, fi){
       var v = (initialValues && initialValues[f] !== undefined) ? initialValues[f] : '';
       var vEsc = String(v).replace(/"/g,'&quot;');
       if (f === 'Emergency Situation') return renderScenarioChips(f, v);
+      if (f === 'Corrective Actions') return renderCorrectiveActionsTable(f, v);
+      if (f === 'Status') return renderStatusField(f, v);
+      if (ROLE_FIELD_TITLES[f]) return renderRoleField(f, v);
       if (selFields[f] === YESNO) return renderYesNoToggle(f, v);
       if (selFields[f]){
         var optsHtml = '<option value=""></option>' + selFields[f].map(function(o){
@@ -677,12 +793,20 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       }
       if (taFields.indexOf(f) > -1){
         var hint = '';
-        if (f === 'Corrective Actions') hint = '<span class="md-hint">One per line: Recommendation | Responsibility | Date</span>';
         return '<div class="md-field"><label>'+f+'</label><textarea data-field="'+f+'">'+String(v).replace(/</g,'&lt;')+'</textarea>'+hint+'</div>';
       }
       var isDateField = /date$/i.test(f.trim());
       var inputType = isDateField ? 'date' : 'text';
-      return '<div class="md-field"><label>'+f+'</label><input type="'+inputType+'" data-field="'+f+'" value="'+vEsc+'"></div>';
+      // Point (Issam, voice, 2026-12-23) — "from the time of adding the
+      // mock drill, you can even add the photo." Photos now attach
+      // under the Drill ID in Add mode too (see photoIdVal below, now
+      // passed on Add using the same auto-suggested ID), so that ID
+      // has to stay fixed once the form opens — editing it after a
+      // photo's already been uploaded under the old number would
+      // orphan that photo. Locked read-only in Add only; Edit keeps
+      // the Drill ID editable exactly as before.
+      var readOnly = (f === cfg.idCol && /^Add /.test(title)) ? ' readonly' : '';
+      return '<div class="md-field"><label>'+f+'</label><input type="'+inputType+'" data-field="'+f+'" value="'+vEsc+'"'+readOnly+'></div>';
     }
 
     // Sectioned layout when the table config provides one (matches the
@@ -732,10 +856,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // same place.
     var photoSectionHtml = photoIdVal ? ('<div class="md-modal-sec">📷 Photos</div>' + buildPhotoManagerHtml(photoIdVal, can('edit'))) : '';
 
+    // Point (Issam, voice, 2026-12-23) — Status is no longer a manual
+    // choice; a second "Save & Close" button appears alongside Save
+    // whenever this table has a Status field. It only does anything
+    // different from Save when there are no corrective actions (it's
+    // disabled otherwise, via _syncStatusBadge below) — with actions
+    // pending, the drill stays Open regardless of which button is
+    // pressed, and closes on its own once the escalated Action closes.
+    var hasStatus = fields.indexOf('Status') > -1;
+    var saveCloseBtn = hasStatus
+      ? '<button class="md-btn md-btn-cancel" id="md-modal-saveclose" title="Only available when there are no open corrective actions">Save &amp; Close</button>'
+      : '';
+
     root.innerHTML = '<div class="md-modal-bg" id="md-modal-bg"><div class="md-modal">' +
       '<h3>'+title+'</h3>' + fieldsHtml + photoSectionHtml +
       '<div id="md-modal-save-status" style="font-size:10px;min-height:14px;margin-top:2px"></div>' +
       '<div class="md-modal-actions"><button class="md-btn md-btn-cancel" id="md-modal-cancel">Cancel</button>' +
+      saveCloseBtn +
       '<button class="md-btn md-btn-add" id="md-modal-save">Save</button></div></div></div>';
 
     document.getElementById('md-modal-cancel').onclick = function(){ root.innerHTML=''; };
@@ -743,18 +880,38 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 
     if (photoIdVal) wirePhotoManager(photoIdVal, can('edit'));
 
-    document.getElementById('md-modal-save').onclick = function(){
+    // Reconcile the Status badge/hidden field with whatever Corrective
+    // Actions rows actually loaded (and gate Save & Close) now that
+    // both are in the DOM — same function the row Add/Remove/typing
+    // handlers call afterwards via MD._caSync().
+    if (hasStatus && window.MD && MD._syncStatusBadge){
+      MD._syncStatusBadge((initialValues && initialValues['Corrective Actions']) || '');
+    }
+
+    function doSave(forceClose){
       var values = {};
       // Photo-manager inputs (md-photo-caption/md-photo-datetime) carry
       // no data-field, so they're never swept into the drill record's
       // own save — editing a photo saves itself immediately via its
       // own Save Changes button, independent of this Save button.
       root.querySelectorAll('[data-field]').forEach(function(inp){ values[inp.getAttribute('data-field')] = inp.value.trim(); });
+      if (forceClose) values['Status'] = 'Closed';
       var saveBtn = document.getElementById('md-modal-save');
-      saveBtn.disabled = true;
-      window._mdReenableModalSave = function(){ if (saveBtn) saveBtn.disabled = false; };
+      var closeBtn = document.getElementById('md-modal-saveclose');
+      if (saveBtn) saveBtn.disabled = true;
+      if (closeBtn) closeBtn.disabled = true;
+      window._mdReenableModalSave = function(){
+        if (saveBtn) saveBtn.disabled = false;
+        if (closeBtn){
+          var hid = document.getElementById(fieldHiddenId('Status'));
+          closeBtn.disabled = !hid || hid.value !== 'Ready to Close';
+        }
+      };
       onSubmit(values, function(){ root.innerHTML = ''; });
-    };
+    }
+    document.getElementById('md-modal-save').onclick = function(){ doSave(false); };
+    var closeBtnEl = document.getElementById('md-modal-saveclose');
+    if (closeBtnEl) closeBtnEl.onclick = function(){ doSave(true); };
   }
 
   /* ── Photo evidence — reuses the EXACT SAME Google Drive attachment
@@ -1153,9 +1310,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + '<table class="pf-action-tbl"><thead><tr><th>No.</th><th>Recommendation</th><th>Responsibility</th><th>Date</th></tr></thead>'
         + '<tbody>' + actionTableRows + '</tbody></table></div>'
 
-      + '<div class="pf-section"><div class="pf-grid2">'
-        + pfField('Attachments', rec['Attachments'])
-      + '</div><div class="pf-field"><span class="pf-label">Remarks:</span><span class="pf-value">'+pfEsc(rec['Remarks'])+'</span></div></div>'
+      + '<div class="pf-section"><div class="pf-field"><span class="pf-label">Remarks:</span><span class="pf-value">'+pfEsc(rec['Remarks'])+'</span></div></div>'
 
       + '<div class="pf-section"><div class="pf-sign-grid">'
         + pfSignBlock('Observer(s)', rec['Observer(s)'])
@@ -1207,6 +1362,70 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         });
       }
       btn.classList.add(val === 'Yes' ? 'md-yn-sel-yes' : 'md-yn-sel-no');
+    },
+    // Corrective Actions row table (see renderCorrectiveActionsTable())
+    // — these three keep the hidden "Recommendation | Responsibility |
+    // Date" field (what actually gets saved, same format
+    // parseActionLines()/the print report already read) in sync with
+    // whatever rows are currently on screen, and re-check the
+    // Status badge/Save & Close button every time a row changes.
+    _caSync: function(){
+      var table = document.getElementById('md-ca-table');
+      if (!table) return;
+      var rows = table.querySelectorAll('.md-ca-row');
+      var lines = [];
+      rows.forEach(function(r){
+        var rec = (r.querySelector('[data-ca="rec"]')||{}).value || '';
+        var resp = (r.querySelector('[data-ca="resp"]')||{}).value || '';
+        var date = (r.querySelector('[data-ca="date"]')||{}).value || '';
+        rec = rec.trim(); resp = resp.trim(); date = date.trim();
+        if (rec || resp || date) lines.push(rec + ' | ' + resp + ' | ' + date);
+      });
+      var text = lines.join('\n');
+      var hid = document.getElementById(fieldHiddenId('Corrective Actions'));
+      if (hid) hid.value = text;
+      var addBtn = document.getElementById('md-ca-addrow-btn');
+      if (addBtn) addBtn.disabled = rows.length >= MD_CA_MAX_ROWS;
+      MD._syncStatusBadge(text);
+    },
+    _caAddRow: function(){
+      var table = document.getElementById('md-ca-table');
+      if (!table) return;
+      var rows = table.querySelectorAll('.md-ca-row');
+      if (rows.length >= MD_CA_MAX_ROWS) return;
+      var wrap = document.createElement('div');
+      wrap.innerHTML = caRowHtml({rec:'',resp:'',date:''}, rows.length);
+      table.appendChild(wrap.firstChild);
+      MD._caSync();
+    },
+    _caRemoveRow: function(btn){
+      var row = btn.closest('.md-ca-row');
+      if (row) row.remove();
+      var table = document.getElementById('md-ca-table');
+      if (table && !table.querySelector('.md-ca-row')){
+        var wrap = document.createElement('div');
+        wrap.innerHTML = caRowHtml({rec:'',resp:'',date:''}, 0);
+        table.appendChild(wrap.firstChild);
+      }
+      MD._caSync();
+    },
+    // Recomputes the Status badge/hidden field from the Corrective
+    // Actions text, and enables Save & Close only when there's nothing
+    // open to act on. A drill already Closed stays Closed on a plain
+    // re-render with no actions (so just opening Edit and looking at
+    // it doesn't silently reopen it) — it only goes back to Open the
+    // moment an actual action line is present.
+    _syncStatusBadge: function(caText){
+      var badge = document.getElementById('md-status-badge');
+      var hid = document.getElementById(fieldHiddenId('Status'));
+      if (!badge || !hid) return;
+      var current = hid.value;
+      var computed = String(caText||'').trim() ? 'Open' : (current === 'Closed' ? 'Closed' : 'Ready to Close');
+      hid.value = computed;
+      badge.textContent = computed;
+      badge.className = 'nb ' + (computed === 'Closed' ? 'nb-grn' : (computed === 'Ready to Close' ? 'nb-blu' : 'nb-amb'));
+      var closeBtn = document.getElementById('md-modal-saveclose');
+      if (closeBtn) closeBtn.disabled = (computed !== 'Ready to Close');
     },
     toggle: function(tKeyName){
       var containerId = TABLES[tKeyName].containerId;
@@ -1274,12 +1493,20 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var initial = {};
       var suggestedId = nextSequentialId(tKeyName);
       if (suggestedId) initial[cfg.idCol] = suggestedId;
+      // Point (Issam, voice, 2026-12-23) — photos should be attachable
+      // right from Add, not only after the drill is saved once and
+      // reopened in Edit. The Drill ID is already known up front (the
+      // auto-suggested sequential ID above), so the exact same photo
+      // manager Edit uses can key off it immediately — the Drill ID
+      // field is locked read-only in Add (see renderField()) so it
+      // can never drift away from whatever ID the photos were just
+      // filed under.
       showModal(tKeyName, 'Add ' + cfg.label, cfg.fields, initial, function(values, close){
         values[STATUS_COL] = 'Active';
         postJSON('write', {tab: cfg.tabKey}, [values]).then(function(res){
           close(); reloadAll();
         }).catch(function(){ alert('Could not save — check your connection.'); if (window._mdReenableModalSave) window._mdReenableModalSave(); });
-      });
+      }, tKeyName === 'register' ? suggestedId : null);
     },
     openEdit: function(tKeyName, idVal){
       var cfg = TABLES[tKeyName];
