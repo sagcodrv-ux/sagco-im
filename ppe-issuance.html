@@ -214,6 +214,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   <div class="ppw-toolbar" style="border-top:1px solid var(--ppw-border-gold)">
     <button class="ppw-btn ppw-btn-add" id="ppw-stock-btn-new" onclick="PPW.openStockAdd()">+ Add Item</button>
     <button class="ppw-btn" id="ppw-stock-btn-edit" disabled onclick="PPW.openStockEditSelected()">Correct Baseline</button>
+    <button class="ppw-btn" id="ppw-stock-btn-edititem" disabled onclick="PPW.openStockItemEditSelected()">Edit Item</button>
     <button class="ppw-btn" id="ppw-stock-btn-remove" disabled onclick="PPW.removeStockSelected()">Remove</button>
     <button class="ppw-btn" id="ppw-stock-btn-escalate" disabled onclick="PPW.escalateStockSelected()">⚡ Escalate to Action</button>
     <span style="margin-left:auto;font-size:10px;color:var(--ppw-text-dim)" id="ppw-stock-count-sub"></span>
@@ -501,6 +502,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   function updateStockButtons(){
     var s = getSelectedStock();
     document.getElementById('ppw-stock-btn-edit').disabled = !s || !can('edit');
+    document.getElementById('ppw-stock-btn-edititem').disabled = !s || !can('edit');
     document.getElementById('ppw-stock-btn-remove').disabled = !s || !can('delete');
     // Point (Issam, voice, 2026-12-22/23) — Escalate to Action, moved
     // here from Individual Issuance. Shown/enabled only when the
@@ -548,11 +550,8 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
       + '<div class="ppw-modal-hdr-grid" style="grid-template-columns:repeat(2,1fr)">'
         + '<div><label>Baseline Qty</label><input type="number" step="any" id="ppw-s-qty" value="' + ppEsc(rec['Baseline Qty']) + '"></div>'
         + '<div><label>Baseline Date</label><input type="date" id="ppw-s-date" value="' + ppEsc(rec['Baseline Date']) + '"></div>'
-        + '<div><label>Minimum Stock Level <span style="opacity:.6;text-transform:none">(Safety team)</span></label><input type="number" step="any" id="ppw-s-minlevel" value="' + ppEsc(rec['Minimum Stock Level']) + '" placeholder="e.g. 20"></div>'
-        + '<div><label>Order Quantity <span style="opacity:.6;text-transform:none">(Safety team)</span></label><input type="number" step="any" id="ppw-s-orderqty" value="' + ppEsc(rec['Order Quantity']) + '" placeholder="e.g. 50"></div>'
       + '</div>'
-      + '<div class="ppw-field" style="margin-bottom:14px"><label>Notes</label><textarea id="ppw-s-notes" rows="3" style="width:100%;background:var(--ppw-bg3);border:1px solid var(--ppw-border);color:var(--ppw-text);border-radius:7px;padding:7px 9px;font-size:12px">' + ppEsc(rec['Notes']) + '</textarea></div>'
-      + '<div class="ppw-note">Changing the baseline date resets which issuance AND reception rows count toward "Issued (since)" and "Received (since)" — only rows dated strictly after this date are added or subtracted from the quantity above. Minimum Stock Level and Order Quantity are set by the Safety team: once Remaining drops to or below the minimum, this row flags low-stock and "Escalate to Action" becomes available, pre-filled with the order quantity.</div>'
+      + '<div class="ppw-note">Changing the baseline date resets which issuance AND reception rows count toward "Issued (since)" and "Received (since)" — only rows dated strictly after this date are added or subtracted from the quantity above. To change the Description, Minimum Stock Level, Order Quantity or Notes, use "Edit Item" instead — Correct Baseline is only for the stock count.</div>'
       + '<div class="ppw-modal-actions"><button class="ppw-btn" id="ppw-s-cancel">Cancel</button><button class="ppw-btn ppw-btn-add" id="ppw-s-save">Save</button></div>'
     + '</div></div>';
     document.getElementById('ppw-s-cancel').onclick = function(){ root.innerHTML=''; };
@@ -564,10 +563,46 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     var btn = document.getElementById('ppw-s-save'); btn.disabled = true;
     var values = {
       'Baseline Qty': document.getElementById('ppw-s-qty').value,
-      'Baseline Date': document.getElementById('ppw-s-date').value,
-      'Minimum Stock Level': document.getElementById('ppw-s-minlevel').value,
-      'Order Quantity': document.getElementById('ppw-s-orderqty').value,
-      'Notes': document.getElementById('ppw-s-notes').value.trim()
+      'Baseline Date': document.getElementById('ppw-s-date').value
+    };
+    postJSON('update', {tab: STOCK.tabKey, idCol: STOCK.idCol, id: code}, values).then(function(res){
+      if (res && res.status==='error'){ alert('Save failed: '+(res.message||'unknown error')); btn.disabled=false; return; }
+      root.innerHTML=''; loadAll();
+    }).catch(function(){ alert('Could not save — check your connection.'); btn.disabled=false; });
+  }
+  // Point (Issam, voice, 2026-12-23) — split out of Correct Baseline:
+  // Issam felt it was confusing to have Minimum Stock Level and Order
+  // Quantity (Safety-team-set, changed independently) living in the
+  // same form as the baseline count correction. Correct Baseline now
+  // only ever touches Baseline Qty/Date; this is the one place for
+  // Description, Minimum Stock Level, Order Quantity and Notes.
+  function buildStockEditModal(rec){
+    var root = document.getElementById('ppw-modal-root');
+    root.innerHTML = '<div class="ppw-modal-bg" id="ppw-bg"><div class="ppw-modal">'
+      + '<h3>Edit Item — ' + ppEsc(rec['Item Code']) + '</h3>'
+      + '<div class="ppw-modal-hdr-grid" style="grid-template-columns:repeat(2,1fr)">'
+        + '<div style="grid-column:1/-1"><label>Description</label><input type="text" id="ppw-se-desc" value="' + ppEsc(rec['Description']) + '"></div>'
+        + '<div><label>Minimum Stock Level <span style="opacity:.6;text-transform:none">(Safety team)</span></label><input type="number" step="any" id="ppw-se-minlevel" value="' + ppEsc(rec['Minimum Stock Level']) + '" placeholder="e.g. 20"></div>'
+        + '<div><label>Order Quantity <span style="opacity:.6;text-transform:none">(Safety team)</span></label><input type="number" step="any" id="ppw-se-orderqty" value="' + ppEsc(rec['Order Quantity']) + '" placeholder="e.g. 50"></div>'
+      + '</div>'
+      + '<div class="ppw-field" style="margin-bottom:14px"><label>Notes</label><textarea id="ppw-se-notes" rows="3" style="width:100%;background:var(--ppw-bg3);border:1px solid var(--ppw-border);color:var(--ppw-text);border-radius:7px;padding:7px 9px;font-size:12px">' + ppEsc(rec['Notes']) + '</textarea></div>'
+      + '<div class="ppw-note">Minimum Stock Level and Order Quantity are set by the Safety team: once Remaining drops to or below the minimum, this row flags low-stock and "Escalate to Action" becomes available, pre-filled with the order quantity. To correct the stock count itself, use "Correct Baseline" instead.</div>'
+      + '<div class="ppw-modal-actions"><button class="ppw-btn" id="ppw-se-cancel">Cancel</button><button class="ppw-btn ppw-btn-add" id="ppw-se-save">Save</button></div>'
+    + '</div></div>';
+    document.getElementById('ppw-se-cancel').onclick = function(){ root.innerHTML=''; };
+    document.getElementById('ppw-bg').onclick = function(e){ if (e.target.id==='ppw-bg') root.innerHTML=''; };
+    document.getElementById('ppw-se-save').onclick = function(){ saveStockEdit(rec['Item Code']); };
+  }
+  function saveStockEdit(code){
+    var root = document.getElementById('ppw-modal-root');
+    var btn = document.getElementById('ppw-se-save'); btn.disabled = true;
+    var desc = document.getElementById('ppw-se-desc').value.trim();
+    if (!desc){ alert('Description is required.'); btn.disabled=false; return; }
+    var values = {
+      'Description': desc,
+      'Minimum Stock Level': document.getElementById('ppw-se-minlevel').value,
+      'Order Quantity': document.getElementById('ppw-se-orderqty').value,
+      'Notes': document.getElementById('ppw-se-notes').value.trim()
     };
     postJSON('update', {tab: STOCK.tabKey, idCol: STOCK.idCol, id: code}, values).then(function(res){
       if (res && res.status==='error'){ alert('Save failed: '+(res.message||'unknown error')); btn.disabled=false; return; }
@@ -1050,6 +1085,9 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     selectStock: function(id){ _stockSelected = (_stockSelected!==null && String(_stockSelected)===String(id)) ? null : id; render(); },
     openStockAdd: function(){ if (can('add')) buildStockAddModal(); },
     openStockEditSelected: function(){ var s=getSelectedStock(); if(!s) return alert('Select a row first.'); buildStockModal(s); },
+    // Point (Issam, voice, 2026-12-23) — separate from Correct Baseline
+    // (stock-count only); this one is Description/Minimum/Order Qty/Notes.
+    openStockItemEditSelected: function(){ var s=getSelectedStock(); if(!s) return alert('Select a row first.'); buildStockEditModal(s); },
     removeStockSelected: function(){
       if (!can('delete')) return;
       var s = getSelectedStock(); if(!s) return alert('Select a row first.');
