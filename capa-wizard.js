@@ -1145,6 +1145,7 @@
               notifyIncidentActionCompleted();
               notifyIncidentResidual();
               notifyLotoAuditActionCompleted();
+              notifyDrillActionCompleted();
               notifyConfinedSpaceEntryActionCompleted();
               notifyHeatStressLogActionCompleted();
               notifyScaffoldInspectionActionCompleted();
@@ -1208,6 +1209,7 @@
         notifyIncidentActionCompleted();
         notifyIncidentResidual();
         notifyLotoAuditActionCompleted();
+        notifyDrillActionCompleted();
         notifyConfinedSpaceEntryActionCompleted();
         notifyHeatStressLogActionCompleted();
         notifyScaffoldInspectionActionCompleted();
@@ -2054,6 +2056,25 @@
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
   }
 
+  /* Point (Issam, voice, 2026-12-23) — "does the drill's corrective
+     action stop counting as open once the Action is closed?" Checked:
+     no. mock-drill-register.html's "Open Corrective Actions" card
+     (hasOpenActions()) reads the drill record's OWN 'Status' column,
+     not this Action's live status — and nothing anywhere wrote that
+     column back when the Action closed, so a drill escalated once
+     would show "open" forever even after the real Action was done.
+     notifySourceDrill() only ever wrote 'Action Reference', at first
+     save. This closes that loop, mirroring the LOTO Station Audit
+     fix directly above it exactly (same tab-is-this-app's-own-data
+     reasoning, same idempotent fire-and-forget). */
+  function notifyDrillActionCompleted() {
+    if (!state.sourceDrillId || state.lane !== 'ACT' || state.status !== 'Closed') return;
+    fetch(SHEETS_URL + '?action=update&tab=mock_drill&idCol=' + encodeURIComponent('Drill ID') + '&id=' + encodeURIComponent(state.sourceDrillId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Status': 'Closed' }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+
   /* Point 4 — once an incident-linked Action is actually Closed (and
      therefore has a Residual Level, enforced by onSaveAction()'s gate),
      write that Residual Level back onto the originating incident —
@@ -2793,6 +2814,7 @@
             notifyIncidentActionCompleted();
             notifyIncidentResidual();
             notifyLotoAuditActionCompleted();
+            notifyDrillActionCompleted();
             notifyConfinedSpaceEntryActionCompleted();
             notifyHeatStressLogActionCompleted();
             notifyScaffoldInspectionActionCompleted();
@@ -2863,6 +2885,7 @@
             notifyIncidentActionCompleted();
             notifyIncidentResidual();
             notifyLotoAuditActionCompleted();
+            notifyDrillActionCompleted();
             notifyConfinedSpaceEntryActionCompleted();
             notifyHeatStressLogActionCompleted();
             notifyScaffoldInspectionActionCompleted();
