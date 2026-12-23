@@ -119,6 +119,25 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   background:var(--mdw-bg3);color:var(--mdw-text)}
 .md-dark-wrap .md-field textarea{min-height:56px;resize:vertical}
 .md-dark-wrap .md-field .md-hint{font-size:9px;color:var(--mdw-text-dim);margin-top:3px;display:block}
+/* Point (Issam, voice, 2026-12-23) — "it should not be like that, a
+   basic field after field" — the Add/Edit Drill form now groups
+   short fields side by side and renders Emergency Situation /
+   Yes-No fields as chips and pill toggles, the same visual shape as
+   the printed SST-FRM-40 report, instead of one plain input per row. */
+.md-dark-wrap .md-field-row{display:grid;gap:10px}
+.md-dark-wrap .md-field-row-2{grid-template-columns:1fr 1fr}
+.md-dark-wrap .md-field-row-3{grid-template-columns:repeat(3,1fr)}
+.md-dark-wrap .md-chip-grid{display:flex;flex-wrap:wrap;gap:6px}
+.md-dark-wrap .md-chip{padding:6px 13px;border-radius:999px;border:1px solid var(--mdw-border);
+  background:var(--mdw-bg3);color:var(--mdw-text-muted);font-size:11px;cursor:pointer;font-weight:600;font-family:inherit}
+.md-dark-wrap .md-chip:hover{border-color:var(--mdw-border-gold);color:var(--mdw-text)}
+.md-dark-wrap .md-chip.md-chip-sel{background:var(--mdw-gold);color:#1a1200;border-color:var(--mdw-gold)}
+.md-dark-wrap .md-yn-toggle{display:inline-flex;border:1px solid var(--mdw-border);border-radius:8px;overflow:hidden}
+.md-dark-wrap .md-yn-btn{padding:6px 18px;font-size:11px;font-weight:600;background:var(--mdw-bg3);
+  color:var(--mdw-text-muted);cursor:pointer;border:none;font-family:inherit}
+.md-dark-wrap .md-yn-btn:first-child{border-right:1px solid var(--mdw-border)}
+.md-dark-wrap .md-yn-btn.md-yn-sel-yes{background:var(--mdw-grn);color:#06241a}
+.md-dark-wrap .md-yn-btn.md-yn-sel-no{background:var(--mdw-red);color:#2a0a08}
 .md-dark-wrap .md-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 .md-dark-wrap .md-modal-actions .md-btn-cancel{background:var(--mdw-bg3)}
 .md-dark-wrap .md-photo-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;
@@ -231,16 +250,28 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // last — Status has no place on the paper form at all, so it's
       // kept with the sign-off block as the one field that closes the
       // record out digitally.
+      // Point (Issam, voice, 2026-12-23) — "it should not be like
+      // that, a basic field after field... following the same concept
+      // of the report format." rows groups short fields side by side
+      // (same groupings as the print layout's own pf-grid2/pf-grid3),
+      // instead of one full-width input per field; any field in
+      // `fields` but not listed in any row still renders individually
+      // (nothing is silently dropped). Emergency Situation and every
+      // Yes/No field render as chips/pill-toggles (see renderField())
+      // regardless of rows, matching the printed checkbox look.
       modalSections: [
-        { title: 'Drill Information', fields: ['Drill ID','Area & Location','Number of Participants','Date','Time'] },
+        { title: 'Drill Information', fields: ['Drill ID','Area & Location','Number of Participants','Date','Time'],
+          rows: [['Drill ID'],['Area & Location','Number of Participants','Date'],['Time']] },
         { title: 'Emergency Situation', fields: ['Emergency Situation'] },
         { title: 'Scenario', fields: ['Scenario Description'] },
-        { title: 'Response Timeline', fields: ['Time of Declaration','First Responder Response Time','Alarm Sounded','Assembled at Point','Ambulance/Medical Called','Finish Time','Total Time Elapsed','Previous Total Time'] },
+        { title: 'Response Timeline', fields: ['Time of Declaration','First Responder Response Time','Alarm Sounded','Assembled at Point','Ambulance/Medical Called','Finish Time','Total Time Elapsed','Previous Total Time'],
+          rows: [['Time of Declaration','First Responder Response Time'],['Finish Time','Total Time Elapsed','Previous Total Time']] },
         { title: 'Production Lines and Finish Goods Pallets Situation', fields: ['Production Lines Affected'] },
         { title: 'Deficiency Observed During the Exercise', fields: ['Deficiency Observed'] },
         { title: 'Action Recommended for Improvement', fields: ['Corrective Actions'] },
         { title: 'Attachments & Remarks', fields: ['Attachments','Remarks'] },
-        { title: 'Sign-off', fields: ['Observer(s)','HSE In Charge','Status'] },
+        { title: 'Sign-off', fields: ['Observer(s)','HSE In Charge','Status'],
+          rows: [['Observer(s)','HSE In Charge']] },
         // Point (Issam, voice, 2026-12-23) — dropped the old "Photos"
         // section (a free-text Date|Time|Location|Description box,
         // matched to uploaded images purely by typing order — "not
@@ -581,15 +612,45 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      textareaFields, since several of this form's fields are
      inherently multi-line (a scenario narrative, a deficiency
      write-up) in a way PTW's own fields weren't. ─────────────────── */
-  function showModal(tKeyName, title, fields, initialValues, onSubmit){
+  function fieldHiddenId(f){ return 'md-hidden-' + f.replace(/[^a-zA-Z0-9]/g,'_'); }
+
+  function showModal(tKeyName, title, fields, initialValues, onSubmit, photoIdVal){
     var root = document.getElementById('md-modal-root');
     var cfg = TABLES[tKeyName];
     var selFields = cfg.selectFields || {};
     var taFields = cfg.textareaFields || [];
 
+    // Point (Issam, voice, 2026-12-23) — Emergency Situation and every
+    // Yes/No field now render as chips / pill toggles instead of a
+    // plain <select>, matching the printed SST-FRM-40's own checkbox
+    // look (pfCb()/pfYesNo() in buildDrillPrintHtml() above). A
+    // hidden input still carries data-field/value, so the existing
+    // save logic (reads every [data-field] element) needs no change.
+    function renderScenarioChips(f, v){
+      var row1 = ['Fire','Glass leak','Emergency evacuation','Medical emergency'];
+      var row2 = ['Severe weather','Chemical spillage','Power shortage'];
+      var chip = function(s){
+        return '<button type="button" class="md-chip'+(s===v?' md-chip-sel':'')+'" onclick="MD._chipSelect(this,\''+f+'\',\''+s.replace(/'/g,"\\'")+'\')">'+s+'</button>';
+      };
+      return '<div class="md-field"><label>'+f+'</label>' +
+        '<input type="hidden" id="'+fieldHiddenId(f)+'" data-field="'+f+'" value="'+String(v).replace(/"/g,'&quot;')+'">' +
+        '<div class="md-chip-grid">'+row1.map(chip).join('')+'</div>' +
+        '<div class="md-chip-grid" style="margin-top:6px">'+row2.map(chip).join('')+'</div></div>';
+    }
+    function renderYesNoToggle(f, v){
+      var vLower = String(v||'').trim().toLowerCase();
+      return '<div class="md-field"><label>'+f+'</label>' +
+        '<input type="hidden" id="'+fieldHiddenId(f)+'" data-field="'+f+'" value="'+String(v).replace(/"/g,'&quot;')+'">' +
+        '<div class="md-yn-toggle">' +
+          '<button type="button" class="md-yn-btn'+(vLower==='yes'?' md-yn-sel-yes':'')+'" onclick="MD._yesNoSelect(this,\''+f+'\',\'Yes\')">Yes</button>' +
+          '<button type="button" class="md-yn-btn'+(vLower==='no'?' md-yn-sel-no':'')+'" onclick="MD._yesNoSelect(this,\''+f+'\',\'No\')">No</button>' +
+        '</div></div>';
+    }
     function renderField(f, fi){
       var v = (initialValues && initialValues[f] !== undefined) ? initialValues[f] : '';
       var vEsc = String(v).replace(/"/g,'&quot;');
+      if (f === 'Emergency Situation') return renderScenarioChips(f, v);
+      if (selFields[f] === YESNO) return renderYesNoToggle(f, v);
       if (selFields[f]){
         var optsHtml = '<option value=""></option>' + selFields[f].map(function(o){
           return '<option value="'+String(o).replace(/"/g,'&quot;')+'"'+(o===v?' selected':'')+'>'+o+'</option>';
@@ -606,21 +667,48 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       return '<div class="md-field"><label>'+f+'</label><input type="'+inputType+'" data-field="'+f+'" value="'+vEsc+'"></div>';
     }
 
-    // Sectioned layout when the table config provides one (matches
-    // the paper form's own flow); falls back to one flat list of
-    // fields otherwise, so this still works for any future table that
-    // doesn't define modalSections.
+    // Sectioned layout when the table config provides one (matches the
+    // paper form's own flow); falls back to one flat list of fields
+    // otherwise, so this still works for any future table that doesn't
+    // define modalSections. Within a section, `rows` groups short
+    // fields side by side (same groupings the print layout uses) —
+    // any field not covered by a row still renders individually, full
+    // width, so nothing in `fields` is ever silently dropped.
+    function renderSectionFields(sec){
+      var rows = sec.rows || [];
+      var rowed = {};
+      rows.forEach(function(row){ row.forEach(function(f){ rowed[f] = true; }); });
+      var rowsHtml = rows.map(function(row){
+        var colClass = row.length === 3 ? ' md-field-row-3' : (row.length === 2 ? ' md-field-row-2' : '');
+        var inner = row.map(renderField).join('');
+        return colClass ? '<div class="md-field-row'+colClass+'">'+inner+'</div>' : inner;
+      }).join('');
+      var leftoverHtml = sec.fields.filter(function(f){ return !rowed[f]; }).map(renderField).join('');
+      return rowsHtml + leftoverHtml;
+    }
+
     var fieldsHtml;
     if (cfg.modalSections){
       fieldsHtml = cfg.modalSections.map(function(sec){
-        return '<div class="md-modal-sec">'+sec.title+'</div>' + sec.fields.map(renderField).join('');
+        return '<div class="md-modal-sec">'+sec.title+'</div>' + renderSectionFields(sec);
       }).join('');
     } else {
       fieldsHtml = fields.map(renderField).join('');
     }
 
+    // Point (Issam, voice, 2026-12-23) — "there is no need to make it
+    // separately... but even it's better also to put it inside the
+    // edit form." Only offered once the record actually exists
+    // (photoIdVal passed in — i.e. Edit, not Add): a brand-new drill
+    // has no Drill ID saved yet to attach a Drive folder's photos to,
+    // same limitation the standalone 📷 Photos button already has
+    // (disabled until a row is selected). The standalone button still
+    // works too — same functions, same markup, just two doors to the
+    // same place.
+    var photoSectionHtml = photoIdVal ? ('<div class="md-modal-sec">📷 Photos</div>' + buildPhotoManagerHtml(photoIdVal, can('edit'))) : '';
+
     root.innerHTML = '<div class="md-modal-bg" id="md-modal-bg"><div class="md-modal">' +
-      '<h3>'+title+'</h3>' + fieldsHtml +
+      '<h3>'+title+'</h3>' + fieldsHtml + photoSectionHtml +
       '<div id="md-modal-save-status" style="font-size:10px;min-height:14px;margin-top:2px"></div>' +
       '<div class="md-modal-actions"><button class="md-btn md-btn-cancel" id="md-modal-cancel">Cancel</button>' +
       '<button class="md-btn md-btn-add" id="md-modal-save">Save</button></div></div></div>';
@@ -628,8 +716,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     document.getElementById('md-modal-cancel').onclick = function(){ root.innerHTML=''; };
     document.getElementById('md-modal-bg').onclick = function(e){ if(e.target.id==='md-modal-bg') root.innerHTML=''; };
 
+    if (photoIdVal) wirePhotoManager(photoIdVal, can('edit'));
+
     document.getElementById('md-modal-save').onclick = function(){
       var values = {};
+      // Photo-manager inputs (md-photo-caption/md-photo-datetime) carry
+      // no data-field, so they're never swept into the drill record's
+      // own save — editing a photo saves itself immediately via its
+      // own Save Changes button, independent of this Save button.
       root.querySelectorAll('[data-field]').forEach(function(inp){ values[inp.getAttribute('data-field')] = inp.value.trim(); });
       var saveBtn = document.getElementById('md-modal-save');
       saveBtn.disabled = true;
@@ -664,6 +758,22 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var pad = function(n){ return (n<10?'0':'')+n; };
     return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
   }
+  // Point (Issam, voice, 2026-12-23) — "the ability to edit the
+  // comment of the photos... even the date." _photoFilesByFileId keeps
+  // the last-loaded grid's data (keyed by fileId) so editPhotoEntry()
+  // can look a photo's current caption/date up by ID, rather than
+  // threading raw caption text through an onclick="..." attribute
+  // (a caption containing a quote would otherwise break the markup).
+  var _photoFilesByFileId = {};
+  var _photoEditingFileId = null;
+  function toDatetimeLocalValue(s){
+    s = String(s||'').trim();
+    var m = s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
+    if (m) return m[1]+'T'+m[2];
+    m = s.match(/^\d{4}-\d{2}-\d{2}$/);
+    if (m) return s+'T00:00';
+    return nowForDatetimeLocal();
+  }
   function loadAndRenderPhotoGrid(idVal){
     var gridEl = document.getElementById('md-photo-grid');
     if (!gridEl) return;
@@ -672,17 +782,22 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       .then(function(r){ return r.json(); })
       .then(function(res){
         var files = (res && res.files) || [];
+        _photoFilesByFileId = {};
+        files.forEach(function(f){ _photoFilesByFileId[f.fileId] = f; });
         if (!files.length){
           gridEl.innerHTML = '<div style="padding:16px;text-align:center;color:var(--mdw-text-muted);font-size:11px">No photos attached to this drill yet.</div>';
           return;
         }
         var canDel = can('delete');
+        var canEditPhoto = can('edit');
         gridEl.innerHTML = files.map(function(f){
           var caption = String(f.revNote||'').trim();
+          var fidEsc = String(f.fileId).replace(/'/g,"\\'");
           return '<div class="md-photo-item">' +
             '<a href="'+String(f.webViewLink||'#').replace(/"/g,'&quot;')+'" target="_blank" title="'+String(f.fileName||'').replace(/"/g,'&quot;')+'">' +
               '<img src="'+photoThumbUrl(f.fileId)+'" alt="" loading="lazy"></a>' +
-            (canDel ? '<span class="md-photo-del" title="Remove photo" onclick="MD.deletePhoto(\''+idVal+'\',\''+String(f.fileId).replace(/'/g,"\\'")+'\')">✕</span>' : '') +
+            (canEditPhoto ? '<span class="md-photo-del" style="right:24px" title="Edit comment/date" onclick="MD.editPhotoEntry(\''+idVal+'\',\''+fidEsc+'\')">✏️</span>' : '') +
+            (canDel ? '<span class="md-photo-del" title="Remove photo" onclick="MD.deletePhoto(\''+idVal+'\',\''+fidEsc+'\')">✕</span>' : '') +
             (caption ? '<div class="md-photo-meta" style="white-space:normal;font-weight:600;color:var(--mdw-text)">'+caption.replace(/</g,'&lt;')+'</div>' : '') +
             '<div class="md-photo-meta">'+String(f.date||f.uploadedDate||'').replace(/</g,'&lt;')+(f.uploadedBy?' · '+String(f.uploadedBy).replace(/</g,'&lt;'):'')+'</div>' +
           '</div>';
@@ -705,48 +820,112 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     };
     reader.readAsDataURL(file);
   }
+  function updateOnePhoto(fileId, caption, capturedAt, idVal, done){
+    fetch(SHEETS_URL + '?action=updateAttachment&fileId=' + encodeURIComponent(fileId) +
+      '&docId=' + encodeURIComponent(idVal) + '&caption=' + encodeURIComponent(caption||'') +
+      '&capturedAt=' + encodeURIComponent(capturedAt||''))
+      .then(function(r){ return r.json(); })
+      .then(function(res){ done(!!(res && res.ok)); })
+      .catch(function(){ done(false); });
+  }
+  // Shared by the standalone 📷 Photos modal AND the embedded section
+  // inside the Edit Drill form (Issam, voice, 2026-12-23 — "better
+  // also to put it inside the edit form"): same markup, same IDs,
+  // since the two are never open at the same time (both render into
+  // whichever modal happens to be open).
+  function buildPhotoManagerHtml(idVal, canUpload){
+    return (canUpload ?
+        '<div class="md-field"><label id="md-photo-form-lbl">Add a Photo</label><input type="file" id="md-photo-input" accept="image/*"></div>' +
+        '<div class="md-field"><label>Comment</label><textarea id="md-photo-caption" placeholder="What does this photo show?"></textarea></div>' +
+        '<div class="md-field"><label>Date &amp; Time</label><input type="datetime-local" id="md-photo-datetime" value="'+nowForDatetimeLocal()+'"></div>' +
+        '<div class="md-field" style="margin-bottom:14px"><button class="md-btn md-btn-add" id="md-photo-add-btn">+ Add Photo</button>' +
+        '<button class="md-btn" id="md-photo-cancel-edit-btn" style="display:none;margin-left:6px">Cancel edit</button>' +
+        '<span id="md-photo-upload-status" style="font-size:10px;margin-left:8px"></span></div>'
+        : '') +
+      '<div id="md-photo-grid" class="md-photo-grid"></div>';
+  }
+  function wirePhotoManager(idVal, canUpload){
+    _photoEditingFileId = null;
+    loadAndRenderPhotoGrid(idVal);
+    if (!canUpload) return;
+    var fi = document.getElementById('md-photo-input');
+    var captionEl = document.getElementById('md-photo-caption');
+    var dtEl = document.getElementById('md-photo-datetime');
+    var addBtn = document.getElementById('md-photo-add-btn');
+    var cancelEditBtn = document.getElementById('md-photo-cancel-edit-btn');
+    var lblEl = document.getElementById('md-photo-form-lbl');
+    var statusEl = document.getElementById('md-photo-upload-status');
+    function resetForm(){
+      _photoEditingFileId = null;
+      if (fi){ fi.value = ''; fi.style.display = ''; fi.required = false; }
+      if (captionEl) captionEl.value = '';
+      if (dtEl) dtEl.value = nowForDatetimeLocal();
+      if (addBtn) addBtn.textContent = '+ Add Photo';
+      if (lblEl) lblEl.textContent = 'Add a Photo';
+      if (cancelEditBtn) cancelEditBtn.style.display = 'none';
+      if (statusEl) statusEl.textContent = '';
+    }
+    if (cancelEditBtn) cancelEditBtn.onclick = resetForm;
+    addBtn.onclick = function(){
+      if (_photoEditingFileId){
+        var caption = captionEl.value.trim();
+        var dtVal = dtEl.value;
+        var capturedAt = dtVal ? dtVal.replace('T',' ') : '';
+        addBtn.disabled = true;
+        if (statusEl){ statusEl.textContent = 'Saving…'; statusEl.style.color = ''; }
+        updateOnePhoto(_photoEditingFileId, caption, capturedAt, idVal, function(ok){
+          addBtn.disabled = false;
+          if (statusEl){ statusEl.textContent = ok ? 'Saved.' : 'Save failed — try again.'; statusEl.style.color = ok ? '#6FCF97' : '#E06060'; }
+          if (ok){ loadAndRenderPhotoGrid(idVal); resetForm(); }
+        });
+        return;
+      }
+      var file = (fi.files||[])[0];
+      if (!file){ if (statusEl){ statusEl.textContent = 'Choose a photo first.'; statusEl.style.color = '#E06060'; } return; }
+      var caption2 = captionEl.value.trim();
+      var dtVal2 = dtEl.value;
+      var capturedAt2 = dtVal2 ? dtVal2.replace('T',' ') : '';
+      addBtn.disabled = true;
+      if (statusEl){ statusEl.textContent = 'Uploading…'; statusEl.style.color = ''; }
+      uploadOnePhoto(file, caption2, capturedAt2, idVal, function(ok){
+        addBtn.disabled = false;
+        if (statusEl){ statusEl.textContent = ok ? 'Added.' : 'Upload failed — try again.'; statusEl.style.color = ok ? '#6FCF97' : '#E06060'; }
+        if (ok){ resetForm(); loadAndRenderPhotoGrid(idVal); }
+      });
+    };
+  }
+  // Switches the (already-visible) add-photo form into edit mode for
+  // one existing photo: no new file to pick, just its caption/date.
+  function startEditPhotoEntry(idVal, fileId){
+    var f = _photoFilesByFileId[fileId];
+    if (!f) return;
+    _photoEditingFileId = fileId;
+    var fi = document.getElementById('md-photo-input');
+    var captionEl = document.getElementById('md-photo-caption');
+    var dtEl = document.getElementById('md-photo-datetime');
+    var addBtn = document.getElementById('md-photo-add-btn');
+    var cancelEditBtn = document.getElementById('md-photo-cancel-edit-btn');
+    var lblEl = document.getElementById('md-photo-form-lbl');
+    if (fi) fi.style.display = 'none';
+    if (captionEl) captionEl.value = String(f.revNote||'');
+    if (dtEl) dtEl.value = toDatetimeLocalValue(f.date||f.uploadedDate||'');
+    if (addBtn) addBtn.textContent = '💾 Save Changes';
+    if (lblEl) lblEl.textContent = 'Editing: ' + (f.fileName||fileId);
+    if (cancelEditBtn) cancelEditBtn.style.display = '';
+    var formEl = lblEl ? lblEl.closest('.md-field') : null;
+    if (formEl) formEl.scrollIntoView({behavior:'smooth', block:'center'});
+  }
   function managePhotosModal(idVal){
     var root = document.getElementById('md-modal-root');
     var canUpload = can('edit');
     root.innerHTML = '<div class="md-modal-bg" id="md-photo-modal-bg"><div class="md-modal" style="width:560px">' +
       '<h3>📷 Photos — ' + String(idVal).replace(/</g,'&lt;') + '</h3>' +
-      (canUpload ?
-        '<div class="md-field"><label>Add a Photo</label><input type="file" id="md-photo-input" accept="image/*"></div>' +
-        '<div class="md-field"><label>Comment</label><textarea id="md-photo-caption" placeholder="What does this photo show?"></textarea></div>' +
-        '<div class="md-field"><label>Date &amp; Time</label><input type="datetime-local" id="md-photo-datetime" value="'+nowForDatetimeLocal()+'"></div>' +
-        '<div class="md-field" style="margin-bottom:14px"><button class="md-btn md-btn-add" id="md-photo-add-btn">+ Add Photo</button>' +
-        '<span id="md-photo-upload-status" style="font-size:10px;margin-left:8px"></span></div>'
-        : '') +
-      '<div id="md-photo-grid" class="md-photo-grid"></div>' +
+      buildPhotoManagerHtml(idVal, canUpload) +
       '<div class="md-modal-actions"><button class="md-btn md-btn-cancel" id="md-photo-close">Close</button></div>' +
     '</div></div>';
     document.getElementById('md-photo-close').onclick = function(){ root.innerHTML=''; };
     document.getElementById('md-photo-modal-bg').onclick = function(e){ if (e.target.id==='md-photo-modal-bg') root.innerHTML=''; };
-    loadAndRenderPhotoGrid(idVal);
-    if (canUpload){
-      var addBtn = document.getElementById('md-photo-add-btn');
-      addBtn.onclick = function(){
-        var fi = document.getElementById('md-photo-input');
-        var file = (fi.files||[])[0];
-        var statusEl = document.getElementById('md-photo-upload-status');
-        if (!file){ if (statusEl){ statusEl.textContent = 'Choose a photo first.'; statusEl.style.color = '#E06060'; } return; }
-        var caption = document.getElementById('md-photo-caption').value.trim();
-        var dtVal = document.getElementById('md-photo-datetime').value;
-        var capturedAt = dtVal ? dtVal.replace('T',' ') : '';
-        addBtn.disabled = true;
-        if (statusEl){ statusEl.textContent = 'Uploading…'; statusEl.style.color = ''; }
-        uploadOnePhoto(file, caption, capturedAt, idVal, function(ok){
-          addBtn.disabled = false;
-          if (statusEl){ statusEl.textContent = ok ? 'Added.' : 'Upload failed — try again.'; statusEl.style.color = ok ? '#6FCF97' : '#E06060'; }
-          if (ok){
-            fi.value = '';
-            document.getElementById('md-photo-caption').value = '';
-            document.getElementById('md-photo-datetime').value = nowForDatetimeLocal();
-            loadAndRenderPhotoGrid(idVal);
-          }
-        });
-      };
-    }
+    wirePhotoManager(idVal, canUpload);
   }
 
   function postJSON(action, params, body){
@@ -1022,6 +1201,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         .then(function(){ loadAndRenderPhotoGrid(idVal); })
         .catch(function(){ alert('Could not remove the photo — check your connection.'); });
     },
+    editPhotoEntry: function(idVal, fileId){
+      if (!can('edit')) return;
+      startEditPhotoEntry(idVal, fileId);
+    },
     openAdd: function(tKeyName){
       var cfg = TABLES[tKeyName];
       if (!can('add')) return;
@@ -1054,7 +1237,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           }
           close(); reloadAll();
         }).catch(function(){ alert('Could not save — check your connection.'); if (window._mdReenableModalSave) window._mdReenableModalSave(); });
-      });
+      }, tKeyName === 'register' ? idVal : null);
     },
     printDrill: function(idVal){
       if (idVal === null || idVal === undefined || idVal === '') return alert('Select a row first.');
