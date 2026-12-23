@@ -498,6 +498,8 @@
       sourceIncidentId: '',
       sourceObservationCaseId: '', /* Point 2 — set when this ACT record was forwarded directly from an Observation (Raw Risk Score Medium-or-below), not from an Incident. Mutually exclusive with sourceIncidentId in practice. */
       sourceDrillId: '', /* Rev.04 — set when this ACT record was forwarded from the Mock Drill Register's "Escalate to Action" button. Mutually exclusive with sourceIncidentId/sourceObservationCaseId in practice. */
+      sourcePpeDeptRecordId: '', /* Point (Issam, voice, 2026-12-22/23) — set when this ACT record was forwarded from the PPE Issuance (Department/Bulk) log's "Escalate to Action" button. Mutually exclusive with the other source-* fields in practice. */
+      sourcePpeStockItemCode: '', /* Point (Issam, voice, 2026-12-22/23) — set when this ACT record was forwarded from a low-stock PPE Shoes Stock row's "Escalate to Action" button (not from Individual Issuance — that button was removed as conceptually misplaced; nothing is wrong with a pair of shoes already handed out). Mutually exclusive with the other source-* fields in practice. */
       sourceLotoAuditId: '', /* Rev.05 — set when this ACT record was forwarded from the LOTO Station Audit Log's "Escalate to Action" button. Mutually exclusive with the other source-* fields in practice. */
       sourceConfinedSpaceEntryId: '', /* Rev.06 — set when this ACT record was forwarded from the Confined Space Pre-Entry / Atmospheric Test Record's "Escalate to Action" button. Mutually exclusive with the other source-* fields in practice. */
       sourceHeatStressLogId: '', /* Rev.07 — set when this ACT record was forwarded from the Heat Stress / WBGT Log's "Escalate to Action" button. Mutually exclusive with the other source-* fields in practice. */
@@ -870,7 +872,11 @@
                                                                      above (keyed by 'Checklist ID' the same way). */
                                                                   : (state.sourceElectricalId
                                                                     ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Electrical Work Checklist <strong>' + esc(state.sourceElectricalId) + '</strong> — a plain Action: no root cause analysis, no approval gate. Closing this Action automatically closes that checklist record too.</div>'
-                                                                    : '')))))))))))))))))))))))))))))));
+                                                                    : (state.sourcePpeDeptRecordId
+                                                                      ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from PPE Issuance (Department/Bulk) <strong>' + esc(state.sourcePpeDeptRecordId) + '</strong> — a plain Action: no root cause analysis, no approval gate.</div>'
+                                                                      : (state.sourcePpeStockItemCode
+                                                                        ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from PPE Shoes Stock <strong>' + esc(state.sourcePpeStockItemCode) + '</strong> — a low-stock reorder request: a plain Action, no root cause analysis, no approval gate.</div>'
+                                                                        : '')))))))))))))))))))))))))))))))));
     /* Point (2026-12-20, revised 2026-12-22 per Issam voice) — RA
        Residual Risk Rating, required before closing ANY Action (every
        source, not only incident-linked ones). Originally shown
@@ -1731,6 +1737,8 @@
       'Source Incident ID': state.sourceIncidentId || '',
       'Source Observation Case ID': state.sourceObservationCaseId || '',
       'Source Drill ID': state.sourceDrillId || '',
+      'Source PPE Dept Record ID': state.sourcePpeDeptRecordId || '',
+      'Source PPE Stock Item Code': state.sourcePpeStockItemCode || '',
       'Source LOTO Audit ID': state.sourceLotoAuditId || '',
       'Source Confined Space Entry ID': state.sourceConfinedSpaceEntryId || '',
       'Source Heat Stress Log ID': state.sourceHeatStressLogId || '',
@@ -2178,6 +2186,43 @@
   function notifySourceLotoAudit() {
     if (!state.sourceLotoAuditId) return;
     fetch(SHEETS_URL + '?action=update&tab=loto_station_audit&idCol=' + encodeURIComponent('Audit ID') + '&id=' + encodeURIComponent(state.sourceLotoAuditId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+
+  /* Point (Issam, voice, 2026-12-22/23) — closes the loop back to the
+     PPE Issuance (Department/Bulk) log, same fire-and-forget reasoning
+     and direct-write mechanism as notifySourceDrill()/notifySourceLotoAudit()
+     above (the ppe_issuance_dept sheet is likewise this app's own,
+     already-writable data — no separate escalations tab or upsert
+     needed). Writes the durable "Action Reference" ppe-issuance.html's
+     own escalateDeptSelected()/updateDeptButtons() read to show
+     "✓ Escalated → ACT-…" and disable the button from firing twice. */
+  function notifySourcePpeDept() {
+    if (!state.sourcePpeDeptRecordId) return;
+    fetch(SHEETS_URL + '?action=update&tab=ppe_issuance_dept&idCol=' + encodeURIComponent('Record ID') + '&id=' + encodeURIComponent(state.sourcePpeDeptRecordId), {
+      method: 'POST',
+      body: JSON.stringify({ 'Action Reference': state.capaId }),
+    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+  }
+
+  /* Point (Issam, voice, 2026-12-22/23) — closes the loop back to the
+     PPE Shoes Stock table, same fire-and-forget reasoning and direct-
+     write mechanism as notifySourceDrill()/notifySourceLotoAudit() above
+     (the ppe_shoes_stock sheet is likewise this app's own, already-
+     writable data — no separate escalations tab or upsert needed).
+     Writes the durable "Action Reference" ppe-issuance.html's own
+     escalateStockSelected() reads to show "✓ Escalated → ACT-…" on
+     that stock row and disable the button until the Action is closed
+     and the reference cleared (see notifyPpeStockActionCompleted()
+     below, mirroring the LOTO/Drill "closes when the Action closes"
+     pattern — a low-stock flag should keep showing "escalated", not
+     silently invite a second Action, until the first is actually
+     resolved). */
+  function notifySourcePpeStock() {
+    if (!state.sourcePpeStockItemCode) return;
+    fetch(SHEETS_URL + '?action=update&tab=ppe_shoes_stock&idCol=' + encodeURIComponent('Item Code') + '&id=' + encodeURIComponent(state.sourcePpeStockItemCode), {
       method: 'POST',
       body: JSON.stringify({ 'Action Reference': state.capaId }),
     }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
@@ -2743,6 +2788,8 @@
             notifySourcePipeline();
             notifySourceFireExtinguisherRound();
             notifySourceVehicleGatePass();
+            notifySourcePpeDept();
+            notifySourcePpeStock();
             notifyIncidentActionCompleted();
             notifyIncidentResidual();
             notifyLotoAuditActionCompleted();
@@ -3099,6 +3146,8 @@
     state.sourceIncidentId = col('Source Incident ID');
     state.sourceObservationCaseId = col('Source Observation Case ID');
     state.sourceDrillId = col('Source Drill ID');
+    state.sourcePpeDeptRecordId = col('Source PPE Dept Record ID');
+    state.sourcePpeStockItemCode = col('Source PPE Stock Item Code');
     state.sourceLotoAuditId = col('Source LOTO Audit ID');
     state.sourceConfinedSpaceEntryId = col('Source Confined Space Entry ID');
     state.sourceHeatStressLogId = col('Source Heat Stress Log ID');
@@ -4043,6 +4092,48 @@
     state.lane = 'ACT';
     state.description = ctx.description || '';
     state.source = 'Mock Drill';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+
+  /* Point (Issam, voice, 2026-12-22/23) — PPE Issuance (Department/
+     Bulk) hand-off (ppe-issuance.html's "⚡ Escalate to Action" button
+     on a selected bulk-distribution row — a shortage, a wrong item
+     issued, etc., per Rev.78, 2026-11-19). Same lightweight-Action
+     shape as openFromDrill above — no RCA/approval ceremony, no risk-
+     score gating. */
+  function openFromPpeDept(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourcePpeDeptRecordId = ctx.recordId || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'PPE Issuance (Department/Bulk)';
+    state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
+    loadUserDirectory(render);
+  }
+
+  /* Point (Issam, voice, 2026-12-22/23) — PPE Shoes Stock low-stock
+     hand-off (ppe-issuance.html's new "⚡ Escalate to Action" button,
+     shown only on a Shoes Stock row at or below its Minimum Stock
+     Level). Deliberately on the stock row, not an issuance record —
+     Issam's own point: "nothing is wrong with a pair of shoes that
+     was handed out... on the shoes stock it makes real sense, when
+     the remaining quantity is low you raise an Action to procure
+     more." Same lightweight-Action shape as openFromDrill above — no
+     RCA/approval ceremony, no risk-score gating. The description
+     (built by ppe-issuance.html's escalateStockSelected(), not here)
+     states plainly: item, remaining, minimum, and the quantity to
+     order — exactly as Issam specified. */
+  function openFromPpeStock(ctx) {
+    injectStyles();
+    resetState();
+    currentStep = 1;
+    state.sourcePpeStockItemCode = ctx.itemCode || '';
+    state.lane = 'ACT';
+    state.description = ctx.description || '';
+    state.source = 'PPE Shoes Stock (Low Stock)';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
     loadUserDirectory(render);
   }
@@ -5119,6 +5210,52 @@
       } else {
         loadUserDirectory(function () { openFromPatrol({ patrolId: fromPatrol }); });
       }
+    }
+
+    /* Point (Issam, voice, 2026-12-22/23) — "once you enter to action
+       register, the pop-up of the action CAPA wizard is not showed
+       directly": ppe-issuance.html's escalateDeptSelected() has
+       written incomingPpeDeptContext and opened
+       action-register.html?fromPpeDept=... since Rev.78
+       (2026-11-19) — but this hand-off chain never had a fromPpeDept
+       branch to read it, so the wizard genuinely never opened, on any
+       load, with or without a refresh (unlike the Incident Register's
+       hand-off bug, this wasn't a timing race — the receiving code
+       simply didn't exist yet). Same sessionStorage-plus-URL-
+       verification pattern as every hand-off above. */
+    var fromPpeDept = params.get('fromPpeDept');
+    if (fromPpeDept) {
+      showLoadingWizard();
+      var ppeDeptCtx = null;
+      try { ppeDeptCtx = JSON.parse(sessionStorage.getItem('incomingPpeDeptContext') || 'null'); } catch (e) { ppeDeptCtx = null; }
+      if (ppeDeptCtx && String(ppeDeptCtx.recordId) === String(fromPpeDept)) {
+        loadUserDirectory(function () { openFromPpeDept(ppeDeptCtx); });
+      } else {
+        loadUserDirectory(function () { openFromPpeDept({ recordId: fromPpeDept }); });
+      }
+      return;
+    }
+
+    /* Point (Issam, voice, 2026-12-22/23) — PPE Shoes Stock low-stock
+       hand-off — action-register.html?fromPpeStock=<Item Code>&lane=ACT,
+       opened by ppe-issuance.html's new Escalate to Action button on a
+       low-stock Shoes Stock row (replacing the old, removed Escalate
+       button on Individual Issuance, which Issam confirmed made no
+       sense — nothing is wrong with a pair of shoes that was already
+       handed out; a stock shortage is the thing worth an Action). Same
+       sessionStorage-plus-URL-verification pattern as every hand-off
+       above. */
+    var fromPpeStock = params.get('fromPpeStock');
+    if (fromPpeStock) {
+      showLoadingWizard();
+      var ppeStockCtx = null;
+      try { ppeStockCtx = JSON.parse(sessionStorage.getItem('incomingPpeStockContext') || 'null'); } catch (e) { ppeStockCtx = null; }
+      if (ppeStockCtx && String(ppeStockCtx.itemCode) === String(fromPpeStock)) {
+        loadUserDirectory(function () { openFromPpeStock(ppeStockCtx); });
+      } else {
+        loadUserDirectory(function () { openFromPpeStock({ itemCode: fromPpeStock }); });
+      }
+      return;
     }
   }
 

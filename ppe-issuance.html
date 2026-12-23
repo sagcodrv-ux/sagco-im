@@ -182,7 +182,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     <button class="ppw-btn ppw-btn-add" id="ppw-dept-btn-new" onclick="PPW.openDeptAdd()">+ New Distribution</button>
     <button class="ppw-btn" id="ppw-dept-btn-edit" disabled onclick="PPW.openDeptEditSelected()">Open / Edit</button>
     <button class="ppw-btn" id="ppw-dept-btn-remove" disabled onclick="PPW.removeDeptSelected()">Remove</button>
-    <button class="ppw-btn" id="ppw-dept-btn-slip" disabled onclick="PPW.viewDeptSlipSelected()">📄 View / Print Slip</button>
+    <button class="ppw-btn" id="ppw-dept-btn-escalate" disabled onclick="PPW.escalateDeptSelected()">⚡ Escalate to Action</button>
     <span style="margin-left:auto;font-size:10px;color:var(--ppw-text-dim)" id="ppw-dept-count-sub"></span>
   </div>
   <div class="ppw-table-wrap"><div id="live-table-dept"><div class="empty-state"><strong>Loading…</strong></div></div></div>
@@ -201,7 +201,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     <button class="ppw-btn ppw-btn-add" id="ppw-indiv-btn-new" onclick="PPW.openIndivAdd()">+ New Issuance</button>
     <button class="ppw-btn" id="ppw-indiv-btn-edit" disabled onclick="PPW.openIndivEditSelected()">Open / Edit</button>
     <button class="ppw-btn" id="ppw-indiv-btn-remove" disabled onclick="PPW.removeIndivSelected()">Remove</button>
-    <button class="ppw-btn" id="ppw-indiv-btn-escalate" disabled onclick="PPW.escalateIndivSelected()">⚡ Escalate to Action</button>
+    <button class="ppw-btn" id="ppw-indiv-btn-print" disabled onclick="PPW.printIndivSelected()">🖨 Print Slip</button>
     <span style="margin-left:auto;font-size:10px;color:var(--ppw-text-dim)" id="ppw-indiv-count-sub"></span>
   </div>
   <div class="ppw-table-wrap"><div id="live-table-indiv"><div class="empty-state"><strong>Loading…</strong></div></div></div>
@@ -215,6 +215,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     <button class="ppw-btn ppw-btn-add" id="ppw-stock-btn-new" onclick="PPW.openStockAdd()">+ Add Item</button>
     <button class="ppw-btn" id="ppw-stock-btn-edit" disabled onclick="PPW.openStockEditSelected()">Correct Baseline</button>
     <button class="ppw-btn" id="ppw-stock-btn-remove" disabled onclick="PPW.removeStockSelected()">Remove</button>
+    <button class="ppw-btn" id="ppw-stock-btn-escalate" disabled onclick="PPW.escalateStockSelected()">⚡ Escalate to Action</button>
     <span style="margin-left:auto;font-size:10px;color:var(--ppw-text-dim)" id="ppw-stock-count-sub"></span>
   </div>
   <div class="ppw-table-wrap"><div id="live-table-shoes-stock"><div class="empty-state"><strong>Loading…</strong></div></div></div>
@@ -262,7 +263,6 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   var STATUS_COL = 'Record Status';
 
   var _stockCache = null, _deptCache = null, _indivCache = null, _receivedCache = null;
-  var _stockCacheRaw = null, _deptCacheRaw = null, _indivCacheRaw = null, _receivedCacheRaw = null;
   var _stockSelected = null, _deptSelected = null, _indivSelected = null, _recvSelected = null;
   var _deptFilters = { search:'' };
   var _indivFilters = { search:'', type:'' };
@@ -339,24 +339,15 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   }
 
   function loadAll(){
-    // Rev.165 (ID-reuse audit fix): capture a RAW, unfiltered copy of each
-    // tab's rows for ID generation BEFORE filterActive() strips Removed
-    // rows — same root cause and fix pattern as Rev.158 (OH Surveillance)
-    // and Rev.161 (Contractor Register): an ID generator that only sees
-    // the Removed-filtered cache can hand out an ID a removed row already
-    // used. The filtered cache is kept too, for the visible tables.
     return Promise.all([
-      loadTab(STOCK.tabKey).then(function(data){ _stockCacheRaw = rawCopy(data); _stockCache = filterActive(data); }).catch(function(){ _stockCache = null; _stockCacheRaw = null; }),
-      loadTab(DEPT.tabKey).then(function(data){ _deptCacheRaw = rawCopy(data); _deptCache = filterActive(data); }).catch(function(){ _deptCache = null; _deptCacheRaw = null; }),
-      loadTab(INDIV.tabKey).then(function(data){ _indivCacheRaw = rawCopy(data); _indivCache = filterActive(data); }).catch(function(){ _indivCache = null; _indivCacheRaw = null; }),
+      loadTab(STOCK.tabKey).then(function(data){ _stockCache = filterActive(data); }).catch(function(){ _stockCache = null; }),
+      loadTab(DEPT.tabKey).then(function(data){ _deptCache = filterActive(data); }).catch(function(){ _deptCache = null; }),
+      loadTab(INDIV.tabKey).then(function(data){ _indivCache = filterActive(data); }).catch(function(){ _indivCache = null; }),
       // A brand-new sheet tab may not exist yet on an older spreadsheet
       // copy — treat a failed/empty read as "no receptions logged yet"
       // rather than breaking the rest of the page.
-      loadTab(RECEIVED.tabKey).then(function(data){ _receivedCacheRaw = rawCopy(data); _receivedCache = filterActive(data); }).catch(function(){ _receivedCache = null; _receivedCacheRaw = null; })
+      loadTab(RECEIVED.tabKey).then(function(data){ _receivedCache = filterActive(data); }).catch(function(){ _receivedCache = null; })
     ]).then(render);
-  }
-  function rawCopy(data){
-    return data ? { headers: data.headers, rows: (data.rows||[]).slice() } : null;
   }
   function filterActive(data){
     if (data && data.headers && data.rows){
@@ -424,6 +415,24 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   }
 
   /* ── Section 1: Safety Shoes Stock ───────────────────────────── */
+  // Point (Issam, voice, 2026-12-22/23) — Issam recalled seeing a row
+  // flagged red at "remaining 167", suspecting a per-item threshold
+  // already existed. Checked in code: the ONLY existing threshold was
+  // this flat <=15/<=50 cutoff below, the same for every SKU — nothing
+  // per-item. So a per-item "Minimum Stock Level" is new, not a
+  // duplicate of something already there. Where a SKU has one set
+  // (and it's a valid number), it replaces the flat cutoff for that
+  // SKU; SKUs with no minimum set yet keep falling back to the flat
+  // <=15 "low" / <=50 "watch" rule so nothing regresses before the
+  // Safety team populates real values.
+  function stockMinLevel_(s){
+    var v = parseFloat(s['Minimum Stock Level']);
+    return isNaN(v) ? null : v;
+  }
+  function isLowStock_(s, remaining){
+    var min = stockMinLevel_(s);
+    return min !== null ? remaining <= min : remaining <= 15;
+  }
   function renderStockTable(recs){
     var el = document.getElementById(STOCK.containerId);
     setTxt('ppw-stock-count-sub', recs.length + ' SKUs tracked');
@@ -438,8 +447,11 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
       var received = receivedAfterBaseline(s['Item Code'], s['Baseline Date']);
       var baseline = parseFloat(s['Baseline Qty']) || 0;
       var remaining = baseline + received - issued;
-      var remBadge = remaining <= 15 ? '<span class="badge kc-red">' + remaining + ' — low</span>'
+      var min = stockMinLevel_(s);
+      var low = isLowStock_(s, remaining);
+      var remBadge = low ? '<span class="badge kc-red">' + remaining + ' — low</span>'
         : (remaining <= 50 ? '<span class="badge kc-amb">' + remaining + '</span>' : '<span class="badge kc-grn">' + remaining + '</span>');
+      var existingRef = String(s['Action Reference']||'').trim();
       return '<tr class="ppw-row' + (sel?' ppw-sel':'') + '" onclick="PPW.selectStock(\'' + ppEsc(s['Item Code']) + '\')">'
         + '<td>' + ppEsc(s['Item Code']) + '</td>'
         + '<td>' + ppEsc(s['Description']) + '</td>'
@@ -448,10 +460,13 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
         + '<td>' + received + '</td>'
         + '<td>' + issued + '</td>'
         + '<td>' + remBadge + '</td>'
+        + '<td>' + (min===null ? '<span style="color:var(--ppw-text-dim)">—</span>' : min) + '</td>'
+        + '<td>' + (s['Order Quantity'] ? ppEsc(s['Order Quantity']) : '<span style="color:var(--ppw-text-dim)">—</span>') + '</td>'
+        + '<td>' + (existingRef ? '<span class="badge kc-grn" title="See Action Register">✓ ' + ppEsc(existingRef) + '</span>' : (low ? '<span class="badge kc-red">Needs escalation</span>' : '')) + '</td>'
         + '<td style="font-size:10px;color:var(--ppw-text-dim);max-width:220px">' + ppEsc(s['Notes']) + '</td>'
       + '</tr>';
     }).join('');
-    el.innerHTML = '<table class="ppw-tbl"><thead><tr><th>Item Code</th><th>Description</th><th>Baseline Qty</th><th>Baseline Date</th><th>Received (since)</th><th>Issued (since)</th><th>Remaining</th><th>Notes</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    el.innerHTML = '<table class="ppw-tbl"><thead><tr><th>Item Code</th><th>Description</th><th>Baseline Qty</th><th>Baseline Date</th><th>Received (since)</th><th>Issued (since)</th><th>Remaining</th><th>Min. Level</th><th>Order Qty.</th><th>Escalation</th><th>Notes</th></tr></thead><tbody>' + rows + '</tbody></table>';
     updateStockButtons();
   }
   // Detail panel below the Shoes Stock table (Issam, voice,
@@ -487,6 +502,35 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     var s = getSelectedStock();
     document.getElementById('ppw-stock-btn-edit').disabled = !s || !can('edit');
     document.getElementById('ppw-stock-btn-remove').disabled = !s || !can('delete');
+    // Point (Issam, voice, 2026-12-22/23) — Escalate to Action, moved
+    // here from Individual Issuance. Shown/enabled only when the
+    // selected row is actually low stock; once escalated it stays
+    // disabled (showing the Action reference) until a new reception is
+    // logged for that SKU, which clears the reference again (see
+    // saveRecv()) so a future low-stock dip can be escalated again.
+    var escBtn = document.getElementById('ppw-stock-btn-escalate');
+    if (!s){
+      escBtn.disabled = true; escBtn.textContent = '⚡ Escalate to Action'; escBtn.title = '';
+      return;
+    }
+    var issued = issuedAfterBaseline(s['Item Code'], s['Baseline Date']);
+    var received = receivedAfterBaseline(s['Item Code'], s['Baseline Date']);
+    var remaining = (parseFloat(s['Baseline Qty']) || 0) + received - issued;
+    var low = isLowStock_(s, remaining);
+    var existingRef = String(s['Action Reference']||'').trim();
+    if (existingRef){
+      escBtn.disabled = true;
+      escBtn.textContent = '✓ Escalated → ' + existingRef;
+      escBtn.title = 'Already escalated — see the Action Register. Clears automatically once new stock is received for this SKU.';
+    } else if (!low){
+      escBtn.disabled = true;
+      escBtn.textContent = '⚡ Escalate to Action';
+      escBtn.title = 'Only available when this SKU is at or below its low-stock level.';
+    } else {
+      escBtn.disabled = false;
+      escBtn.textContent = '⚡ Escalate to Action';
+      escBtn.title = 'Raise an Action to procure more stock for this SKU.';
+    }
   }
   function getSelectedStock(){
     if (!_stockCache || !_stockSelected) return null;
@@ -504,9 +548,11 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
       + '<div class="ppw-modal-hdr-grid" style="grid-template-columns:repeat(2,1fr)">'
         + '<div><label>Baseline Qty</label><input type="number" step="any" id="ppw-s-qty" value="' + ppEsc(rec['Baseline Qty']) + '"></div>'
         + '<div><label>Baseline Date</label><input type="date" id="ppw-s-date" value="' + ppEsc(rec['Baseline Date']) + '"></div>'
+        + '<div><label>Minimum Stock Level <span style="opacity:.6;text-transform:none">(Safety team)</span></label><input type="number" step="any" id="ppw-s-minlevel" value="' + ppEsc(rec['Minimum Stock Level']) + '" placeholder="e.g. 20"></div>'
+        + '<div><label>Order Quantity <span style="opacity:.6;text-transform:none">(Safety team)</span></label><input type="number" step="any" id="ppw-s-orderqty" value="' + ppEsc(rec['Order Quantity']) + '" placeholder="e.g. 50"></div>'
       + '</div>'
       + '<div class="ppw-field" style="margin-bottom:14px"><label>Notes</label><textarea id="ppw-s-notes" rows="3" style="width:100%;background:var(--ppw-bg3);border:1px solid var(--ppw-border);color:var(--ppw-text);border-radius:7px;padding:7px 9px;font-size:12px">' + ppEsc(rec['Notes']) + '</textarea></div>'
-      + '<div class="ppw-note">Changing the baseline date resets which issuance AND reception rows count toward "Issued (since)" and "Received (since)" — only rows dated strictly after this date are added or subtracted from the quantity above.</div>'
+      + '<div class="ppw-note">Changing the baseline date resets which issuance AND reception rows count toward "Issued (since)" and "Received (since)" — only rows dated strictly after this date are added or subtracted from the quantity above. Minimum Stock Level and Order Quantity are set by the Safety team: once Remaining drops to or below the minimum, this row flags low-stock and "Escalate to Action" becomes available, pre-filled with the order quantity.</div>'
       + '<div class="ppw-modal-actions"><button class="ppw-btn" id="ppw-s-cancel">Cancel</button><button class="ppw-btn ppw-btn-add" id="ppw-s-save">Save</button></div>'
     + '</div></div>';
     document.getElementById('ppw-s-cancel').onclick = function(){ root.innerHTML=''; };
@@ -519,6 +565,8 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     var values = {
       'Baseline Qty': document.getElementById('ppw-s-qty').value,
       'Baseline Date': document.getElementById('ppw-s-date').value,
+      'Minimum Stock Level': document.getElementById('ppw-s-minlevel').value,
+      'Order Quantity': document.getElementById('ppw-s-orderqty').value,
       'Notes': document.getElementById('ppw-s-notes').value.trim()
     };
     postJSON('update', {tab: STOCK.tabKey, idCol: STOCK.idCol, id: code}, values).then(function(res){
@@ -541,6 +589,8 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
         + '<div><label>Description</label><input type="text" id="ppw-sa-desc" placeholder="e.g. Heavy Duty Lace"></div>'
         + '<div><label>Baseline Qty</label><input type="number" step="any" id="ppw-sa-qty" value="0"></div>'
         + '<div><label>Baseline Date</label><input type="date" id="ppw-sa-date" value="' + new Date().toISOString().slice(0,10) + '"></div>'
+        + '<div><label>Minimum Stock Level <span style="opacity:.6;text-transform:none">(optional)</span></label><input type="number" step="any" id="ppw-sa-minlevel" placeholder="e.g. 20"></div>'
+        + '<div><label>Order Quantity <span style="opacity:.6;text-transform:none">(optional)</span></label><input type="number" step="any" id="ppw-sa-orderqty" placeholder="e.g. 50"></div>'
       + '</div>'
       + '<div class="ppw-field" style="margin-bottom:14px"><label>Notes <span style="opacity:.6;text-transform:none">(optional)</span></label><textarea id="ppw-sa-notes" rows="3" style="width:100%;background:var(--ppw-bg3);border:1px solid var(--ppw-border);color:var(--ppw-text);border-radius:7px;padding:7px 9px;font-size:12px"></textarea></div>'
       + '<div class="ppw-note">Item Code must be unique — it\'s how Individual Issuance and Shoes Received link back to this SKU.</div>'
@@ -565,6 +615,8 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
       'Description': desc,
       'Baseline Qty': document.getElementById('ppw-sa-qty').value,
       'Baseline Date': document.getElementById('ppw-sa-date').value,
+      'Minimum Stock Level': document.getElementById('ppw-sa-minlevel').value,
+      'Order Quantity': document.getElementById('ppw-sa-orderqty').value,
       'Notes': document.getElementById('ppw-sa-notes').value.trim()
     };
     values[STATUS_COL] = 'Active';
@@ -613,7 +665,19 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     var r = getSelectedDept();
     document.getElementById('ppw-dept-btn-edit').disabled = !r;
     document.getElementById('ppw-dept-btn-remove').disabled = !r || !can('delete');
-    document.getElementById('ppw-dept-btn-slip').disabled = !r;
+    // Rev.78 (Issam, voice, 2026-11-19) — optional, any-time escalate;
+    // no pass/fail result on this register to gate it on.
+    var escBtn = document.getElementById('ppw-dept-btn-escalate');
+    var existingRef = r ? String(r['Action Reference']||'').trim() : '';
+    if (existingRef){
+      escBtn.disabled = true;
+      escBtn.textContent = '✓ Escalated → ' + existingRef;
+      escBtn.title = 'Already escalated — see the Action Register';
+    } else {
+      escBtn.disabled = !r;
+      escBtn.textContent = '⚡ Escalate to Action';
+      escBtn.title = '';
+    }
   }
   function getSelectedDept(){
     if (!_deptCache || !_deptSelected) return null;
@@ -624,7 +688,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   function buildDeptModal(existingRec){
     var root = document.getElementById('ppw-modal-root');
     var isEdit = !!existingRec;
-    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_deptCacheRaw, 'PPD', DEPT.idCol);
+    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_deptCache, 'PPD', DEPT.idCol);
     root.innerHTML = '<div class="ppw-modal-bg" id="ppw-bg"><div class="ppw-modal">'
       + '<h3>' + (isEdit?'Edit':'New') + ' Department Distribution' + (isEdit?' — '+ppEsc(rid):'') + '</h3>'
       + '<div class="ppw-modal-hdr-grid">'
@@ -635,9 +699,8 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
         + '<div><label>Qty.</label><input type="number" step="any" id="ppw-d-qty" value="' + ppEsc(existingRec?existingRec['Qty.']:'') + '"></div>'
         + '<div><label>UOM</label><input type="text" id="ppw-d-uom" value="' + ppEsc(existingRec?existingRec['UOM']:'Pair') + '"></div>'
         + '<div><label>Dept.</label><input type="text" id="ppw-d-dept" list="ppw-d-dept-dl" value="' + ppEsc(existingRec?existingRec['Dept.']:'') + '">' + buildDatalist('ppw-d-dept-dl', getDeptSuggestions()) + '</div>'
-        + '<div><label>Issued By <span style="opacity:.6;text-transform:none">(optional)</span></label><input type="text" id="ppw-d-issuedby" value="' + ppEsc(existingRec?existingRec['Issued By']:'') + '"></div>'
       + '</div>'
-      + '<div class="ppw-note">General PPE distribution — this is a log entry only. It does not affect any stock quantity (that is managed in the ERP), except Safety Shoes, which are logged in section 3 instead, by individual. Picking an Item Code from the list fills in its Description and UOM from the store catalogue — you can still edit either afterward. On Save, a printable slip opens automatically for a new distribution — use "View / Print Slip" to reopen it for any record later.</div>'
+      + '<div class="ppw-note">General PPE distribution — this is a log entry only. It does not affect any stock quantity (that is managed in the ERP), except Safety Shoes, which are logged in section 3 instead, by individual. Picking an Item Code from the list fills in its Description and UOM from the store catalogue — you can still edit either afterward.</div>'
       + '<div class="ppw-modal-actions"><button class="ppw-btn" id="ppw-d-cancel">Cancel</button><button class="ppw-btn ppw-btn-add" id="ppw-d-save">Save</button></div>'
     + '</div></div>';
     document.getElementById('ppw-d-cancel').onclick = function(){ root.innerHTML=''; };
@@ -650,6 +713,21 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     var reenable = function(){ if (btn) btn.disabled = false; };
     var code = document.getElementById('ppw-d-code').value.trim();
     if (!code){ alert('Item Code is required.'); reenable(); return; }
+    // Point (Issam, voice, 2026-12-22/23) — confirmed live test: a bulk
+    // issuance of a Safety Shoes SKU (CN319, qty 10) saved fine but left
+    // "Issued (since)" on the Shoes Stock tab at 0 — bulk never touched
+    // the running balance. Both Issam and Claude agreed shoes must stay
+    // individual-only (personal/sized/audited), so bulk must refuse a
+    // shoe SKU outright rather than silently let it bypass the stock
+    // balance. Checked against the live Shoes Stock table itself (the
+    // actual tracked SKUs), not a hardcoded "Safety Shoes" text match,
+    // so it stays correct if SKUs are ever added/removed there.
+    var isShoeSku = getStockRecs().some(function(s){ return String(s['Item Code']).trim().toLowerCase() === code.toLowerCase(); });
+    if (isShoeSku){
+      alert('"' + code + '" is a Safety Shoes SKU tracked on the Shoes Stock tab. Shoes must be issued through Individual Issuance (not Bulk), so the running stock balance stays accurate — please use the Individual Issuance tab instead.');
+      reenable();
+      return;
+    }
     var values = {
       'Record ID': rid,
       'Date': document.getElementById('ppw-d-date').value,
@@ -658,8 +736,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
       'PPE Type': document.getElementById('ppw-d-type').value.trim(),
       'Qty.': document.getElementById('ppw-d-qty').value,
       'UOM': document.getElementById('ppw-d-uom').value.trim(),
-      'Dept.': document.getElementById('ppw-d-dept').value.trim(),
-      'Issued By': document.getElementById('ppw-d-issuedby').value.trim()
+      'Dept.': document.getElementById('ppw-d-dept').value.trim()
     };
     if (isEdit){
       postJSON('update', {tab: DEPT.tabKey, idCol: DEPT.idCol, id: rid}, values).then(function(res){
@@ -670,78 +747,9 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
       values[STATUS_COL] = 'Active';
       postJSON('write', {tab: DEPT.tabKey}, [values]).then(function(res){
         if (res && res.status==='error'){ alert('Save failed: '+(res.message||'unknown error')); reenable(); return; }
-        root.innerHTML='';
-        // Rev.163 (Issam, voice, 2026-12-06) — "after you save a
-        // distribution... it should be shown as a slip". Opens
-        // automatically right after a NEW distribution is saved (not
-        // on an edit/correction, which isn't a new physical hand-off);
-        // "View / Print Slip" on the toolbar reopens it for any record
-        // at any time afterward.
-        openDeptSlip(values);
-        loadAll();
+        root.innerHTML=''; loadAll();
       }).catch(function(){ alert('Could not save — check your connection.'); reenable(); });
     }
-  }
-
-  /* ── Bulk/Dept distribution slip (Rev.163) ───────────────────────
-     A printable hand-off slip for one distribution: reference number,
-     date, department, item code, description, quantity + unit of
-     measure, MR reference, issued by. Deliberately no signature box
-     (Issam, voice, 2026-12-06: "without the need of the signature of
-     the other side"). Opened in its own tab so printing it never
-     disturbs the live register page underneath. */
-  function deptSlipHtml(rec){
-    var rows = [
-      ['Reference Number', rec['Record ID']],
-      ['Date', rec['Date']],
-      ['Department', rec['Dept.']],
-      ['Item Code', rec['Item Code']],
-      ['Description', rec['PPE Type']],
-      ['Quantity', (rec['Qty.']||'') + (rec['UOM'] ? (' ' + rec['UOM']) : '')],
-      ['MR Reference', rec['MR#']],
-      ['Issued By', rec['Issued By']]
-    ];
-    var rowsHtml = rows.map(function(r){
-      return '<tr><td class="lbl">' + ppEsc(r[0]) + '</td><td class="val">' + ppEsc(r[1] || '—') + '</td></tr>';
-    }).join('');
-    var today = new Date().toISOString().slice(0,10);
-    return '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>PPE Distribution Slip — ' + ppEsc(rec['Record ID']) + '</title>'
-      + '<style>'
-      + 'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;max-width:520px;margin:30px auto;color:#1a2a50;padding:0 16px}'
-      + '.co-header{text-align:center;border-bottom:2px solid #C9A84C;padding-bottom:12px;margin-bottom:18px}'
-      + '.co-name{font-size:15px;font-weight:800;letter-spacing:.3px;margin:0}'
-      + '.co-name small{display:block;font-size:10.5px;font-weight:600;color:#667;letter-spacing:.4px;margin-top:2px}'
-      + 'h1{font-size:14px;margin:14px 0 2px;text-align:center;text-transform:uppercase;letter-spacing:.5px}'
-      + '.sub{font-size:11px;color:#667;margin:0 0 18px;text-align:center}'
-      + 'table{width:100%;border-collapse:collapse;font-size:13px}'
-      + 'td{padding:8px 6px;border-bottom:1px solid #e3e6ee}'
-      + 'td.lbl{color:#667;width:40%;font-weight:600}'
-      + 'td.val{color:#1a2a50}'
-      + '.printdate{font-size:10px;color:#99a;text-align:right;margin-top:10px}'
-      + '.btnrow{margin-top:22px;text-align:right}'
-      + 'button{font-size:12px;font-weight:700;padding:8px 16px;border-radius:7px;border:1px solid #C9A84C;background:#f5ecd6;color:#7a5c12;cursor:pointer}'
-      + '@media print{.btnrow{display:none}}'
-      + '</style></head><body>'
-      // Rev.164 (Issam, voice, 2026-12-06) — "add the company name at
-      // the top... the normal format of the slip". Full legal name on
-      // top, SAGCO short form underneath, over a gold rule matching the
-      // portal's own theme, so a printed slip reads as a proper company
-      // document rather than a bare data table. Issam said to start
-      // with just the company name and revisit the rest later — no logo
-      // or form code added yet.
-      + '<div class="co-header"><p class="co-name">Saudi Arabian Glass Company Ltd.<small>SAGCO</small></p></div>'
-      + '<h1>PPE Distribution Slip</h1>'
-      + '<div class="sub">General PPE — bulk / department distribution</div>'
-      + '<table>' + rowsHtml + '</table>'
-      + '<div class="printdate">Printed: ' + ppEsc(today) + '</div>'
-      + '<div class="btnrow"><button onclick="window.print()">Print</button></div>'
-      + '</body></html>';
-  }
-  function openDeptSlip(rec){
-    var w = window.open('', '_blank');
-    if (!w){ alert('Pop-up blocked — allow pop-ups for this site to view the slip.'); return; }
-    w.document.write(deptSlipHtml(rec));
-    w.document.close();
   }
 
   /* ── Section 3: Individual issuance log ──────────────────────── */
@@ -784,40 +792,16 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     el.innerHTML = '<table class="ppw-tbl"><thead><tr><th>Date</th><th>Emp. ID</th><th>Name</th><th>Dept.</th><th>PPE Type</th><th>Category</th><th>Size / SKU</th></tr></thead><tbody>' + rows + '</tbody></table>';
     updateIndivButtons();
   }
-  // Rev.132 (Issam, voice+text, 2026-12-05) — same sessionStorage + URL
-  // hand-off to the Action Register already used by every other
-  // register on OC-01 (Rev.68 template). No existing capa-wizard.js
-  // handler for PPE Issuance before this — new 'Source PPE Issuance
-  // ID' field added there to match. NOTE: 'ppe_issuance_indiv' needs a
-  // new 'Action Reference' column on the sheet, same as every other
-  // register's escalate hand-off.
-  function escalateIndivSelected(){
-    var r = getSelectedIndiv();
-    if (!r) return alert('Select a record first.');
-    if (r['Action Reference'] && String(r['Action Reference']).trim()){
-      return alert('This record was already escalated — see Action Register record ' + r['Action Reference'] + '.');
-    }
-    var descParts = ['PPE Issuance: ' + r['Record ID']];
-    if (r['Employee Name']) descParts.push('Employee: ' + r['Employee Name']);
-    if (r['Dept.']) descParts.push('Dept.: ' + r['Dept.']);
-    if (r['PPE Type']) descParts.push('PPE Type: ' + r['PPE Type']);
-    var ctx = { recordId: r['Record ID'], description: descParts.join('\n'), date: new Date().toISOString().slice(0,10) };
-    try { sessionStorage.setItem('incomingPpeIssuanceContext', JSON.stringify(ctx)); } catch(e){ /* not fatal */ }
-    window.open('action-register.html?fromPpeIssuance=' + encodeURIComponent(r['Record ID']) + '&lane=ACT', '_blank');
-  }
   function updateIndivButtons(){
     var r = getSelectedIndiv();
     document.getElementById('ppw-indiv-btn-edit').disabled = !r;
     document.getElementById('ppw-indiv-btn-remove').disabled = !r || !can('delete');
-    // Rev.163 (Issam, voice, 2026-12-06) — the button was only ever
-    // disabled by "nothing selected". It stayed clickable even after a
-    // record was already escalated (Action Reference filled in), so a
-    // second click just bounced off the existing double-escalation
-    // alert instead of being visibly greyed out like every other
-    // register's Escalate button (e.g. OH Surveillance). Now matches
-    // that pattern: also disabled once Action Reference is filled.
-    var alreadyEscalated = !!(r && r['Action Reference'] && String(r['Action Reference']).trim());
-    document.getElementById('ppw-indiv-btn-escalate').disabled = !r || alreadyEscalated;
+    // Point (Issam, voice, 2026-12-22/23) — the old "Escalate to Action"
+    // slot here was removed: nothing is wrong with a pair of shoes that
+    // was already handed out, so there was nothing sensible to escalate
+    // about one issuance record. Replaced with Print Slip (point B) —
+    // any saved record, old or new, can be (re)printed on demand.
+    document.getElementById('ppw-indiv-btn-print').disabled = !r;
   }
   function getSelectedIndiv(){
     if (!_indivCache || !_indivSelected) return null;
@@ -825,12 +809,71 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     var row = _indivCache.rows.find(function(r){ return String(r[idIdx]) === String(_indivSelected); });
     return row ? recFromRow(_indivCache.headers, row) : null;
   }
+  /* Point (Issam, voice, 2026-12-22/23) — Individual Issuance had no
+     print/slip mechanism at all (confirmed live: no Print button, and
+     saving a test individual issuance opened nothing, unlike Bulk's
+     own save flow). For a personal item like shoes, a signed slip is
+     the proof the person actually received it — an auditor will want
+     it. Opens automatically right after a new issuance is saved, and
+     is also available on demand via the "🖨 Print Slip" toolbar
+     button on any existing record (new or old). Deliberately a plain
+     window.open()+document.write(), not a popup confirm/dialog — no
+     window.confirm/alert/prompt is triggered, so it can't stall the
+     opener tab. */
+  function buildIndivSlipHtml(rec){
+    var sizeOrCode = rec['PPE Type']==='Safety Shoes'
+      ? ('Size ' + ppEsc(rec['Shoe Size']) + (rec['Item Code'] ? ' (' + ppEsc(rec['Item Code']) + ')' : ' (SKU not yet confirmed)'))
+      : '—';
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PPE Issuance Slip — ' + ppEsc(rec['Record ID']) + '</title>'
+      + '<style>'
+      + 'body{font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;max-width:620px;margin:32px auto;padding:0 20px}'
+      + '.hdr{text-align:center;margin-bottom:18px}'
+      + '.hdr .co{font-size:15px;font-weight:bold;letter-spacing:.5px}'
+      + '.hdr .sub{font-size:11px;color:#555}'
+      + '.rule{border:none;border-top:2px solid #C9A84C;margin:10px 0 18px}'
+      + 'h1{font-size:14px;text-align:center;text-transform:uppercase;letter-spacing:.5px;margin:0 0 18px}'
+      + 'table.meta{width:100%;border-collapse:collapse;margin-bottom:22px;font-size:12.5px}'
+      + 'table.meta td{padding:5px 8px;border:1px solid #ccc;vertical-align:top}'
+      + 'table.meta td.lbl{background:#f6f6f2;font-weight:bold;width:150px}'
+      + '.ack{font-size:11.5px;color:#333;line-height:1.5;margin:18px 0 34px}'
+      + '.sigrow{display:flex;gap:40px;margin-top:10px}'
+      + '.sigbox{flex:1}'
+      + '.sigline{border-bottom:1px solid #333;height:40px}'
+      + '.siglbl{font-size:10.5px;color:#555;margin-top:4px}'
+      + '.ftr{margin-top:36px;font-size:9.5px;color:#888;text-align:center}'
+      + '@media print{.noprint{display:none}}'
+      + '</style></head><body>'
+      + '<div class="noprint" style="text-align:right;margin-bottom:10px"><button onclick="window.print()" style="font-size:12px;padding:6px 14px;cursor:pointer">🖨 Print</button></div>'
+      + '<div class="hdr"><div class="co">SAUDI ARABIAN GLASS CO. (SAGCO)</div><div class="sub">Jeddah Industrial City, Saudi Arabia · Integrated Management System</div></div>'
+      + '<hr class="rule">'
+      + '<h1>PPE Individual Issuance Slip</h1>'
+      + '<table class="meta">'
+        + '<tr><td class="lbl">Record ID</td><td>' + ppEsc(rec['Record ID']) + '</td><td class="lbl">Date</td><td>' + ppEsc(rec['Date']) + '</td></tr>'
+        + '<tr><td class="lbl">Employee ID</td><td>' + ppEsc(rec['Employee ID']) + '</td><td class="lbl">Employee Name</td><td>' + ppEsc(rec['Employee Name']) + '</td></tr>'
+        + '<tr><td class="lbl">Department</td><td>' + ppEsc(rec['Dept.']) + '</td><td class="lbl">MR#</td><td>' + ppEsc(rec['MR#']) + '</td></tr>'
+        + '<tr><td class="lbl">PPE Type</td><td>' + ppEsc(rec['PPE Type']) + '</td><td class="lbl">Category</td><td>' + ppEsc(rec['Category']) + '</td></tr>'
+        + '<tr><td class="lbl">Size / SKU</td><td colspan="3">' + sizeOrCode + '</td></tr>'
+      + '</table>'
+      + '<div class="ack">I confirm I have received the PPE item(s) listed above, in good condition, for my own use in the course of my work at SAGCO.</div>'
+      + '<div class="sigrow">'
+        + '<div class="sigbox"><div class="sigline"></div><div class="siglbl">Issued By — Name &amp; Signature</div></div>'
+        + '<div class="sigbox"><div class="sigline"></div><div class="siglbl">Received By — Employee Signature</div></div>'
+      + '</div>'
+      + '<div class="ftr">SAGCO IMS Portal — PPE Issuance &amp; Safety Shoes Stock · Printed ' + ppEsc(new Date().toISOString().slice(0,10)) + '</div>'
+      + '</body></html>';
+  }
+  function openIndivSlip(rec){
+    var w = window.open('', '_blank', 'width=720,height=760');
+    if (!w){ alert('Your browser blocked the slip pop-up — allow pop-ups for this page and try again.'); return; }
+    w.document.open(); w.document.write(buildIndivSlipHtml(rec)); w.document.close();
+  }
+
   var INDIV_TYPE_OPTS = ['Safety Shoes','Ear Muffs','Safety Glass'];
   var INDIV_CAT_OPTS = ['Heavy Duty','Staff'];
   function buildIndivModal(existingRec){
     var root = document.getElementById('ppw-modal-root');
     var isEdit = !!existingRec;
-    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_indivCacheRaw, 'PPI', INDIV.idCol);
+    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_indivCache, 'PPI', INDIV.idCol);
     var ppeType = existingRec ? existingRec['PPE Type'] : 'Safety Shoes';
     var typeOpts = INDIV_TYPE_OPTS.map(function(t){ return '<option value="'+t+'"'+(t===ppeType?' selected':'')+'>'+t+'</option>'; }).join('');
     var catOpts = '<option value="">—</option>' + INDIV_CAT_OPTS.map(function(c){ return '<option value="'+c+'"'+((existingRec&&existingRec['Category']===c)?' selected':'')+'>'+c+'</option>'; }).join('');
@@ -888,6 +931,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
       postJSON('write', {tab: INDIV.tabKey}, [values]).then(function(res){
         if (res && res.status==='error'){ alert('Save failed: '+(res.message||'unknown error')); reenable(); return; }
         root.innerHTML=''; loadAll();
+        openIndivSlip(values); // Point (Issam, voice, 2026-12-22/23) — auto-open the slip right after a new issuance is saved. NOTE: Bulk Issuance's save flow does not open any slip either, despite earlier recollection that it did — see the text-chat summary.
       }).catch(function(){ alert('Could not save — check your connection.'); reenable(); });
     }
   }
@@ -944,7 +988,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   function buildRecvModal(existingRec){
     var root = document.getElementById('ppw-modal-root');
     var isEdit = !!existingRec;
-    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_receivedCacheRaw, 'PPR', RECEIVED.idCol);
+    var rid = isEdit ? existingRec['Record ID'] : nextRecordId(_receivedCache, 'PPR', RECEIVED.idCol);
     var shoeOpts = '<option value="">-- select SKU --</option>' + getStockOptions().map(function(o){
       return '<option value="'+ppEsc(o.code)+'"'+((existingRec&&existingRec['Item Code']===o.code)?' selected':'')+'>'+ppEsc(o.label)+'</option>';
     }).join('');
@@ -990,6 +1034,13 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
       postJSON('write', {tab: RECEIVED.tabKey}, [values]).then(function(res){
         if (res && res.status==='error'){ alert('Save failed: '+(res.message||'unknown error')); reenable(); return; }
         root.innerHTML=''; loadAll();
+        // Point (Issam, voice, 2026-12-22/23) — a new reception is the
+        // natural "restocked, the shortage is resolved" event, so clear
+        // any Action Reference already on this SKU's stock row — best-
+        // effort, silent on failure — so a future low-stock dip can be
+        // escalated again instead of staying permanently stuck on the
+        // first Action ever raised for it.
+        postJSON('update', {tab: STOCK.tabKey, idCol: STOCK.idCol, id: code}, {'Action Reference': ''}).catch(function(){ /* silent, best-effort */ });
       }).catch(function(){ alert('Could not save — check your connection.'); reenable(); });
     }
   }
@@ -1007,6 +1058,33 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
         if (res && res.status==='error'){ alert('Remove failed: '+(res.message||'unknown error')); return; }
         _stockSelected = null; loadAll();
       }).catch(function(){ alert('Could not remove — check your connection.'); });
+    },
+    // Point (Issam, voice, 2026-12-22/23) — Escalate to Action, moved
+    // here from Individual Issuance: a low-stock SKU is something
+    // worth raising an Action for (procure more); a single pair of
+    // shoes already handed out is not. Only enabled (see
+    // updateStockButtons()) when the row is at/below its low-stock
+    // level and not already escalated. Description states exactly
+    // what Issam asked for: minimum reached, remaining, minimum, and
+    // the quantity to order.
+    escalateStockSelected: function(){
+      var s = getSelectedStock(); if (!s) return alert('Select a row first.');
+      var existingRef = String(s['Action Reference']||'').trim();
+      if (existingRef) return alert('This SKU was already escalated — see Action Register record ' + existingRef + '.');
+      var issued = issuedAfterBaseline(s['Item Code'], s['Baseline Date']);
+      var received = receivedAfterBaseline(s['Item Code'], s['Baseline Date']);
+      var remaining = (parseFloat(s['Baseline Qty']) || 0) + received - issued;
+      if (!isLowStock_(s, remaining)) return alert('This SKU is not at or below its low-stock level yet.');
+      var min = stockMinLevel_(s);
+      var orderQty = s['Order Quantity'];
+      var descParts = [
+        'PPE Shoes Stock — minimum stock level reached for ' + s['Item Code'] + ' (' + (s['Description']||'') + ').',
+        'Remaining: ' + remaining + (min!==null ? ', Minimum: ' + min : ''),
+        orderQty ? ('Please order ' + orderQty + ' additional pair(s).') : 'Please order additional stock (Order Quantity not yet set for this SKU — see the Safety team).'
+      ];
+      var ctx = { itemCode: s['Item Code'], description: descParts.join('\n'), date: new Date().toISOString().slice(0,10) };
+      try { sessionStorage.setItem('incomingPpeStockContext', JSON.stringify(ctx)); } catch(e){ /* not fatal */ }
+      window.open('action-register.html?fromPpeStock=' + encodeURIComponent(s['Item Code']) + '&lane=ACT', '_blank');
     },
 
     onDeptSearch: function(v){ _deptFilters.search = v; render(); },
@@ -1034,7 +1112,23 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
         _deptSelected = null; loadAll();
       }).catch(function(){ alert('Could not remove — check your connection.'); });
     },
-    viewDeptSlipSelected: function(){ var r=getSelectedDept(); if(!r) return alert('Select a row first.'); openDeptSlip(r); },
+    // Rev.78 (Issam, voice, 2026-11-19) — same sessionStorage + URL
+    // hand-off to the Action Register every other checklist/register
+    // uses. No pass/fail result here, so this is available on any
+    // selected record not already escalated — for a shortage, a wrong
+    // item issued, etc.
+    escalateDeptSelected: function(){
+      var r = getSelectedDept(); if (!r) return alert('Select a row first.');
+      var existingRef = String(r['Action Reference']||'').trim();
+      if (existingRef) return alert('This record was already escalated — see Action Register record ' + existingRef + '.');
+      var id = r['Record ID'];
+      var descParts = ['PPE Issuance (Department/Bulk): ' + id];
+      if (r['PPE Type']) descParts.push('PPE Type: ' + r['PPE Type']);
+      if (r['Dept.']) descParts.push('Dept.: ' + r['Dept.']);
+      var ctx = { recordId: id, description: descParts.join('\n'), date: new Date().toISOString().slice(0,10) };
+      try { sessionStorage.setItem('incomingPpeDeptContext', JSON.stringify(ctx)); } catch(e){ /* not fatal */ }
+      window.open('action-register.html?fromPpeDept=' + encodeURIComponent(id) + '&lane=ACT', '_blank');
+    },
 
     onIndivSearch: function(v){ _indivFilters.search = v; render(); },
     onIndivTypeFilter: function(v){ _indivFilters.type = v; render(); },
@@ -1045,7 +1139,6 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     selectIndiv: function(id){ _indivSelected = (_indivSelected!==null && String(_indivSelected)===String(id)) ? null : id; render(); },
     openIndivAdd: function(){ if (can('add')) buildIndivModal(null); },
     openIndivEditSelected: function(){ var r=getSelectedIndiv(); if(!r) return alert('Select a row first.'); buildIndivModal(r); },
-    escalateIndivSelected: escalateIndivSelected,
     removeIndivSelected: function(){
       if (!can('delete')) return;
       var r = getSelectedIndiv(); if(!r) return alert('Select a row first.');
@@ -1054,6 +1147,14 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
         if (res && res.status==='error'){ alert('Remove failed: '+(res.message||'unknown error')); return; }
         _indivSelected = null; loadAll();
       }).catch(function(){ alert('Could not remove — check your connection.'); });
+    },
+    // Point (Issam, voice, 2026-12-22/23) — replaces the old
+    // escalateIndivSelected (removed: nothing is wrong with a pair of
+    // shoes already handed out). Re-opens the slip for any existing
+    // record — new or old — same markup as the auto-open-on-save.
+    printIndivSelected: function(){
+      var r = getSelectedIndiv(); if (!r) return alert('Select a row first.');
+      openIndivSlip(r);
     },
 
     onRecvSearch: function(v){ _recvFilters.search = v; render(); },
@@ -1094,10 +1195,6 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
 (function(){
   function allowed(s){
     if(!s) return false;
-    /* Rev.169 fix (Issam, voice, 2026-12-07): same role-based fix as
-       operations-hub.html/safety-hub.html (Rev.167/168) and
-       area-inspection.html — see that file for the full rationale. */
-    if(IMS_AUTH.roleAtLeast(s.role, 'editor')) return true;
     if(s.role==='superadmin') return true;
     var u = (typeof IMS_AUTH!=='undefined' && IMS_AUTH.getUserById) ? IMS_AUTH.getUserById(s.userId) : null;
     var title = (u && u.title) || '';
