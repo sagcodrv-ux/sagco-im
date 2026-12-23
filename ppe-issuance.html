@@ -305,6 +305,14 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   }
 
   function can(perm){ return (typeof IMS_AUTH !== 'undefined') && IMS_AUTH.can(perm); }
+  // Point (Issam, voice, 2026-12-23) — "viewer" is the one role in the
+  // auth system with no add/edit/delete permission at all (auth.js
+  // PERMS), so !can('add') reliably picks out a read-only viewer
+  // without hardcoding a role-name string. Used to hide Employee ID/
+  // Name in the Individual Issuance table and the printable slip —
+  // the one place on this page that holds personal data.
+  function isReadOnlyViewer(){ return !can('add'); }
+  function maskPersonalForViewer(){ return '<span style="color:var(--ppw-text-dim)" title="Hidden for view-only accounts">🔒 Hidden</span>'; }
   function colIdx(headers, name){
     var out = -1;
     (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out = i; });
@@ -698,7 +706,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   }
   function updateDeptButtons(){
     var r = getSelectedDept();
-    document.getElementById('ppw-dept-btn-edit').disabled = !r;
+    document.getElementById('ppw-dept-btn-edit').disabled = !r || !can('edit');
     document.getElementById('ppw-dept-btn-remove').disabled = !r || !can('delete');
     // Rev.78 (Issam, voice, 2026-11-19) — optional, any-time escalate;
     // no pass/fail result on this register to gate it on.
@@ -814,10 +822,11 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
       var sizeOrCode = r['PPE Type']==='Safety Shoes'
         ? ('Size ' + ppEsc(r['Shoe Size']) + (r['Item Code'] ? ' <span style="color:var(--ppw-text-dim)">('+ppEsc(r['Item Code'])+')</span>' : ' <span class="badge kc-amb">SKU TBD</span>'))
         : (r['Item Code'] ? ppEsc(r['Item Code']) : '—');
+      var viewerMasked = isReadOnlyViewer();
       return '<tr class="ppw-row' + (sel?' ppw-sel':'') + '" onclick="PPW.selectIndiv(\'' + ppEsc(r['Record ID']) + '\')">'
         + '<td>' + ppEsc(r['Date']) + '</td>'
-        + '<td>' + ppEsc(r['Employee ID']) + '</td>'
-        + '<td>' + ppEsc(r['Employee Name']) + '</td>'
+        + '<td>' + (viewerMasked ? maskPersonalForViewer() : ppEsc(r['Employee ID'])) + '</td>'
+        + '<td>' + (viewerMasked ? maskPersonalForViewer() : ppEsc(r['Employee Name'])) + '</td>'
         + '<td>' + ppEsc(r['Dept.']) + '</td>'
         + '<td>' + ppEsc(r['PPE Type']) + '</td>'
         + '<td>' + ppEsc(r['Category']) + '</td>'
@@ -829,7 +838,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   }
   function updateIndivButtons(){
     var r = getSelectedIndiv();
-    document.getElementById('ppw-indiv-btn-edit').disabled = !r;
+    document.getElementById('ppw-indiv-btn-edit').disabled = !r || !can('edit');
     document.getElementById('ppw-indiv-btn-remove').disabled = !r || !can('delete');
     // Point (Issam, voice, 2026-12-22/23) — the old "Escalate to Action"
     // slot here was removed: nothing is wrong with a pair of shoes that
@@ -859,6 +868,12 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     var sizeOrCode = rec['PPE Type']==='Safety Shoes'
       ? ('Size ' + ppEsc(rec['Shoe Size']) + (rec['Item Code'] ? ' (' + ppEsc(rec['Item Code']) + ')' : ' (SKU not yet confirmed)'))
       : '—';
+    // Point (Issam, voice, 2026-12-23) — same masking as the table:
+    // a viewer reprinting an old slip (via the toolbar's Print Slip
+    // button) still shouldn't see the employee's personal details.
+    var viewerMasked = isReadOnlyViewer();
+    var empId = viewerMasked ? maskPersonalForViewer() : ppEsc(rec['Employee ID']);
+    var empName = viewerMasked ? maskPersonalForViewer() : ppEsc(rec['Employee Name']);
     return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PPE Issuance Slip — ' + ppEsc(rec['Record ID']) + '</title>'
       + '<style>'
       + 'body{font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;max-width:620px;margin:32px auto;padding:0 20px}'
@@ -884,7 +899,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
       + '<h1>PPE Individual Issuance Slip</h1>'
       + '<table class="meta">'
         + '<tr><td class="lbl">Record ID</td><td>' + ppEsc(rec['Record ID']) + '</td><td class="lbl">Date</td><td>' + ppEsc(rec['Date']) + '</td></tr>'
-        + '<tr><td class="lbl">Employee ID</td><td>' + ppEsc(rec['Employee ID']) + '</td><td class="lbl">Employee Name</td><td>' + ppEsc(rec['Employee Name']) + '</td></tr>'
+        + '<tr><td class="lbl">Employee ID</td><td>' + empId + '</td><td class="lbl">Employee Name</td><td>' + empName + '</td></tr>'
         + '<tr><td class="lbl">Department</td><td>' + ppEsc(rec['Dept.']) + '</td><td class="lbl">MR#</td><td>' + ppEsc(rec['MR#']) + '</td></tr>'
         + '<tr><td class="lbl">PPE Type</td><td>' + ppEsc(rec['PPE Type']) + '</td><td class="lbl">Category</td><td>' + ppEsc(rec['Category']) + '</td></tr>'
         + '<tr><td class="lbl">Size / SKU</td><td colspan="3">' + sizeOrCode + '</td></tr>'
@@ -1011,7 +1026,7 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
   }
   function updateRecvButtons(){
     var r = getSelectedRecv();
-    document.getElementById('ppw-recv-btn-edit').disabled = !r;
+    document.getElementById('ppw-recv-btn-edit').disabled = !r || !can('edit');
     document.getElementById('ppw-recv-btn-remove').disabled = !r || !can('delete');
   }
   function getSelectedRecv(){
@@ -1140,7 +1155,11 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     },
     selectDept: function(id){ _deptSelected = (_deptSelected!==null && String(_deptSelected)===String(id)) ? null : id; render(); },
     openDeptAdd: function(){ if (can('add')) buildDeptModal(null); },
-    openDeptEditSelected: function(){ var r=getSelectedDept(); if(!r) return alert('Select a row first.'); buildDeptModal(r); },
+    // Point (Issam, voice, 2026-12-23) — previously ungated (unlike
+    // openDeptAdd's can('add') check), so any logged-in viewer could
+    // open this and save changes to an existing record. Matches the
+    // Add/Remove pattern now.
+    openDeptEditSelected: function(){ if (!can('edit')) return; var r=getSelectedDept(); if(!r) return alert('Select a row first.'); buildDeptModal(r); },
     removeDeptSelected: function(){
       if (!can('delete')) return;
       var r = getSelectedDept(); if(!r) return alert('Select a row first.');
@@ -1176,7 +1195,8 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     },
     selectIndiv: function(id){ _indivSelected = (_indivSelected!==null && String(_indivSelected)===String(id)) ? null : id; render(); },
     openIndivAdd: function(){ if (can('add')) buildIndivModal(null); },
-    openIndivEditSelected: function(){ var r=getSelectedIndiv(); if(!r) return alert('Select a row first.'); buildIndivModal(r); },
+    // Point (Issam, voice, 2026-12-23) — see openDeptEditSelected above.
+    openIndivEditSelected: function(){ if (!can('edit')) return; var r=getSelectedIndiv(); if(!r) return alert('Select a row first.'); buildIndivModal(r); },
     removeIndivSelected: function(){
       if (!can('delete')) return;
       var r = getSelectedIndiv(); if(!r) return alert('Select a row first.');
@@ -1198,7 +1218,8 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
     onRecvSearch: function(v){ _recvFilters.search = v; render(); },
     selectRecv: function(id){ _recvSelected = (_recvSelected!==null && String(_recvSelected)===String(id)) ? null : id; render(); },
     openRecvAdd: function(){ if (can('add')) buildRecvModal(null); },
-    openRecvEditSelected: function(){ var r=getSelectedRecv(); if(!r) return alert('Select a row first.'); buildRecvModal(r); },
+    // Point (Issam, voice, 2026-12-23) — see openDeptEditSelected above.
+    openRecvEditSelected: function(){ if (!can('edit')) return; var r=getSelectedRecv(); if(!r) return alert('Select a row first.'); buildRecvModal(r); },
     removeRecvSelected: function(){
       if (!can('delete')) return;
       var r = getSelectedRecv(); if(!r) return alert('Select a row first.');
@@ -1229,27 +1250,29 @@ var PPE_STORE_ITEMS_DATA = [{"code":"CN-319-05-0001","desc":"AFFF COMMERCIAL FOA
 </script>
 
 <script>
-/* ── Access gate: identical rule to chemical-inventory.html / oh-surveillance.html / crane-lifting.html ── */
+/* Point (Issam, voice, 2026-12-23) — this page used the same
+   fully-blocking department/title gate as safety-hub.html (and, per
+   the original comment, chemical-inventory.html / oh-surveillance.html
+   / crane-lifting.html too — those three were NOT touched here, only
+   this page, since that's what was asked). That gate locked out
+   legitimate viewer-role accounts (TÜV/SGS auditors, the generic
+   "public" read-only account) entirely. Issam's call, same as the Hub:
+   open by default, restricted only where privacy demands it. This
+   page genuinely does hold personal data (Employee ID/Name in
+   Individual Issuance), so unlike the Hub, opening the page isn't
+   enough on its own — see maskPersonalForViewer() below, used in
+   renderIndivTable() and the printable slip, which hides those two
+   columns for a read-only viewer while leaving the rest of the page
+   (and every register this feeds into) visible. */
 (function(){
-  function allowed(s){
-    if(!s) return false;
-    if(s.role==='superadmin') return true;
-    var u = (typeof IMS_AUTH!=='undefined' && IMS_AUTH.getUserById) ? IMS_AUTH.getUserById(s.userId) : null;
-    var title = (u && u.title) || '';
-    var dept  = (u && u.department) || '';
-    if(/manager|head/i.test(title)) return true;
-    if(/^(shee|safety)$/i.test(dept)) return true;
-    if(s.username==='ceo') return true;
-    return false;
-  }
   function blockPage(){
     document.body.innerHTML = '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0D1B35;color:#fff;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',system-ui,sans-serif;text-align:center;padding:40px">'
       +'<div><div style="font-size:15px;font-weight:600;margin-bottom:8px;color:#E06060">Access Restricted</div>'
-      +'<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:360px;margin:0 auto 18px;line-height:1.6">The PPE Issuance &amp; Safety Shoes Stock register is limited to the Safety (SHEE) Department, Managers, the CEO, and Superadmin accounts.</div>'
+      +'<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:360px;margin:0 auto 18px;line-height:1.6">The PPE Issuance &amp; Safety Shoes Stock register requires a logged-in SAGCO IMS Portal account.</div>'
       +'<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div></div>';
   }
   if (typeof IMS_AUTH === 'undefined') { blockPage(); return; }
-  IMS_AUTH.init({ onReady: function(session){ if(!allowed(session)) blockPage(); } });
+  IMS_AUTH.init({ onReady: function(session){ if(!session || !IMS_AUTH.can('view')) blockPage(); } });
 })();
 </script>
 
