@@ -299,7 +299,6 @@ table.fp-signoff-grid input{width:100%;background:var(--fpw-bg);border:1px solid
   var TABLE = { tabKey:'fire_pump_log', containerId:'live-table-log', idCol:'Log ID', idPrefix:'FPL-', idPad:3 };
   var STATUS_COL = 'Record Status';
   var _cache = null;
-  var _cacheRaw = null;
   var _filters = { search:'', scenario:'all', special:null };
   var _selected = null;
   var _charts = { scenario:null, month:null };
@@ -314,11 +313,11 @@ table.fp-signoff-grid input{width:100%;background:var(--fpw-bg);border:1px solid
     var rec = {}; headers.forEach(function(h,i){ rec[h] = row[i]; }); return rec;
   }
   function nextLogId(){
-    if (!_cacheRaw || !_cacheRaw.headers || !_cacheRaw.rows) return '';
-    var idIdx = colIdx(_cacheRaw.headers, TABLE.idCol);
+    if (!_cache || !_cache.headers || !_cache.rows) return '';
+    var idIdx = colIdx(_cache.headers, TABLE.idCol);
     if (idIdx < 0) return '';
     var maxN = 0;
-    _cacheRaw.rows.forEach(function(r){
+    _cache.rows.forEach(function(r){
       var v = String(r[idIdx]||'').trim();
       if (v.toLowerCase().indexOf(TABLE.idPrefix.toLowerCase()) !== 0) return;
       var n = parseInt(v.slice(TABLE.idPrefix.length), 10);
@@ -382,11 +381,6 @@ table.fp-signoff-grid input{width:100%;background:var(--fpw-bg);border:1px solid
     return fetch(SHEETS_URL + '?tab=' + TABLE.tabKey + '&action=read')
       .then(function(r){ return r.json(); })
       .then(function(data){
-        // Rev.165 (ID-reuse audit fix): capture a RAW, unfiltered copy for
-        // ID generation BEFORE stripping Removed rows — same pattern as
-        // Rev.158/161, so nextLogId() can no longer hand out an ID a
-        // removed row already used.
-        _cacheRaw = data ? { headers: data.headers, rows: (data.rows||[]).slice() } : null;
         if (data && data.headers && data.rows){
           var statIdx = colIdx(data.headers, STATUS_COL);
           if (statIdx >= 0) data.rows = data.rows.filter(function(r){ return String(r[statIdx]||'').trim().toLowerCase() !== 'removed'; });
@@ -847,29 +841,14 @@ table.fp-signoff-grid input{width:100%;background:var(--fpw-bg);border:1px solid
 <script>
 /* ── Access gate: identical rule to confined-space.html / scaffold-inspection.html ── */
 (function(){
-  function allowed(s){
-    if(!s) return false;
-    /* Rev.169 fix (Issam, voice, 2026-12-07): same role-based fix as
-       operations-hub.html/safety-hub.html (Rev.167/168) and
-       area-inspection.html — see that file for the full rationale. */
-    if(IMS_AUTH.roleAtLeast(s.role, 'editor')) return true;
-    if(s.role==='superadmin') return true;
-    var u = (typeof IMS_AUTH!=='undefined' && IMS_AUTH.getUserById) ? IMS_AUTH.getUserById(s.userId) : null;
-    var title = (u && u.title) || '';
-    var dept  = (u && u.department) || '';
-    if(/manager|head/i.test(title)) return true;
-    if(/^(shee|safety)$/i.test(dept)) return true;
-    if(s.username==='ceo') return true;
-    return false;
-  }
   function blockPage(){
     document.body.innerHTML = '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0D1B35;color:#fff;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',system-ui,sans-serif;text-align:center;padding:40px">'
       +'<div><div style="font-size:15px;font-weight:600;margin-bottom:8px;color:#E06060">Access Restricted</div>'
-      +'<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:360px;margin:0 auto 18px;line-height:1.6">The Fire Pump Test Log is limited to the Safety (SHEE) Department, Managers, the CEO, and Superadmin accounts.</div>'
+      +'<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:360px;margin:0 auto 18px;line-height:1.6">This page requires a logged-in SAGCO IMS Portal account.</div>'
       +'<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div></div>';
   }
   if (typeof IMS_AUTH === 'undefined') { blockPage(); return; }
-  IMS_AUTH.init({ onReady: function(session){ if(!allowed(session)) blockPage(); } });
+  IMS_AUTH.init({ onReady: function(session){ if(!session || !IMS_AUTH.can('view')) blockPage(); } });
 })();
 </script>
 
