@@ -244,11 +244,29 @@
      with zero per-checklist-file change. */
   var LIKELIHOOD_LABELS = ['', 'Rare', 'Unlikely', 'Possible', 'Likely', 'Almost Certain'];
   var CONSEQUENCE_LABELS = ['', 'Negligible', 'Minor', 'Moderate', 'Major', 'Catastrophic'];
+  /* Point (Issam, voice, 2026-12-22) — "Major shows as High, Minor
+     shows as Medium" on the Action/CAPA side, so the same risk doesn't
+     read two different names depending which page it's viewed on
+     (proc-c10.html §5's real tier names — Critical/Major/Minor — and
+     everything SAVED under them, stay exactly as they are; option 1,
+     confirmed: display-only). This is the one place to do it: every
+     riskScoreLabel_() caller is a label the user reads (the live
+     Risk Rating badge in ratingFieldHTML_()/wireActionRating_() below,
+     and the Action owner-email's severity text) — never a value that
+     gets saved. classify()/SEVERITY_RULES' own .key, sev.key
+     comparisons (riskScoreColor_(), autoCapaSeverity_(), the RCA-method
+     lock, the CAPA-approval gate) and the stored 'Severity' column are
+     all untouched on purpose. */
+  function displaySeverityLabel_(key) {
+    if (key === 'Major') return 'High';
+    if (key === 'Minor') return 'Medium';
+    return key;
+  }
   function riskScoreLabel_(score) {
     var n = Number(score) || 0;
     if (!n) return '';
     var sev = classify(n);
-    return sev ? sev.key : 'Low';
+    return displaySeverityLabel_(sev ? sev.key : 'Low');
   }
   function riskScoreColor_(score) {
     var n = Number(score) || 0;
@@ -353,7 +371,7 @@
     if (!sev || (sev.key !== 'Major' && sev.key !== 'Critical')) return '';
     var cls = sev.key === 'Critical' ? 'crit' : 'major';
     return '<div class="cw-sev-banner ' + cls + '" id="cw-act-switch-banner">'
-      + 'This is <strong>' + sev.key + '</strong> (score ' + score + ') — it can\'t be saved as a plain Action. '
+      + 'This is <strong>' + displaySeverityLabel_(sev.key) + '</strong> (score ' + score + ') — it can\'t be saved as a plain Action. '
       + 'Saving will raise it as a full CAPA instead, with root cause analysis and an approved corrective action plan required. '
       + 'No extra approval is needed right now to raise it.</div>';
   }
@@ -1273,7 +1291,7 @@
     if (!canDowngrade()) return '';
     if (!state.downgradeOpen) {
       return '<div class="cw-sev-banner neutral" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
-        + '<span>This CAPA was automatically raised from an Action (Risk Rating scored Major or Critical). If that score was too high, you can downgrade it back to a plain Action.</span>'
+        + '<span>This CAPA was automatically raised from an Action (Risk Rating scored High or Critical). If that score was too high, you can downgrade it back to a plain Action.</span>'
         + '<button type="button" class="cw-btn ghost" id="cw-downgrade-open" style="white-space:nowrap;color:#B71C1C">⬇ Downgrade to Action</button>'
         + '</div>';
     }
@@ -1403,7 +1421,7 @@
     if (state.severity) {
       var cls = state.severity.key === 'Critical' ? 'crit' : (state.severity.key === 'Major' ? 'major' : 'minor');
       sevBanner = '<div class="cw-sev-banner ' + cls + '">'
-        + '<strong>' + state.severity.key + '</strong> — ' + state.severity.trigger + '<br>'
+        + '<strong>' + displaySeverityLabel_(state.severity.key) + '</strong> — ' + state.severity.trigger + '<br>'
         + 'Initial action: <strong>' + state.severity.initialAction + '</strong> · '
         + 'Closure target: <strong>' + state.severity.closureDays + ' days</strong> · '
         + 'CEO notification: ' + state.severity.ceoNotify + ' · Final sign-off: ' + state.severity.signOff
@@ -1497,14 +1515,14 @@
     var methodPicker;
     if (opts.locked) {
       methodPicker = '<div class="cw-field"><label>Root cause analysis method</label>'
-        + '<input type="text" disabled value="' + (opts.locked === 'ishikawa' ? 'Ishikawa (fishbone) — locked for ' + state.severity.key : '5-Why — locked for ' + state.severity.key) + '">'
+        + '<input type="text" disabled value="' + (opts.locked === 'ishikawa' ? 'Ishikawa (fishbone) — locked for ' + displaySeverityLabel_(state.severity.key) : '5-Why — locked for ' + displaySeverityLabel_(state.severity.key)) + '">'
         + '<div class="cw-hint">Fixed by severity per proc-c10.html §5; not user-editable.</div></div>';
     } else {
       methodPicker = '<div class="cw-field"><label>Root cause analysis method</label>'
         + '<select id="cw-rca-method">'
         + '<option value="five_why"' + (method === 'five_why' ? ' selected' : '') + '>5-Why</option>'
         + '<option value="ishikawa"' + (method === 'ishikawa' ? ' selected' : '') + '>Ishikawa (fishbone)</option>'
-        + '</select><div class="cw-hint">Major is not automatically a fatality/major-incident case — choose Ishikawa only if this one is.</div></div>';
+        + '</select><div class="cw-hint">This tier is not automatically a fatality/major-incident case — choose Ishikawa only if this one is.</div></div>';
     }
     var detailField = method === 'ishikawa'
       ? '<div class="cw-field"><label>Ishikawa categories explored (People / Process / Equipment / Materials / Environment / Management)</label>'
@@ -1527,12 +1545,12 @@
       + '<textarea id="cw-ca-action" placeholder="Leave blank if not yet defined — the CAPA to date via Save & Continue Later">' + esc(state.caAction) + '</textarea></div>'
       + '<div class="cw-field"><label>Due date</label>'
       + '<input type="date" id="cw-ca-due" value="' + esc(state.caDueDate) + '">'
-      + (state.severity ? '<div class="cw-hint">Closure target for ' + state.severity.key + ': ' + state.severity.closureDays + ' days from raise date.</div>' : '') + '</div>'
+      + (state.severity ? '<div class="cw-hint">Closure target for ' + displaySeverityLabel_(state.severity.key) + ': ' + state.severity.closureDays + ' days from raise date.</div>' : '') + '</div>'
       + (needsApproval
         ? '<div class="cw-field"><label style="display:flex;align-items:center;gap:8px">'
           + '<input type="checkbox" id="cw-ca-approved" style="width:auto"' + (state.caApproved ? ' checked' : '') + '> '
           + 'IMS Manager has reviewed and approved this plan before implementation'
-          + '</label><div class="cw-hint">Required for Critical/Major before this can move to Implementation, per proc-c10.html step 4. You can still save without it via Save &amp; Continue Later.</div></div>'
+          + '</label><div class="cw-hint">Required for Critical/High before this can move to Implementation, per proc-c10.html step 4. You can still save without it via Save &amp; Continue Later.</div></div>'
         : '');
   }
 
@@ -1643,7 +1661,7 @@
     if (currentStep === 4) {
       var needsApproval = state.severity && (state.severity.key === 'Critical' || state.severity.key === 'Major');
       if (needsApproval && !state.caApproved) {
-        alert('Critical/Major corrective action plans require IMS Manager approval before this can be marked finished. Use Save & Continue Later if approval is still pending.');
+        alert('Critical/High corrective action plans require IMS Manager approval before this can be marked finished. Use Save & Continue Later if approval is still pending.');
         return;
       }
       persist(true);
@@ -1834,7 +1852,7 @@
         ownerEmail: state.caOwnerEmail,
         ownerName: state.caOwner,
         description: state.description,
-        severity: state.severity ? state.severity.key : '',
+        severity: state.severity ? displaySeverityLabel_(state.severity.key) : '',
         dueDate: state.caDueDate,
         evidenceUrls: state.initialEvidenceUrls,
       }),
@@ -2920,7 +2938,7 @@
           ownerEmail: state.caOwnerEmail,
           ownerName: state.caOwner,
           description: state.description,
-          severity: state.severity ? state.severity.key : '',
+          severity: state.severity ? displaySeverityLabel_(state.severity.key) : '',
           dueDate: state.caDueDate,
           evidenceUrls: state.initialEvidenceUrls,
         }),
