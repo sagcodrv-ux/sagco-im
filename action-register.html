@@ -574,8 +574,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
       }).join('');
     }
     document.getElementById('am-filter-status').textContent = 'Showing '+rows.length+' of '+all.length;
+    // Point (Issam, voice, 2026-12-23) — cosmetic gating to match the
+    // real one inside capa-wizard.js (canRaise()/canEdit(), now
+    // meaningful since this page requires a login — see the bottom of
+    // this file): a viewer still technically COULD click these and
+    // get the wizard's own "no permission" screen, but graying them
+    // out here is the honest UI instead of a dead-end click.
+    var can = function(perm){ return (typeof IMS_AUTH !== 'undefined') && IMS_AUTH.can(perm); };
+    var raiseBtn = document.getElementById('am-raise-btn');
+    if (raiseBtn) raiseBtn.disabled = !can('add');
     var contBtn = document.getElementById('am-continue-btn');
-    if (contBtn) contBtn.disabled = !_selectedId;
+    if (contBtn) contBtn.disabled = !_selectedId || !can('edit');
   }
 
   function selectRow(id){
@@ -624,8 +633,28 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     if (window.CAPA_WIZARD && CAPA_WIZARD.initPage) CAPA_WIZARD.initPage();
   }
 
-  if (typeof IMS_AUTH === 'undefined') { startPage(); }
-  else { IMS_AUTH.init({ onReady: function(){ startPage(); } }); }
+  // Point (Issam, voice, 2026-12-23) — this page called startPage()
+  // unconditionally, with no login requirement at all. That's exactly
+  // why capa-wizard.js's own canRaise()/canEdit()/canClose() checks
+  // were cosmetic no-ops here (see that file's comment above those
+  // functions: they deliberately fail OPEN when there's no active
+  // IMS_AUTH session on the host page) — anyone, logged in or not,
+  // could raise, edit, or close a CAPA/Action from this page. Requiring
+  // a real login here, same as every other register, makes those
+  // existing wizard checks start meaning something: once a session
+  // exists, a viewer sees "Your current role does not have permission"
+  // instead of the wizard just opening.
+  function blockPage(){
+    document.body.innerHTML = '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0D1B35;color:#fff;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',system-ui,sans-serif;text-align:center;padding:40px">'
+      +'<div><div style="font-size:15px;font-weight:600;margin-bottom:8px;color:#E06060">Access Restricted</div>'
+      +'<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:360px;margin:0 auto 18px;line-height:1.6">This page requires a logged-in SAGCO IMS Portal account.</div>'
+      +'<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div></div>';
+  }
+  if (typeof IMS_AUTH === 'undefined') { blockPage(); }
+  else { IMS_AUTH.init({ onReady: function(session){
+    if (!session || !IMS_AUTH.can('view')) { blockPage(); return; }
+    startPage();
+  } }); }
 })();
 </script>
 </body>

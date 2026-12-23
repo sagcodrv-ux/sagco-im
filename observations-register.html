@@ -2,6 +2,13 @@
 <html lang="en">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SAGCO IMS — Observations Register</title>
+<!-- Point (Issam, voice, 2026-12-23) — this page never included auth.js
+     at all, so IMS_AUTH was undefined here: no login was required to
+     open it, and there was no permission check anywhere (currentUserName()
+     below just silently degraded). Added so the page can require a
+     real login (see the blockPage gate at the end of the file) and so
+     canEdit() below means something, instead of being cosmetic. -->
+<script src="auth.js"></script>
 <script src="data.js"></script>
 <style>
 body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-family:Arial,Helvetica,sans-serif}
@@ -355,6 +362,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     var u = (typeof IMS_AUTH!=='undefined' && IMS_AUTH.getUser) ? IMS_AUTH.getUser() : null;
     return u ? (u.name || u.username || '') : '';
   }
+  // Point (Issam, voice, 2026-12-23) — this page has no "Add" action
+  // (observations only arrive via the shop-floor QR/AppSheet system),
+  // so the real write surface is reviewing (Accept/Reject), escalating,
+  // and closing one — all gated here as "edit", consistent with every
+  // other register this session. Guarded inside submitReviewDecision(),
+  // escalate() and submitCloseNoEscalation() below — the actual
+  // postJSON call sites — not just at the button, so there's no way
+  // to reach a write by calling OBS.* from the console either.
+  function canEdit(){ return (typeof IMS_AUTH !== 'undefined') && IMS_AUTH.can('edit'); }
   function todayISO(){ return new Date().toISOString().slice(0,10); }
 
   /* employee_num in the source sheet has inconsistent formatting — some
@@ -1594,6 +1610,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
   }
 
   function submitReviewDecision(idx, decision){
+    if (!canEdit()){ alert('Your current role does not have permission to review observations.'); return; }
     var r = DATA[idx];
     var commentEl = document.getElementById('obs-rd-comment');
     var comment = commentEl ? commentEl.value.trim() : '';
@@ -1777,6 +1794,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
      in incident-register.html and notifySourceObservation in
      capa-wizard.js); this just records that the case was sent there. */
   function escalate(idx, target, rawRiskLevel, rawRiskScore){
+    if (!canEdit()){ alert('Your current role does not have permission to escalate observations.'); return; }
     var r = DATA[idx];
     var ctx = {
       caseId: r['Case ID'],
@@ -1844,6 +1862,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
      forward, by design) or 'pending' (nobody has assessed the actual
      risk yet). */
   function submitCloseNoEscalation(idx){
+    if (!canEdit()){ alert('Your current role does not have permission to close observations.'); return; }
     var ta = document.getElementById('obs-close-comment');
     var comment = ta ? ta.value.trim() : '';
     if (!comment){
@@ -1997,8 +2016,31 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
   }
 
   window.OBS = { render: render, cardFilter: cardFilter, clearFilters: clearFilters, openEscalate: openEscalate, escalate: escalate, toggleObsCloseComment: toggleObsCloseComment, submitCloseNoEscalation: submitCloseNoEscalation, closeModal: closeModal, selectRow: selectRow, visualizePhotos: visualizePhotos, toggleCharts: toggleCharts, onDateRangeChange: onDateRangeChange, clearDateRange: clearDateRange, openLightbox: openLightbox, closeLightbox: closeLightbox, refreshNow: function(){ loadLive(true); }, openReviewDecision: openReviewDecision, renderReviewDecisionStage: renderReviewDecisionStage, submitReviewDecision: submitReviewDecision };
-  loadLive();
-  startAutoRefresh();
+  window.OBS_START_ = function(){ loadLive(); startAutoRefresh(); };
+})();
+</script>
+
+<script>
+/* Point (Issam, voice, 2026-12-23) — this page never required a login
+   at all (no auth.js include, no IMS_AUTH.init() anywhere), unlike
+   every other register in the portal. Added here so it now requires a
+   logged-in account with at least view permission — open to read for
+   viewers, same as the rest of the portal — before the data even
+   loads. Writes (review/escalate/close) are separately gated by
+   canEdit() inside submitReviewDecision()/escalate()/
+   submitCloseNoEscalation() above. */
+(function(){
+  function blockPage(){
+    document.body.innerHTML = '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0D1B35;color:#fff;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',system-ui,sans-serif;text-align:center;padding:40px">'
+      +'<div><div style="font-size:15px;font-weight:600;margin-bottom:8px;color:#E06060">Access Restricted</div>'
+      +'<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:360px;margin:0 auto 18px;line-height:1.6">This page requires a logged-in SAGCO IMS Portal account.</div>'
+      +'<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div></div>';
+  }
+  if (typeof IMS_AUTH === 'undefined') { blockPage(); return; }
+  IMS_AUTH.init({ onReady: function(session){
+    if (!session || !IMS_AUTH.can('view')) { blockPage(); return; }
+    if (window.OBS_START_) window.OBS_START_();
+  }});
 })();
 </script>
 </body>
