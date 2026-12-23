@@ -2829,6 +2829,7 @@
             notifyLotoJobActionCompleted();
             notifyFireExtinguisherRoundActionCompleted();
             carryOverChecklistPhotos(state.capaId);
+            carryOverDrillPhotos(state.capaId, state.sourceDrillId);
             /* Rev.122 (Issam, voice, 2026-12-17) — "once you specify
                the owner and confirm the action... should be sent to
                the concerned person": a full CAPA already emails its
@@ -3607,6 +3608,55 @@
         });
       })
       .catch(function () { done(); /* silent — a missing/unreachable source photo is not worth surfacing an error for */ });
+  }
+
+  /* Point (Issam, voice, 2026-12-23) — "the photos on the mock drill
+     can be conveyed on the Action... whatever photos is not defined
+     on the list of photos on the form itself, it should not be
+     considered." Carries over only the drill's REAL uploaded photos
+     (mock-drill-register.html's own 📷 Photos grid — listFiles against
+     the drill's own Drill ID), each with its own comment and date
+     intact — never the legacy free-text "Photos" log field (removed
+     from that form already, and never read here either way), so a
+     stale typed entry with no real file behind it can never show up
+     as a phantom photo on the Action. Re-fetches each file's bytes
+     through the existing getPtwAttachmentFile route (fully generic —
+     reads any Drive file by ID, not PTW-specific despite its name) and
+     re-uploads through the same uploadFilePicker action every other
+     photo on this portal goes through, onto the new Action's own
+     docId — carrying the caption (revNote) and date along via the
+     Rev.2026-12-23 caption/capturedAt params. Fire-and-forget per
+     file; done() fires once every file has settled either way. */
+  function carryOverDrillPhotos(capaId, sourceDrillId, done) {
+    done = done || function () {};
+    if (!sourceDrillId) { done(); return; }
+    fetch(SHEETS_URL + '?action=listFiles&docId=' + encodeURIComponent(sourceDrillId))
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        var files = (res && res.files) || [];
+        if (!files.length) { done(); return; }
+        var remaining = files.length;
+        function oneDone() { remaining--; if (remaining <= 0) done(); }
+        files.forEach(function (f) {
+          fetch(SHEETS_URL + '?action=getPtwAttachmentFile&fileId=' + encodeURIComponent(f.fileId))
+            .then(function (r) { return r.json(); })
+            .then(function (fileRes) {
+              if (!fileRes || fileRes.status !== 'ok' || !fileRes.dataBase64) { oneDone(); return; }
+              fetch(SHEETS_URL, {
+                method: 'POST',
+                body: JSON.stringify({
+                  action: 'uploadFilePicker', docId: capaId, username: currentUserName(),
+                  fileName: fileRes.fileName || f.fileName || 'drill-photo.jpg',
+                  mimeType: fileRes.mimeType || f.mimeType || 'image/jpeg',
+                  b64: fileRes.dataBase64,
+                  caption: f.revNote || '', capturedAt: f.date || f.uploadedDate || '',
+                }),
+              }).catch(function () { /* silent — same reasoning as every other carry-over above */ }).then(oneDone, oneDone);
+            })
+            .catch(function () { oneDone(); });
+        });
+      })
+      .catch(function () { done(); /* silent — same reasoning as carryOverObservationPhoto above */ });
   }
 
   function submitProgress(capaId, headers, row, statusChange, entries) {
