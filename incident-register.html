@@ -314,7 +314,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 <div class="kpi-grid" style="grid-template-columns:repeat(5,1fr);margin-bottom:14px">
   <div class="kpi-card kc-nvy inc-clickable" onclick="INC.cardClick('total')" title="Click to view the full Incident Register"><div class="kpi-lbl">Total Incidents</div><div class="kpi-val" id="inc-kpi-total">—</div><div class="kpi-sub">2026 — Incident Register</div></div>
   <div class="kpi-card kc-red inc-clickable" onclick="INC.cardClick('lti')" title="Click to filter the register to LTI incidents"><div class="kpi-lbl">LTI Count</div><div class="kpi-val" id="inc-kpi-lti">—</div><div class="kpi-sub" id="inc-kpi-lti-sub">Loading…</div></div>
-  <div class="kpi-card kc-amb inc-clickable" onclick="INC.cardClick('fatal')" title="Click to filter the register to fatalities"><div class="kpi-lbl">Fatalities / High-Severity</div><div class="kpi-val" id="inc-kpi-fatal">—</div><div class="kpi-sub">Nature of Injury = Fatality</div></div>
+  <div class="kpi-card kc-amb inc-clickable" onclick="INC.cardClick('fatal')" title="Click to filter the register to fatalities"><div class="kpi-lbl">Fatalities / High-Severity</div><div class="kpi-val" id="inc-kpi-fatal">—</div><div class="kpi-sub">Injury Type = Fatality</div></div>
   <div class="kpi-card kc-blue inc-clickable" onclick="INC.cardClick('risk')" title="Click to filter the register to Medium+ Risk incidents"><div class="kpi-lbl">Medium+ Risk (RA Level)</div><div class="kpi-val" id="inc-kpi-risk">—</div><div class="kpi-sub">RA Level ≥ Medium — no High/Critical on file for 2026</div></div>
   <div class="kpi-card kc-amb inc-clickable" onclick="INC.cardClick('pending')" title="Click to filter the register to incidents awaiting a CAPA/Action decision"><div class="kpi-lbl">Awaiting CAPA/Action Decision</div><div class="kpi-val" id="inc-kpi-pending">—</div><div class="kpi-sub">Not yet raised, and not yet closed without escalation</div></div>
 </div>
@@ -345,7 +345,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       idCol: 'Incident ID', idEditable: true,
       idPrefix: 'INC-2026-', idPad: 3,
       fields: ['Incident ID','Date','Classification','Location','Description','Injury?','Injured Person',
-               'Nature of Injury','Affected Body Part','LTI?','Root Cause','Direct Cause','LWD','Total Cost',
+               'Nature of Injury','Injury Type','Affected Body Part','LTI?','Root Cause','Direct Cause','LWD','Total Cost',
                'Consequence','Likelihood','RA Score','RA Level','Corrective Action','Status'],
       /* Notification Required removed (Issam, 2026-10-07) — the field
          sat in the form with nothing anywhere reading it: no gating
@@ -356,7 +356,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       /* Fields hidden when an injury-detail block (Injured Person/Nature
          of Injury/LTI?/LWD) should be collapsed — gated live in the
          modal by the 'Injury?' toggle, not every incident involves one. */
-      injuryDetailFields: ['Injured Person','Nature of Injury','Affected Body Part','LTI?','LWD'],
+      injuryDetailFields: ['Injured Person','Nature of Injury','Injury Type','Affected Body Part','LTI?','LWD'],
       /* Compact default table view (Issam, 2026-10-07) — everything
          else (Injured Person, Nature of Injury, LTI?, Root Cause,
          Direct Cause, LWD, Total Cost, Corrective Action, Consequence,
@@ -376,7 +376,25 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   var _charts = { monthly: null, type: null };
   var _dateRange = { start: '', end: '' };
 
-  /* RA Level (High/Critical) or LTI?/Nature of Injury=Fatality decides
+  /* Rev.176 (Issam, voice, 2026-12-24) — new Injury Type field
+     (First Aid Case/Medical Treatment Case/Lost Time Injury/Fatality)
+     is now the authoritative signal for "is this a fatality", but
+     rows saved before this field existed only ever had the free-text
+     Nature of Injury = "Fatality" to go on — so this checks BOTH,
+     never just the new field, or an old fatality would stop counting
+     as one. One shared helper so isCapaEligible/raLevelToCapaSeverity/
+     raLevelKey_ (CAPA-eligibility and severity, all safety-critical)
+     and the dashboard/table fatality filter stay in exact agreement —
+     previously each had its own copy of the same text match. */
+  function isFatalRow_(row, headers){
+    var injTypeIdx = colIdx(headers, 'Injury Type');
+    var natIdx = colIdx(headers, 'Nature of Injury');
+    var byType = injTypeIdx>=0 && String(row[injTypeIdx]||'').trim().toLowerCase()==='fatality';
+    var byNature = natIdx>=0 && String(row[natIdx]||'').trim().toLowerCase()==='fatality';
+    return byType || byNature;
+  }
+
+  /* RA Level (High/Critical) or LTI?/Injury Type=Fatality decides
      whether "Decide" can offer Raise CAPA at all — Low/Moderate never
      see that option, only Raise Action or Close-No-Escalation. This is
      a default/eligibility check, never an automatic trigger: raising
@@ -384,11 +402,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function isCapaEligible(row, headers){
     var raLevelIdx = colIdx(headers, 'RA Level');
     var ltiIdx = colIdx(headers, 'LTI?');
-    var natIdx = colIdx(headers, 'Nature of Injury');
     var lvl = raLevelIdx>=0 ? String(row[raLevelIdx]||'').trim().toLowerCase() : '';
     var isLti = ltiIdx>=0 && String(row[ltiIdx]||'').trim().toUpperCase()==='YES';
-    var isFatal = natIdx>=0 && String(row[natIdx]||'').trim().toLowerCase()==='fatality';
-    return lvl==='high' || lvl==='critical' || isLti || isFatal;
+    return lvl==='high' || lvl==='critical' || isLti || isFatalRow_(row, headers);
   }
 
   /* RA Level -> CAPA severity, by label not raw score (the Incident
@@ -399,11 +415,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function raLevelToCapaSeverity(row, headers){
     var raLevelIdx = colIdx(headers, 'RA Level');
     var ltiIdx = colIdx(headers, 'LTI?');
-    var natIdx = colIdx(headers, 'Nature of Injury');
     var lvl = raLevelIdx>=0 ? String(row[raLevelIdx]||'').trim().toLowerCase() : '';
     var isLti = ltiIdx>=0 && String(row[ltiIdx]||'').trim().toUpperCase()==='YES';
-    var isFatal = natIdx>=0 && String(row[natIdx]||'').trim().toLowerCase()==='fatality';
-    if (lvl === 'critical' || isFatal) return 'Critical';
+    if (lvl === 'critical' || isFatalRow_(row, headers)) return 'Critical';
     if (lvl === 'high' || isLti) return 'Major';
     return 'Major'; /* shouldn't be reached outside the CAPA-eligible path, but Major is the safer default over silently failing */
   }
@@ -718,7 +732,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       if (f.special === 'lti'){
         visibleRows = visibleRows.filter(function(r){ return ltiIdxF>=0 && String(r[ltiIdxF]||'').trim().toUpperCase()==='YES'; });
       } else if (f.special === 'fatal'){
-        visibleRows = visibleRows.filter(function(r){ return natIdxF>=0 && String(r[natIdxF]||'').trim().toLowerCase()==='fatality'; });
+        visibleRows = visibleRows.filter(function(r){ return isFatalRow_(r, data.headers); });
       } else if (f.special === 'risk'){
         visibleRows = visibleRows.filter(function(r){
           var lvl = raLevelIdxF>=0 ? String(r[raLevelIdxF]||'').trim().toLowerCase() : '';
@@ -939,10 +953,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     document.getElementById('inc-kpi-lti').textContent = ltiCount;
     document.getElementById('inc-kpi-lti-sub').textContent = lwdSum + ' lost work day' + (lwdSum===1?'':'s') + ' total';
 
-    var natIdx = colIdx(reg.headers, 'Nature of Injury');
     var fatalCount = 0;
     visibleRows.forEach(function(r){
-      if (natIdx>=0 && String(r[natIdx]||'').trim().toLowerCase()==='fatality') fatalCount++;
+      if (isFatalRow_(r, reg.headers)) fatalCount++;
     });
     document.getElementById('inc-kpi-fatal').textContent = fatalCount;
 
@@ -1220,11 +1233,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function raLevelKey_(row, headers){
     var raLevelIdx = colIdx(headers, 'RA Level');
     var ltiIdx = colIdx(headers, 'LTI?');
-    var natIdx = colIdx(headers, 'Nature of Injury');
     var lvl = raLevelIdx>=0 ? String(row[raLevelIdx]||'').trim().toLowerCase() : '';
     var isLti = ltiIdx>=0 && String(row[ltiIdx]||'').trim().toUpperCase()==='YES';
-    var isFatal = natIdx>=0 && String(row[natIdx]||'').trim().toLowerCase()==='fatality';
-    if (lvl === 'critical' || isFatal) return 'critical';
+    if (lvl === 'critical' || isFatalRow_(row, headers)) return 'critical';
     if (lvl === 'high' || isLti) return 'high';
     if (lvl === 'medium' || lvl === 'moderate') return 'medium';
     if (lvl === 'low') return 'low';
@@ -1421,6 +1432,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      body (poisoning, heat illness, etc. on the paper form) so it's a
      separate checkbox below the diagram, exactly as it is on the paper
      form, rather than an invented hotspot. */
+  // Fix (2026-12-24): referenced by buildIncSlipHtml_ (Print Slip) and
+  // the Injury Type dropdown below, but was never actually defined in
+  // this file — only in the throwaway test harness used to QA the
+  // slip render. Without this, Print Slip threw a ReferenceError the
+  // first time anyone clicked it live. This codebase elsewhere only
+  // ever quote-escapes attribute values inline; this is the one place
+  // that needs full HTML-escaping too, since slip rows show whatever
+  // free text is in Description/Root Cause/Corrective Action etc.
+  function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   var IBM_PARTS_FRONT_ = [
     ['Trunk','rect','48 56 34 50 6'], ['Pelvis','rect','48 104 34 18 4'],
     ['Leg','rect','48 120 14 62 4'], ['Leg','rect','68 120 14 62 4'],
@@ -1553,6 +1573,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (isInjury){
       part1 += row('Injured Person', r['Injured Person'])
         + row('Nature of Injury', r['Nature of Injury'])
+        + row('Injury Type', r['Injury Type'])
         + row('LTI?', r['LTI?'])
         + row('LWD', r['LWD']);
     }
@@ -1599,7 +1620,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function sectionForField_(f){
     if (f === 'Incident ID' || f === 'Classification' || f === 'Description') return 'What happened';
     if (f === 'Location' || f === 'Date') return 'Where & when';
-    if (f === 'Injury?' || f === 'Injured Person' || f === 'Nature of Injury' || f === 'Affected Body Part' || f === 'LTI?' || f === 'LWD') return 'People involved';
+    if (f === 'Injury?' || f === 'Injured Person' || f === 'Nature of Injury' || f === 'Injury Type' || f === 'Affected Body Part' || f === 'LTI?' || f === 'LWD') return 'People involved';
     if (f === 'Consequence' || f === 'Likelihood' || f === 'RA Score' || f === 'RA Level') return 'Risk rating';
     if (f === 'Root Cause' || f === 'Direct Cause' || f === 'Corrective Action' || f === 'Total Cost' || f === 'Status') return 'Corrective action';
     return 'Other';
@@ -1693,6 +1714,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       }
       if (f === 'Affected Body Part'){
         return '<div class="inc-field inc-injury-field inc-span2" data-injury-field="1"><label>Affected Body Part <span style="font-weight:400;opacity:.7">(click a region, same as the paper form)</span></label>' + bodyDiagramHtml_(v) + '</div>';
+      }
+      if (f === 'Injury Type'){
+        // Rev.176 (Issam, voice, 2026-12-24) — "there is the first aid
+        // incident and the full accident incident" — this is what tells
+        // them apart (separate from Classification, which is the
+        // incident category, not the injury's own severity). Drives
+        // isFatalRow_/isCapaEligible/raLevelToCapaSeverity above when
+        // set to Fatality — same field, not a second, parallel signal.
+        var injTypeOpts = ['', 'First Aid Case', 'Medical Treatment Case', 'Lost Time Injury', 'Fatality'];
+        var injTypeHtml = injTypeOpts.map(function(o){
+          return '<option value="'+esc(o)+'"'+(String(v).trim()===o?' selected':'')+'>'+(o||'—')+'</option>';
+        }).join('');
+        return '<div class="inc-field inc-injury-field" data-injury-field="1"><label>Injury Type</label><select data-field="Injury Type">' + injTypeHtml + '</select></div>';
       }
       if (injuryDetailFields.indexOf(f) !== -1){
         // LTI? gets its own Yes/No select (matches the semantics
