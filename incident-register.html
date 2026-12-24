@@ -480,6 +480,32 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out = i; });
     return out;
   }
+  // Rev.181 (Issam, 2026-12-24) — root cause of "Injury? prints blank
+  // even though the data's right there": a sheet header can drift in
+  // case (the incidents tab has "injury?" lowercase, not "Injury?"),
+  // and colIdx() above already tolerates that for column LOOKUPS — but
+  // openEdit/printSlip build their row objects with the header's own
+  // raw text as the key ('r[h] = row[i]'), which is a real JS object
+  // key and IS case-sensitive, so 'r[\"Injury?\"]' and 'r[\"injury?\"]'
+  // are two different properties. Every piece of code here reads/writes
+  // the canonical capitalized name, so a lowercase (or oddly-spaced)
+  // sheet header silently broke just that one field while everything
+  // else kept working — easy to miss since colIdx() made the rest of
+  // the app look fine. This builds the SAME kind of object but keyed by
+  // whichever name in canonicalFields matches case/whitespace-
+  // insensitively, so a header's exact casing in the sheet can never
+  // again desync from the field names this file reads by.
+  function rowToObj_(headers, row, canonicalFields){
+    var canonMap = {};
+    (canonicalFields||[]).forEach(function(cf){ canonMap[String(cf).trim().toLowerCase()] = cf; });
+    var obj = {};
+    (headers||[]).forEach(function(h,i){
+      var norm = String(h).trim().toLowerCase();
+      var key = canonMap[norm] || h;
+      obj[key] = row[i];
+    });
+    return obj;
+  }
 
   /* Consequence / Likelihood 1-5 scale definitions, same scoring
      logic as the Risk Register's Consequence x Likelihood model.
@@ -1783,8 +1809,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var idIdx = colIdx(data.headers, cfg.idCol);
     var row = data.rows.find(function(rr){ return String(rr[idIdx]) === String(idVal); });
     if (!row) return alert('Record not found — try reloading.');
-    var r = {};
-    data.headers.forEach(function(h,i){ r[h] = row[i]; });
+    var r = rowToObj_(data.headers, row, cfg.fields);
     var root = document.getElementById('inc-modal-root');
     root.innerHTML = '<div class="inc-modal-bg" id="inc-slip-modal-bg"><div class="inc-modal inc-modal-slip">'
       + '<div class="inc-slip-actions no-print">'
@@ -2605,8 +2630,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var idIdx = colIdx(data.headers, cfg.idCol);
       var row = data.rows.find(function(r){ return String(r[idIdx]) === String(idVal); });
       if (!row) return alert('Record not found — try reloading.');
-      var initial = {};
-      data.headers.forEach(function(h,i){ initial[h] = row[i]; });
+      var initial = rowToObj_(data.headers, row, cfg.fields);
       showModal(tKeyName, 'Edit ' + cfg.label, effectiveFields(tKeyName), initial, function(values, close){
         // (existingPhotoId passed via opts below — lets the modal show
         // what's already attached, see photoFieldHtml/Rev.176 above)
