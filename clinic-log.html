@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Nurse Clinic Log — SAGCO IMS</title>
+<script src="auth.js"></script>
+<script src="data.js"></script>
+<style>
+  /* Rev.194 (Issam, voice, 2026-12-24) — "we need to have a nurse table
+     showing the activity of the nurse, what kind of cases he found...
+     two independent web pages, one regular cases, one injuries."
+     Regular clinic visits (headache, a routine checkup, medication) are
+     quick entries with no sign-off chain — the full Nurse → SUI → Unit
+     Manager → HSE chain lives in injury-mobile.html, for actual work
+     injuries only. This page hands off to that one via the "This Is a
+     Work Injury" button rather than duplicating any of that chain here.
+     Same palette/shape as injury-mobile.html, prefix cl- instead of im-
+     to keep the two files' styles independent.
+     "Since it's medical information, only the nurses and HSE should
+     see it" — see allowed() below: this page is gated beyond the
+     ordinary signed-in check every other portal page uses. */
+  :root{
+    --cl-bg:#0D1B35; --cl-bg2:#142140; --cl-bg3:#1a2a50;
+    --cl-gold:#C9A84C; --cl-gold-lt:#E8C97A;
+    --cl-text:rgba(255,255,255,.92); --cl-text-muted:rgba(255,255,255,.55);
+    --cl-text-dim:rgba(255,255,255,.35); --cl-border:rgba(255,255,255,.08);
+    --cl-border-gold:rgba(201,168,76,.35);
+    --cl-blue:#5B9BD5; --cl-red:#F0685C; --cl-amb:#E8B339; --cl-grn:#4FCB9E;
+  }
+  *{box-sizing:border-box}
+  body{background:var(--cl-bg); color:var(--cl-text); margin:0; min-height:100vh;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;}
+  .cl-wrap{max-width:480px; margin:0 auto; padding:16px 16px 40px}
+  .cl-header{display:flex; align-items:center; justify-content:space-between; padding:6px 2px 16px}
+  .cl-header h1{font-size:16px; margin:0; color:var(--cl-gold-lt); font-weight:700}
+  .cl-header .cl-sub{font-size:10.5px; color:var(--cl-text-muted); margin-top:2px}
+  .cl-full-link{font-size:10.5px; color:var(--cl-gold-lt); text-decoration:none; border:1px solid var(--cl-border-gold);
+    padding:5px 9px; border-radius:6px; white-space:nowrap}
+  .cl-home-btn{display:flex; align-items:center; gap:14px; width:100%; background:var(--cl-bg2); border:1px solid var(--cl-border);
+    border-radius:14px; padding:18px 16px; margin-bottom:12px; color:inherit; text-align:left; font-family:inherit; cursor:pointer}
+  .cl-home-btn .cl-icon{font-size:28px; flex:0 0 auto}
+  .cl-home-btn .cl-label{font-size:15px; font-weight:700}
+  .cl-home-btn .cl-count{font-size:11.5px; color:var(--cl-text-muted); margin-top:2px}
+  .cl-home-btn.cl-primary{background:linear-gradient(135deg,var(--cl-gold) 0%, #B08F3A 100%); color:#15223f; border:none}
+  .cl-home-btn.cl-primary .cl-count{color:rgba(21,34,63,.65)}
+  .cl-back{display:inline-flex; align-items:center; gap:5px; color:var(--cl-gold-lt); font-size:12px; font-weight:600;
+    text-decoration:none; background:none; border:none; padding:6px 0 14px; cursor:pointer; font-family:inherit}
+  .cl-list-title{font-size:15px; font-weight:700; margin:18px 0 8px}
+  .cl-list-title:first-child{margin-top:0}
+  .cl-list-empty{font-size:12.5px; color:var(--cl-text-muted); padding:20px 10px; text-align:center}
+  .cl-card{background:var(--cl-bg2); border:1px solid var(--cl-border); border-radius:12px; padding:14px; margin-bottom:10px}
+  .cl-card-top{display:flex; justify-content:space-between; align-items:flex-start; gap:8px}
+  .cl-card-id{font-size:13.5px; font-weight:700}
+  .cl-badge{font-size:10px; font-weight:700; padding:3px 9px; border-radius:20px; white-space:nowrap; background:rgba(91,155,213,.18); color:var(--cl-blue)}
+  .cl-card-meta{font-size:12px; color:var(--cl-text-muted); margin-top:6px; line-height:1.5}
+  .cl-card-meta b{color:var(--cl-text); font-weight:600}
+  .cl-stat-grid{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:6px}
+  .cl-stat-card{background:var(--cl-bg2); border:1px solid var(--cl-border); border-radius:10px; padding:10px 12px}
+  .cl-stat-card .n{font-size:20px; font-weight:800; color:var(--cl-gold-lt)}
+  .cl-stat-card .l{font-size:10.5px; color:var(--cl-text-muted); margin-top:2px}
+  .cl-tally-row{display:flex; justify-content:space-between; font-size:12.5px; padding:7px 0; border-bottom:1px solid var(--cl-border)}
+  .cl-tally-row:last-child{border-bottom:none}
+  .cl-tally-row b{font-weight:700}
+  .cl-field{margin-bottom:14px}
+  .cl-field label{display:block; font-size:12px; font-weight:600; margin-bottom:5px; color:var(--cl-text-muted)}
+  .cl-field input,.cl-field select,.cl-field textarea{width:100%; padding:11px 12px; font-size:14px; border-radius:8px;
+    border:1px solid var(--cl-border); background:var(--cl-bg3); color:inherit; font-family:inherit}
+  .cl-field textarea{min-height:64px; resize:vertical}
+  .cl-section-title{font-size:13px; font-weight:700; color:var(--cl-gold-lt); margin:18px 0 10px; padding-top:12px; border-top:1px solid var(--cl-border)}
+  .cl-section-title:first-child{margin-top:0; padding-top:0; border-top:none}
+  .cl-nav{display:flex; gap:10px; margin-top:16px}
+  .cl-nav button{flex:1; padding:13px; border-radius:9px; border:none; font-size:13.5px; font-weight:700; cursor:pointer; font-family:inherit}
+  .cl-btn-submit{background:var(--cl-gold); color:#15223f}
+  .cl-escalate-box{background:rgba(240,104,92,.1); border:1px solid rgba(240,104,92,.4); border-radius:10px; padding:14px; margin:18px 0}
+  .cl-escalate-box .t{font-size:13px; font-weight:700; color:var(--cl-red); margin-bottom:4px}
+  .cl-escalate-box .s{font-size:11.5px; color:var(--cl-text-muted); margin-bottom:10px; line-height:1.5}
+  .cl-btn-escalate{width:100%; padding:12px; border-radius:8px; border:1px solid var(--cl-red); background:transparent; color:var(--cl-red);
+    font-size:13px; font-weight:700; cursor:pointer; font-family:inherit}
+  .cl-err{font-size:12px; color:var(--cl-red); margin-top:6px; display:none}
+  .cl-loading{text-align:center; padding:60px 10px; color:var(--cl-text-muted); font-size:13px}
+</style>
+</head>
+<body>
+<div class="cl-wrap" id="cl-root">
+  <div class="cl-loading">Loading…</div>
+</div>
+
+<script>
+(function(){
+  var SHEETS_URL = window.SHEETS_URL;
+  // Rev.194 — new, independent tab. Needs to be added to the
+  // spreadsheet by hand (same as every other new feature's sheet/
+  // columns), with at least these headers: Case ID, Date, Time,
+  // Employee Name, Card No., Employee ID, Department, Reason for Visit,
+  // Diagnosis/Treatment Given, Nurse Name, Follow-up Required, Remarks,
+  // Record Status.
+  var REG_TAB = 'clinic_cases', REG_ID = 'Case ID';
+  var ID_PREFIX = 'CLN-2026-', ID_PAD = 3;
+  var _reg = {headers:[], rows:[]};
+
+  var REASON_OPTIONS_ = ['Routine Checkup','Minor Ailment','Medication','Follow-up','Other'];
+
+  function colIdx(headers, name){
+    var out = -1;
+    (headers||[]).forEach(function(h,i){ if (String(h).trim().toLowerCase() === String(name).toLowerCase()) out = i; });
+    return out;
+  }
+  function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function escAttr(v){ return esc(v).replace(/"/g,'&quot;'); }
+  function rowToObj_(headers, row){ var o={}; headers.forEach(function(h,i){ o[h]=row[i]; }); return o; }
+  function todayISO(){
+    var d = new Date();
+    function pad(n){ return String(n).padStart(2,'0'); }
+    return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate());
+  }
+  function nowTimeStr(){
+    var d = new Date();
+    function pad(n){ return String(n).padStart(2,'0'); }
+    return pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function nextSequentialId(){
+    var idIdx = colIdx(_reg.headers, REG_ID);
+    if (idIdx < 0) return ID_PREFIX + '001';
+    var maxN = 0;
+    var prefixLower = ID_PREFIX.toLowerCase();
+    _reg.rows.forEach(function(r){
+      var v = String(r[idIdx]||'').trim();
+      if (v.toLowerCase().indexOf(prefixLower) !== 0) return;
+      var n = parseInt(v.slice(ID_PREFIX.length), 10);
+      if (!isNaN(n) && n > maxN) maxN = n;
+    });
+    var numStr = String(maxN + 1);
+    while (numStr.length < ID_PAD) numStr = '0' + numStr;
+    return ID_PREFIX + numStr;
+  }
+  function postJSON(action, params, body){
+    var qs = Object.keys(params).map(function(k){ return k+'='+encodeURIComponent(params[k]); }).join('&');
+    return fetch(SHEETS_URL + '?action=' + action + '&' + qs, { method:'POST', body: JSON.stringify(body) }).then(function(r){ return r.json(); });
+  }
+  function fetchTab(){
+    return fetch(SHEETS_URL + '?tab=' + REG_TAB + '&action=read').then(function(r){ return r.json(); })
+      .then(function(data){ return (data && data.headers && data.rows) ? data : {headers:[],rows:[]}; })
+      .catch(function(){ return {headers:[],rows:[]}; });
+  }
+  function loadAll(cb){ fetchTab().then(function(d){ _reg = d; cb(); }); }
+  function reload(cb){ loadAll(function(){ (cb||renderMainList)(); }); }
+
+  function activeCases_(){
+    var idIdx = colIdx(_reg.headers, REG_ID);
+    var recIdx = colIdx(_reg.headers, 'Record Status');
+    return _reg.rows.filter(function(r){
+      if (recIdx >= 0 && String(r[recIdx]||'').trim().toLowerCase() === 'removed') return false;
+      return idIdx >= 0 && String(r[idIdx]||'').trim();
+    }).map(function(r){ return rowToObj_(_reg.headers, r); })
+      .sort(function(a,b){ return String(b[REG_ID]||'').localeCompare(String(a[REG_ID]||'')); });
+  }
+
+  // ---------- Home / list + nurse activity ----------
+  function renderMainList(){
+    var root = document.getElementById('cl-root');
+    var cases = activeCases_();
+    var byReason = {}, byDept = {};
+    cases.forEach(function(c){
+      var r = String(c['Reason for Visit']||'Other').trim() || 'Other';
+      var d = String(c['Department']||'(none)').trim() || '(none)';
+      byReason[r] = (byReason[r]||0) + 1;
+      byDept[d] = (byDept[d]||0) + 1;
+    });
+    var html = '<div class="cl-header"><div><h1>Nurse Clinic Log</h1><div class="cl-sub">Daily clinic visits \u2014 nurse &amp; HSE only</div></div>' +
+      '<a class="cl-full-link" href="injury-mobile.html">Injury Reports \u2192</a></div>';
+    html += '<button class="cl-home-btn cl-primary" id="cl-new-btn"><span class="cl-icon">\u2795</span>' +
+      '<div><div class="cl-label">Log New Visit</div><div class="cl-count">Quick entry \u2014 no sign-off needed</div></div></button>';
+
+    html += '<div class="cl-list-title">Nurse Activity</div>';
+    html += '<div class="cl-stat-grid"><div class="cl-stat-card"><div class="n">' + cases.length + '</div><div class="l">Total Logged Cases</div></div>' +
+      '<div class="cl-stat-card"><div class="n">' + Object.keys(byDept).length + '</div><div class="l">Departments Seen</div></div></div>';
+    if (cases.length){
+      html += '<div class="cl-card"><div style="font-size:12px;font-weight:700;color:var(--cl-gold-lt);margin-bottom:6px">By Reason for Visit</div>';
+      Object.keys(byReason).sort(function(a,b){ return byReason[b]-byReason[a]; }).forEach(function(r){
+        html += '<div class="cl-tally-row"><span>' + esc(r) + '</span><b>' + byReason[r] + '</b></div>';
+      });
+      html += '</div>';
+      html += '<div class="cl-card"><div style="font-size:12px;font-weight:700;color:var(--cl-gold-lt);margin-bottom:6px">By Department</div>';
+      Object.keys(byDept).sort(function(a,b){ return byDept[b]-byDept[a]; }).forEach(function(d){
+        html += '<div class="cl-tally-row"><span>' + esc(d) + '</span><b>' + byDept[d] + '</b></div>';
+      });
+      html += '</div>';
+    }
+
+    html += '<div class="cl-list-title">Recent Visits</div>';
+    if (!cases.length){
+      html += '<div class="cl-list-empty">No clinic visits logged yet.</div>';
+    } else {
+      cases.slice(0, 30).forEach(function(c){ html += cardHtml_(c); });
+    }
+    root.innerHTML = '<div class="cl-wrap">' + html + '</div>';
+    document.getElementById('cl-new-btn').onclick = renderNewVisitForm;
+  }
+  function cardHtml_(rec){
+    return '<div class="cl-card"><div class="cl-card-top"><div class="cl-card-id">' + esc(rec[REG_ID]) + '</div>' +
+      '<span class="cl-badge">' + esc(rec['Reason for Visit']||'') + '</span></div>' +
+      '<div class="cl-card-meta"><b>' + esc(rec['Employee Name']||'(no name)') + '</b> \u2014 ' + esc(rec['Department']||'') + '<br>' +
+      esc(rec['Date']||'') + ' ' + esc(rec['Time']||'') + ' \u00b7 Nurse: ' + esc(rec['Nurse Name']||'') + '</div></div>';
+  }
+
+  // ---------- New Visit ----------
+  function renderNewVisitForm(){
+    var root = document.getElementById('cl-root');
+    var html = '<div class="cl-wrap">';
+    html += '<button class="cl-back" id="cl-back-btn">\u2039 Back</button>';
+    html += '<div class="cl-list-title" style="margin-top:0">Log New Visit</div>';
+
+    html += field_('Date','date', todayISO());
+    html += field_('Time','time', nowTimeStr());
+    html += field_('Employee Name','text','', 'Full name');
+    html += field_('Card No.','text');
+    html += field_('Employee ID','text');
+    html += field_('Department','text');
+    html += '<div class="cl-field"><label>Reason for Visit</label><select id="cl-f-reason">' +
+      REASON_OPTIONS_.map(function(o){ return '<option value="' + escAttr(o) + '">' + esc(o) + '</option>'; }).join('') +
+      '</select></div>';
+    html += fieldTextarea_('Diagnosis / Treatment Given','', 'What was found, what was given');
+    html += field_('Nurse Name','text');
+    html += '<div class="cl-field"><label>Follow-up Required</label><select id="cl-f-followup"><option value="No">No</option><option value="Yes">Yes</option></select></div>';
+    html += fieldTextarea_('Remarks','', 'Optional');
+
+    html += '<div class="cl-err" id="cl-new-err"></div>';
+    html += '<div class="cl-nav"><button class="cl-btn-submit" id="cl-new-submit" style="flex:none;width:100%">Log Visit</button></div>';
+
+    // Rev.194 — "when a clinic case is a work injury, the nurse taps
+    // one button and it opens the injury report with the details
+    // already filled in." This does NOT save a clinic_cases row — a
+    // work injury belongs in the Incident Register's own sign-off
+    // chain, not here, so this hands off instead of submitting.
+    html += '<div class="cl-escalate-box">' +
+      '<div class="t">Is this actually a work injury?</div>' +
+      '<div class="s">Don\u2019t log it here \u2014 open the Injury / First Aid report instead, with what you\u2019ve typed above carried over.</div>' +
+      '<button class="cl-btn-escalate" id="cl-escalate-btn">\u26A0 This Is a Work Injury \u2014 Report Instead</button>' +
+      '</div>';
+
+    html += '</div>';
+    root.innerHTML = html;
+    document.getElementById('cl-back-btn').onclick = renderMainList;
+    document.getElementById('cl-new-submit').onclick = submitNewVisit;
+    document.getElementById('cl-escalate-btn').onclick = escalateToInjury;
+  }
+  function field_(label, type, defVal, placeholder){
+    var id = 'cl-f-' + label.replace(/[^a-zA-Z0-9]/g,'');
+    return '<div class="cl-field"><label>' + esc(label) + '</label><input type="' + type + '" id="' + id + '" value="' + escAttr(defVal||'') + '"' +
+      (placeholder ? ' placeholder="' + escAttr(placeholder) + '"' : '') + '></div>';
+  }
+  function fieldTextarea_(label, defVal, placeholder){
+    var id = 'cl-f-' + label.replace(/[^a-zA-Z0-9]/g,'');
+    return '<div class="cl-field"><label>' + esc(label) + '</label><textarea id="' + id + '" placeholder="' + escAttr(placeholder||'') + '">' + esc(defVal||'') + '</textarea></div>';
+  }
+  function fieldVal_(label){
+    var id = 'cl-f-' + label.replace(/[^a-zA-Z0-9]/g,'');
+    var el = document.getElementById(id);
+    return el ? el.value.trim() : '';
+  }
+  function submitNewVisit(){
+    var errEl = document.getElementById('cl-new-err');
+    errEl.style.display = 'none';
+    var employeeName = fieldVal_('Employee Name');
+    var nurseName = fieldVal_('Nurse Name');
+    if (!employeeName || !nurseName){
+      errEl.textContent = 'Employee Name and Nurse Name are required.';
+      errEl.style.display = 'block';
+      return;
+    }
+    var values = {};
+    values[REG_ID] = nextSequentialId();
+    values['Date'] = fieldVal_('Date') || todayISO();
+    values['Time'] = fieldVal_('Time') || nowTimeStr();
+    values['Employee Name'] = employeeName;
+    values['Card No.'] = fieldVal_('Card No.');
+    values['Employee ID'] = fieldVal_('Employee ID');
+    values['Department'] = fieldVal_('Department');
+    var reasonEl = document.getElementById('cl-f-reason');
+    values['Reason for Visit'] = reasonEl ? reasonEl.value : 'Other';
+    values['Diagnosis/Treatment Given'] = fieldVal_('Diagnosis / Treatment Given');
+    values['Nurse Name'] = nurseName;
+    var followupEl = document.getElementById('cl-f-followup');
+    values['Follow-up Required'] = followupEl ? followupEl.value : 'No';
+    values['Remarks'] = fieldVal_('Remarks');
+    values['Record Status'] = 'Active';
+
+    var btn = document.getElementById('cl-new-submit');
+    btn.disabled = true; btn.textContent = 'Saving\u2026';
+    postJSON('write', {tab: REG_TAB}, [values]).then(function(res){
+      if (res && res.status === 'error'){
+        errEl.textContent = 'Could not save \u2014 ' + (res.error || 'unknown error');
+        errEl.style.display = 'block';
+        btn.disabled = false; btn.textContent = 'Log Visit';
+        return;
+      }
+      reload(renderMainList);
+    }).catch(function(){
+      errEl.textContent = 'Could not reach the server \u2014 check your connection.';
+      errEl.style.display = 'block';
+      btn.disabled = false; btn.textContent = 'Log Visit';
+    });
+  }
+  function escalateToInjury(){
+    var ctx = {
+      injuredPerson: fieldVal_('Employee Name'),
+      department: fieldVal_('Department'),
+      nurseName: fieldVal_('Nurse Name'),
+      date: fieldVal_('Date') || todayISO(),
+      description: fieldVal_('Diagnosis / Treatment Given')
+    };
+    try { sessionStorage.setItem('incomingClinicContext', JSON.stringify(ctx)); } catch(e){}
+    window.location.href = 'injury-mobile.html?fromClinic=1';
+  }
+
+  function blockPage(msg){
+    document.getElementById('cl-root').innerHTML = '<div class="cl-wrap" style="text-align:center;padding-top:60px">'
+      +'<div style="font-size:15px;font-weight:600;margin-bottom:8px;color:#E06060">Access Restricted</div>'
+      +'<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:300px;margin:0 auto 18px">' + (msg || 'Please sign in to use the Nurse Clinic Log.') + '</div>'
+      +'<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div>';
+  }
+  // Rev.194 (Issam, voice, 2026-12-24) — "since it's medical
+  // information, only the nurses and HSE should see it." Same
+  // role/title/department pattern as other restricted pages in this
+  // portal (e.g. area-inspection-mobile.html's allowed()): an editor-
+  // or-above role, or superadmin, always gets in; otherwise the gate
+  // is a nurse or HSE/safety title or department. Issam (IMS
+  // Coordinator) and any admin/editor role already pass the first
+  // check, same as every other page.
+  function allowed(s){
+    if (!s) return false;
+    if (IMS_AUTH.roleAtLeast && IMS_AUTH.roleAtLeast(s.role, 'editor')) return true;
+    if (s.role === 'superadmin') return true;
+    var u = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUserById) ? IMS_AUTH.getUserById(s.userId) : null;
+    var title = (u && u.title) || '';
+    var dept = (u && u.department) || '';
+    if (/nurse|clinic|hse|safety/i.test(title)) return true;
+    if (/nurse|clinic|hse|safety/i.test(dept)) return true;
+    return false;
+  }
+  if (typeof IMS_AUTH === 'undefined'){ blockPage(); }
+  else {
+    IMS_AUTH.init({ onReady: function(session){
+      if (!allowed(session)){ blockPage('This page holds medical information and is limited to nurses and HSE.'); return; }
+      loadAll(function(){ renderMainList(); });
+    }});
+  }
+})();
+</script>
+</body>
+</html>

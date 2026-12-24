@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Incident Reporting — SAGCO IMS</title>
+<script src="auth.js"></script>
+<script src="data.js"></script>
+<style>
+  /* Rev.189 (Issam, voice, 2026-12-24) — shop-floor mobile companion to
+     incident-register.html, modeled directly on ptw-mobile.html (same
+     palette, same .im- class shapes as that file's .pm- classes, same
+     bottom-sheet modal / badge-tap pattern) so the nurse can open a
+     simple page on the shop floor and start an incident report without
+     the full desktop dashboard, and so SUI/Manager/HSE can advance
+     their own stage from their phone too — same tab, same field names,
+     same Workflow Stage ladder as the desktop register (recNeedsWorkflow_/
+     openWorkflowAdvance/WORKFLOW_STAGES_ there), so a row created or
+     advanced here is fully interchangeable with the desktop. */
+  :root{
+    --im-bg:#0D1B35; --im-bg2:#142140; --im-bg3:#1a2a50;
+    --im-gold:#C9A84C; --im-gold-lt:#E8C97A;
+    --im-text:rgba(255,255,255,.92); --im-text-muted:rgba(255,255,255,.55);
+    --im-text-dim:rgba(255,255,255,.35); --im-border:rgba(255,255,255,.08);
+    --im-border-gold:rgba(201,168,76,.35);
+    --im-blue:#5B9BD5; --im-red:#F0685C; --im-amb:#E8B339; --im-grn:#4FCB9E;
+  }
+  *{box-sizing:border-box}
+  body{background:var(--im-bg); color:var(--im-text); margin:0; min-height:100vh;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;}
+  .im-wrap{max-width:480px; margin:0 auto; padding:16px 16px 40px}
+  .im-header{display:flex; align-items:center; justify-content:space-between; padding:6px 2px 16px}
+  .im-header h1{font-size:16px; margin:0; color:var(--im-gold-lt); font-weight:700}
+  .im-header .im-sub{font-size:10.5px; color:var(--im-text-muted); margin-top:2px}
+  .im-full-link{font-size:10.5px; color:var(--im-gold-lt); text-decoration:none; border:1px solid var(--im-border-gold);
+    padding:5px 9px; border-radius:6px; white-space:nowrap}
+  .im-home-btn{display:flex; align-items:center; gap:14px; width:100%; background:var(--im-bg2); border:1px solid var(--im-border);
+    border-radius:14px; padding:18px 16px; margin-bottom:12px; color:inherit; text-align:left; font-family:inherit; cursor:pointer}
+  .im-home-btn .im-icon{font-size:28px; flex:0 0 auto}
+  .im-home-btn .im-label{font-size:15px; font-weight:700}
+  .im-home-btn .im-count{font-size:11.5px; color:var(--im-text-muted); margin-top:2px}
+  .im-home-btn.im-primary{background:linear-gradient(135deg,var(--im-gold) 0%, #B08F3A 100%); color:#15223f; border:none}
+  .im-home-btn.im-primary .im-count{color:rgba(21,34,63,.65)}
+  .im-back{display:inline-flex; align-items:center; gap:5px; color:var(--im-gold-lt); font-size:12px; font-weight:600;
+    text-decoration:none; background:none; border:none; padding:6px 0 14px; cursor:pointer; font-family:inherit}
+  .im-list-title{font-size:15px; font-weight:700; margin:0 0 4px}
+  .im-list-empty{font-size:12.5px; color:var(--im-text-muted); padding:30px 10px; text-align:center}
+  .im-card{background:var(--im-bg2); border:1px solid var(--im-border); border-radius:12px; padding:14px; margin-bottom:10px}
+  .im-card-top{display:flex; justify-content:space-between; align-items:flex-start; gap:8px}
+  .im-card-id{font-size:13.5px; font-weight:700}
+  .im-badge{font-size:10px; font-weight:700; padding:3px 9px; border-radius:20px; white-space:nowrap}
+  .im-b-amber{background:rgba(232,179,57,.18); color:var(--im-amb)}
+  .im-b-blue{background:rgba(91,155,213,.18); color:var(--im-blue)}
+  .im-b-green{background:rgba(79,203,158,.18); color:var(--im-grn)}
+  .im-b-grey{background:rgba(255,255,255,.08); color:var(--im-text-muted)}
+  .im-card-meta{font-size:12px; color:var(--im-text-muted); margin-top:6px; line-height:1.5}
+  .im-card-meta b{color:var(--im-text); font-weight:600}
+  /* Rev.98-equivalent for this page — tapping the badge opens the
+     dedicated sign-off form for the CURRENT stage, right here, same as
+     PTW's own badge-tap; a stage that belongs to someone else's role is
+     still a plain non-interactive badge rather than hidden, so everyone
+     can see where a report stands. */
+  .im-badge-tap{border:none; cursor:pointer; font-family:inherit; position:relative}
+  .im-badge-tap::after{content:'›'; margin-left:3px; font-weight:900}
+  .im-modal-bg{position:fixed; inset:0; background:rgba(0,0,0,.6); display:flex; align-items:flex-end;
+    justify-content:center; z-index:500}
+  .im-modal{background:var(--im-bg2); border:1px solid var(--im-border-gold); border-radius:16px 16px 0 0;
+    padding:20px 16px 24px; width:100%; max-width:480px; max-height:88vh; overflow-y:auto}
+  .im-modal h3{margin:0 0 4px; font-size:15px; color:var(--im-gold-lt)}
+  .im-modal-sub{font-size:12px; color:var(--im-text-muted); margin-bottom:14px; line-height:1.5}
+  .im-field{margin-bottom:14px}
+  .im-field label{display:block; font-size:12px; font-weight:600; margin-bottom:5px; color:var(--im-text-muted)}
+  .im-field input,.im-field select,.im-field textarea{width:100%; padding:11px 12px; font-size:14px; border-radius:8px;
+    border:1px solid var(--im-border); background:var(--im-bg3); color:inherit; font-family:inherit}
+  .im-field input::placeholder,.im-field textarea::placeholder{color:var(--im-text-dim)}
+  .im-field textarea{min-height:64px; resize:vertical}
+  .im-section-title{font-size:13px; font-weight:700; color:var(--im-gold-lt); margin:18px 0 10px; padding-top:12px; border-top:1px solid var(--im-border)}
+  .im-section-title:first-child{margin-top:0; padding-top:0; border-top:none}
+  .im-cb-grid{display:flex; flex-wrap:wrap; gap:8px; margin-bottom:6px}
+  .im-cb-chip{padding:9px 13px; border-radius:20px; border:1px solid var(--im-border); background:var(--im-bg3);
+    color:var(--im-text-muted); font-size:12.5px; font-weight:600; cursor:pointer; font-family:inherit}
+  .im-cb-chip-on{background:rgba(201,168,76,.22); color:var(--im-gold-lt); border-color:var(--im-gold)}
+  .im-modal-nav{display:flex; gap:10px; margin-top:16px}
+  .im-modal-nav button{flex:1; padding:13px; border-radius:9px; border:none; font-size:13.5px; font-weight:700;
+    cursor:pointer; font-family:inherit}
+  .im-modal-confirm{background:var(--im-gold); color:#15223f}
+  .im-modal-confirm:disabled{opacity:.4; cursor:not-allowed}
+  .im-modal-cancel{background:var(--im-bg3); color:var(--im-text); border:1px solid var(--im-border) !important}
+  .im-loading{text-align:center; padding:60px 10px; color:var(--im-text-muted); font-size:13px}
+  .im-err{font-size:12px; color:var(--im-red); margin-top:6px; display:none}
+  /* Rev.190 (Issam, voice, 2026-12-24) — "use the same layout and
+     concept... it showed some steps, from one step to another" — the
+     same step-dots PTW's mobile page uses (.pm-step-dots/.pm-dot
+     there), so the sign-off chain reads as a visible progression here
+     too, not just a text badge. */
+  .im-step-dots{display:flex; gap:6px; align-items:center; margin:8px 0 2px}
+  .im-dot{width:8px; height:8px; border-radius:50%; background:var(--im-border); flex-shrink:0}
+  .im-dot.im-active{background:var(--im-gold)}
+  .im-dot.im-done{background:var(--im-grn)}
+  .im-step-label{font-size:10.5px; color:var(--im-text-muted); margin-left:4px}
+</style>
+</head>
+<body>
+<div class="im-wrap" id="im-root">
+  <div class="im-loading">Loading…</div>
+</div>
+<div id="im-modal-root"></div>
+
+<script>
+(function(){
+  var SHEETS_URL = window.SHEETS_URL;
+  var REG_TAB = 'incidents', REG_ID = 'Incident ID';
+  var ID_PREFIX = 'INC-2026-', ID_PAD = 3;
+  var _reg = {headers:[], rows:[]};
+  var _me = '';
+
+  // Same 4-stage ladder as incident-register.html's WORKFLOW_STAGES_ —
+  // kept in sync by hand since this is a separate file; any change to
+  // one should be mirrored in the other.
+  var WORKFLOW_STAGES_ = [
+    { key:'suiAck', label:'Awaiting SUI Acknowledgment', advanceTo:'Awaiting SUI Investigation', actionLabel:'Acknowledge (SUI)',
+      note:'Confirms the SUI has received and read the nurse\u2019s Part I notification.',
+      nameField:'Acknowledged By SUI', dateField:'Acknowledged By SUI Date', commentField:'Acknowledged By SUI Comment' },
+    { key:'suiInvestigate', label:'Awaiting SUI Investigation', advanceTo:'Awaiting Manager Verification', actionLabel:'Submit Investigation (SUI)',
+      note:'Part II of the report — fill in what you found, then sign to send it to the Unit Manager.',
+      nameField:'Investigated By', dateField:null, mobileField:'Investigator Mobile', investigationFields:true,
+      // Rev.191 (Issam, voice, 2026-12-24) — "for each step, please
+      // send an email... I need to send emails." Mirrors the same
+      // fields/logic as incident-register.html's own WORKFLOW_STAGES_
+      // — keep both in sync by hand.
+      captureEmailField:'Unit Manager Email', emailRecipientLabel:'Unit Manager', notifyStageKey:'managerVerify',
+      // Rev.193 — "the SUI proposes the risk score, consequence and
+      // likelihood, because he does the investigation." riskFields
+      // renders the same Consequence/Likelihood pickers as the
+      // desktop, suggested (not forced) from the nurse's own Injury
+      // Type pick on the New Incident form.
+      riskFields:true },
+    { key:'managerVerify', label:'Awaiting Manager Verification', advanceTo:'Awaiting HSE Review', actionLabel:'Verify (Unit Manager)',
+      note:'The Departmental/Unit Manager\u2019s sign-off on the investigation above.',
+      nameField:'Verified By', dateField:'Verified By Date', mobileField:'Verified By Mobile',
+      captureEmailField:'HSE Email', emailRecipientLabel:'HSE Officer', notifyStageKey:'hseReview' },
+    { key:'hseReview', label:'Awaiting HSE Review', advanceTo:'Completed', actionLabel:'Review & Approve (HSE)',
+      note:'The HSE Department\u2019s final review \u2014 completes the report.',
+      nameField:'Reviewed By', dateField:'Reviewed By Date', mobileField:'Reviewed By Mobile',
+      // "Then the HSE officer confirms it at his review" — same two
+      // pickers again, pre-filled with what the SUI proposed, editable
+      // if HSE disagrees.
+      riskFields:true }
+  ];
+  function workflowStageInfo_(stageLabel){
+    return WORKFLOW_STAGES_.find(function(s){ return s.label === stageLabel; }) || null;
+  }
+  function stageBadgeClass_(stage){
+    if (stage === 'Completed') return 'im-b-green';
+    if (stage === 'Awaiting HSE Review') return 'im-b-blue';
+    return 'im-b-amber';
+  }
+  // Index of the CURRENT stage among the 4 steps (0-based); Completed
+  // counts as past the last dot (all 4 filled in green).
+  function stageIndex_(stage){
+    if (stage === 'Completed') return WORKFLOW_STAGES_.length;
+    var i = WORKFLOW_STAGES_.findIndex(function(s){ return s.label === stage; });
+    return i < 0 ? 0 : i;
+  }
+  function stepDotsHtml_(stage){
+    var activeIdx = stageIndex_(stage);
+    var html = '<div class="im-step-dots">';
+    for (var i=0;i<WORKFLOW_STAGES_.length;i++){
+      var cls = 'im-dot';
+      if (i < activeIdx) cls += ' im-done';
+      else if (i === activeIdx) cls += ' im-active';
+      html += '<div class="' + cls + '"></div>';
+    }
+    html += '<span class="im-step-label">' + (stage === 'Completed' ? 'Completed' : ('Step ' + (activeIdx+1) + ' of ' + WORKFLOW_STAGES_.length)) + '</span></div>';
+    return html;
+  }
+
+  var BODY_PARTS_ = ['Head','Eye','Face','Neck','Trunk','Back','Shoulder','Arm','Wrist','Hand',
+    'Leg','Nose','Pelvis','Knee','Ankle','Foot','Toe, toenail','Body systems'];
+  var NATURE_OPTIONS_ = ['Cuts','Fractures','Sprains','Prick','Chemical burns/corrosions','Thermal burns','Wound','Soreness/pain','Bruises','Strain lesion'];
+  // Same 1-5 Consequence/Likelihood scale and RA Score->RA Level bands
+  // as incident-register.html's own CL_SCALE/raScoreToLevel — kept in
+  // sync by hand so a score set from a phone matches one set on the
+  // desktop exactly.
+  var CL_SCALE_ = {
+    'Consequence': [
+      '1 - Negligible (no injury, negligible impact)',
+      '2 - Minor (first aid only, minor damage)',
+      '3 - Moderate (medical treatment / LTI under 7 days)',
+      '4 - Major (serious injury / LTI over 7 days, significant damage)',
+      '5 - Catastrophic (fatality or permanent disability)'
+    ],
+    'Likelihood': [
+      '1 - Rare (not expected to occur)',
+      '2 - Unlikely (could occur, but not expected)',
+      '3 - Possible (might occur at some point)',
+      '4 - Likely (will probably occur)',
+      '5 - Almost Certain (expected to occur / has occurred frequently)'
+    ]
+  };
+  var INJURY_TYPE_TO_CONSEQUENCE_ = { 'First Aid Case':2, 'Medical Treatment Case':3, 'Lost Time Injury':4, 'Fatality':5 };
+  function raScoreToLevel_(score){
+    var n = parseFloat(score);
+    if (isNaN(n)) return '';
+    if (n <= 5) return 'Low';
+    if (n <= 11) return 'Medium';
+    if (n <= 19) return 'High';
+    return 'Critical';
+  }
+  function clSelectHtml_(field, id, curVal){
+    var curNum = parseFloat(curVal);
+    var opts = '<option value="">-- select --</option>' + CL_SCALE_[field].map(function(label, idx){
+      var n = idx + 1;
+      return '<option value="' + n + '"' + (curNum === n ? ' selected' : '') + '>' + esc(label) + '</option>';
+    }).join('');
+    return '<div class="im-field"><label>' + field + '</label><select id="' + id + '">' + opts + '</select></div>';
+  }
+
+  function colIdx(headers, name){
+    var out = -1;
+    (headers||[]).forEach(function(h,i){ if (String(h).trim().toLowerCase() === String(name).toLowerCase()) out = i; });
+    return out;
+  }
+  function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function escAttr(v){ return esc(v).replace(/"/g,'&quot;'); }
+  function rowToObj_(headers, row){ var o={}; headers.forEach(function(h,i){ o[h]=row[i]; }); return o; }
+  function todayISO(){
+    var d = new Date();
+    function pad(n){ return String(n).padStart(2,'0'); }
+    return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate());
+  }
+  function nowTimeStr(){
+    var d = new Date();
+    function pad(n){ return String(n).padStart(2,'0'); }
+    return pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function nextSequentialId(){
+    var idIdx = colIdx(_reg.headers, REG_ID);
+    if (idIdx < 0) return ID_PREFIX + '001';
+    var maxN = 0;
+    var prefixLower = ID_PREFIX.toLowerCase();
+    _reg.rows.forEach(function(r){
+      var v = String(r[idIdx]||'').trim();
+      if (v.toLowerCase().indexOf(prefixLower) !== 0) return;
+      var n = parseInt(v.slice(ID_PREFIX.length), 10);
+      if (!isNaN(n) && n > maxN) maxN = n;
+    });
+    var numStr = String(maxN + 1);
+    while (numStr.length < ID_PAD) numStr = '0' + numStr;
+    return ID_PREFIX + numStr;
+  }
+  function postJSON(action, params, body){
+    var qs = Object.keys(params).map(function(k){ return k+'='+encodeURIComponent(params[k]); }).join('&');
+    return fetch(SHEETS_URL + '?action=' + action + '&' + qs, { method:'POST', body: JSON.stringify(body) }).then(function(r){ return r.json(); });
+  }
+  // Fire-and-forget, same as incident-register.html's own
+  // notifyIncidentStage_ — the sheet update has already succeeded by
+  // the time this is called, so a failed/slow email never blocks or
+  // rolls back the actual sign-off.
+  function notifyIncidentStage_(incidentId, stageKey, toEmail, toName, rec){
+    if (!toEmail) return;
+    var payload = {
+      incidentId: incidentId, stage: stageKey, toEmail: toEmail, toName: toName,
+      location: (rec && rec['Location']) || '', date: (rec && rec['Date']) || '',
+      injuredPerson: (rec && rec['Injured Person']) || '', natureOfInjury: (rec && rec['Nature of Injury']) || ''
+    };
+    fetch(SHEETS_URL + '?action=sendIncidentStageEmail', { method:'POST', body: JSON.stringify(payload) })
+      .catch(function(){ /* best-effort */ });
+  }
+  function fetchTab(){
+    return fetch(SHEETS_URL + '?tab=' + REG_TAB + '&action=read').then(function(r){ return r.json(); })
+      .then(function(data){ return (data && data.headers && data.rows) ? data : {headers:[],rows:[]}; })
+      .catch(function(){ return {headers:[],rows:[]}; });
+  }
+  function loadAll(cb){ fetchTab().then(function(d){ _reg = d; cb(); }); }
+  function reload(cb){ loadAll(function(){ (cb||renderMainList)(); }); }
+
+  function injuryRecords_(){
+    var idIdx = colIdx(_reg.headers, REG_ID);
+    var injIdx = colIdx(_reg.headers, 'Injury?');
+    var recIdx = colIdx(_reg.headers, 'Record Status');
+    return _reg.rows.filter(function(r){
+      if (injIdx < 0 || String(r[injIdx]||'').trim().toLowerCase() !== 'yes') return false;
+      if (recIdx >= 0 && String(r[recIdx]||'').trim().toLowerCase() === 'removed') return false;
+      return idIdx >= 0 && String(r[idIdx]||'').trim();
+    }).map(function(r){ return rowToObj_(_reg.headers, r); })
+      .sort(function(a,b){ return String(b[REG_ID]||'').localeCompare(String(a[REG_ID]||'')); });
+  }
+
+  // ---------- Home / list ----------
+  function renderMainList(){
+    var root = document.getElementById('im-root');
+    var recs = injuryRecords_();
+    var open = recs.filter(function(r){ return String(r['Workflow Stage']||'').trim() !== 'Completed'; });
+    var html = '<div class="im-header"><div><h1>Incident Reporting</h1><div class="im-sub">Nurse \u2192 SUI \u2192 Unit Manager \u2192 HSE</div></div>' +
+      '<a class="im-full-link" href="incident-register.html">Full Register</a></div>';
+    html += '<button class="im-home-btn im-primary" id="im-new-btn"><span class="im-icon">\u2795</span>' +
+      '<div><div class="im-label">Report New Incident</div><div class="im-count">Nurse starts Part I here</div></div></button>';
+    html += '<div class="im-list-title">In Progress (' + open.length + ')</div>';
+    if (!open.length){
+      html += '<div class="im-list-empty">No injury incidents currently in the sign-off chain.</div>';
+    } else {
+      open.forEach(function(rec){ html += cardHtml_(rec); });
+    }
+    var completed = recs.length - open.length;
+    if (completed){
+      html += '<div class="im-list-title" style="margin-top:18px;opacity:.6">Completed (' + completed + ')</div>';
+    }
+    root.innerHTML = '<div class="im-wrap">' + html + '</div>';
+    document.getElementById('im-new-btn').onclick = renderNewIncidentForm;
+    recs.forEach(function(rec){
+      var btn = document.getElementById('im-badge-' + cssId_(rec[REG_ID]));
+      if (btn) btn.onclick = function(){ openStageSheet(rec[REG_ID]); };
+    });
+  }
+  function cssId_(v){ return String(v).replace(/[^a-zA-Z0-9_-]/g,'_'); }
+  function cardHtml_(rec){
+    var stage = String(rec['Workflow Stage']||'').trim() || 'Awaiting SUI Acknowledgment';
+    var idEsc = esc(rec[REG_ID]);
+    var badgeId = 'im-badge-' + cssId_(rec[REG_ID]);
+    var badgeHtml = '<button class="im-badge ' + stageBadgeClass_(stage) + ' im-badge-tap" id="' + badgeId + '">' + esc(stage) + '</button>';
+    return '<div class="im-card"><div class="im-card-top"><div class="im-card-id">' + idEsc + '</div>' + badgeHtml + '</div>' +
+      stepDotsHtml_(stage) +
+      '<div class="im-card-meta"><b>' + esc(rec['Injured Person']||'(no name)') + '</b> \u2014 ' + esc(rec['Location']||'') + '<br>' +
+      esc(rec['Date']||'') + ' \u00b7 ' + esc(rec['Nature of Injury']||rec['Description']||'') + '</div></div>';
+  }
+
+  // ---------- New Incident (Nurse, Part I) ----------
+  // Rev.194 (Issam, voice, 2026-12-24) — "two independent web pages...
+  // connect them: when a clinic case is a work injury, the nurse taps
+  // one button and it opens the injury report with the details already
+  // filled in." prefill (optional) carries whatever the nurse already
+  // typed on the clinic-log.html "This is a Work Injury" handoff —
+  // same sessionStorage-plus-URL-flag pattern as the Decide panel's own
+  // Observation hand-off (openAddFromObservation on the desktop) — a
+  // lighter weight choice than URL query params for free text that may
+  // contain characters that don't survive a URL cleanly.
+  function renderNewIncidentForm(prefill){
+    prefill = prefill || {};
+    var root = document.getElementById('im-root');
+    var html = '<div class="im-wrap">';
+    html += '<button class="im-back" id="im-back-btn">\u2039 Back</button>';
+    html += '<div class="im-list-title" style="margin-bottom:14px">Report New Incident</div>';
+    if (prefill.fromClinic){
+      html += '<div class="im-modal-sub" style="margin-bottom:14px">Carried over from the clinic log — check and complete the rest.</div>';
+    }
+
+    html += '<div class="im-section-title">What happened</div>';
+    html += field_('Date','date', prefill.date || todayISO());
+    html += field_('Time','time', nowTimeStr());
+    html += field_('Location','text','', 'Where did it happen?');
+    html += field_('Equipment Involved','text','', 'Optional');
+    html += fieldTextarea_('Description', prefill.description || '', 'Brief description of the accident');
+
+    html += '<div class="im-section-title">Injured Person</div>';
+    html += field_('Injured Person','text', prefill.injuredPerson || '', 'Full name');
+    html += field_('Card No.','text');
+    html += field_('Employee ID','text');
+    html += field_('Designation','text');
+    html += field_('Department','text', prefill.department || '');
+    html += field_('Injured Person Mobile','tel');
+    html += field_('Join Date','date');
+    html += field_('Age','number');
+
+    html += '<div class="im-section-title">Injury Details</div>';
+    html += '<div class="im-field"><label>Nature of Injury</label><div class="im-cb-grid" id="im-nature-grid">' +
+      NATURE_OPTIONS_.map(function(n){ return '<button type="button" class="im-cb-chip" data-nature="' + escAttr(n) + '">' + esc(n) + '</button>'; }).join('') +
+      '</div></div>';
+    html += '<div class="im-field"><label>Affected Body Part</label><div class="im-cb-grid" id="im-bodypart-grid">' +
+      BODY_PARTS_.map(function(p){ return '<button type="button" class="im-cb-chip" data-part="' + escAttr(p) + '">' + esc(p) + '</button>'; }).join('') +
+      '</div></div>';
+    html += '<div class="im-field"><label>Outside Assistance Used</label><select id="im-f-outside"><option value="No">No</option><option value="Ambulance Used">Ambulance Used</option></select></div>';
+    // Rev.192 (Issam, voice, 2026-12-24) — "the nurse will specify
+    // exactly the gravity of the injury... LTI or LWD" — the nurse is
+    // the one at the scene, so severity is judged and recorded at the
+    // moment of the first-aid report, not left for the SUI to backfill
+    // later during investigation. LWD (how many lost work days) is
+    // only asked when LTI? = Yes, since it has no meaning otherwise.
+    // Rev.193 (Issam, voice, 2026-12-24) — "I'd tie the consequence to
+    // the Injury Type" — same 4 options as the desktop register's own
+    // Injury Type field (INJURY_TYPE_TO_CONSEQUENCE_ there), so the
+    // nurse's own gravity call at the scene is what later suggests the
+    // SUI's Consequence score, not a second, disconnected judgment.
+    html += '<div class="im-field"><label>Injury Type</label><select id="im-f-injurytype">' +
+      ['','First Aid Case','Medical Treatment Case','Lost Time Injury','Fatality'].map(function(o){
+        return '<option value="' + escAttr(o) + '">' + (o || '\u2014') + '</option>';
+      }).join('') + '</select></div>';
+    html += '<div class="im-field"><label>LTI? (Lost Time Injury)</label><select id="im-f-lti"><option value="No">No</option><option value="Yes">Yes</option></select></div>';
+    html += '<div class="im-field" id="im-lwd-wrap" style="display:none"><label>LWD (Lost Work Days)</label><input type="number" id="im-f-lwd" min="0"></div>';
+    html += field_('Male Nurse Name','text', prefill.nurseName || '');
+    html += fieldTextarea_('Remarks','', 'Optional');
+    // Rev.191 (Issam, voice, 2026-12-24) — "for each step, please send
+    // an email... I need to send emails." Optional: if left blank, the
+    // SUI just sees it on their own list, same as before.
+    html += field_('SUI Email','email','', 'Optional — emails the SUI now');
+
+    html += '<div class="im-err" id="im-new-err"></div>';
+    html += '<div class="im-modal-nav"><button class="im-modal-confirm" id="im-new-submit" style="flex:none;width:100%">Submit Report</button></div>';
+    html += '</div>';
+    root.innerHTML = html;
+    document.getElementById('im-back-btn').onclick = renderMainList;
+    wireChipGrid_('im-nature-grid', 'data-nature', true);
+    wireChipGrid_('im-bodypart-grid', 'data-part', false);
+    var ltiSel = document.getElementById('im-f-lti');
+    var lwdWrap = document.getElementById('im-lwd-wrap');
+    if (ltiSel && lwdWrap){
+      ltiSel.onchange = function(){ lwdWrap.style.display = (ltiSel.value === 'Yes') ? 'block' : 'none'; };
+    }
+    document.getElementById('im-new-submit').onclick = submitNewIncident;
+  }
+  function field_(label, type, defVal, placeholder){
+    var id = 'im-f-' + label.replace(/[^a-zA-Z0-9]/g,'');
+    return '<div class="im-field"><label>' + esc(label) + '</label><input type="' + type + '" id="' + id + '" value="' + escAttr(defVal||'') + '"' +
+      (placeholder ? ' placeholder="' + escAttr(placeholder) + '"' : '') + '></div>';
+  }
+  function fieldTextarea_(label, defVal, placeholder){
+    var id = 'im-f-' + label.replace(/[^a-zA-Z0-9]/g,'');
+    return '<div class="im-field"><label>' + esc(label) + '</label><textarea id="' + id + '" placeholder="' + escAttr(placeholder||'') + '">' + esc(defVal||'') + '</textarea></div>';
+  }
+  function fieldVal_(label){
+    var id = 'im-f-' + label.replace(/[^a-zA-Z0-9]/g,'');
+    var el = document.getElementById(id);
+    return el ? el.value.trim() : '';
+  }
+  // Nature of Injury is single-select (one primary nature per report,
+  // matching the paper form's single checkbox-per-incident convention);
+  // Affected Body Part allows several, comma-joined, matching how the
+  // desktop's body-diagram picker already stores multiple selections.
+  function wireChipGrid_(gridId, attr, singleSelect){
+    var grid = document.getElementById(gridId);
+    if (!grid) return;
+    grid.querySelectorAll('button').forEach(function(btn){
+      btn.onclick = function(){
+        if (singleSelect){
+          grid.querySelectorAll('button').forEach(function(b){ b.classList.remove('im-cb-chip-on'); });
+          btn.classList.add('im-cb-chip-on');
+        } else {
+          btn.classList.toggle('im-cb-chip-on');
+        }
+      };
+    });
+  }
+  function chipSelection_(gridId, attr){
+    var grid = document.getElementById(gridId);
+    if (!grid) return [];
+    return Array.prototype.slice.call(grid.querySelectorAll('button.im-cb-chip-on')).map(function(b){ return b.getAttribute(attr); });
+  }
+  function submitNewIncident(){
+    var errEl = document.getElementById('im-new-err');
+    errEl.style.display = 'none';
+    var injuredPerson = fieldVal_('Injured Person');
+    var location = fieldVal_('Location');
+    var nurseName = fieldVal_('Male Nurse Name');
+    if (!injuredPerson || !location || !nurseName){
+      errEl.textContent = 'Injured Person, Location and Male Nurse Name are required.';
+      errEl.style.display = 'block';
+      return;
+    }
+    var nature = chipSelection_('im-nature-grid','data-nature');
+    var parts = chipSelection_('im-bodypart-grid','data-part');
+    var values = {};
+    values[REG_ID] = nextSequentialId();
+    values['Date'] = fieldVal_('Date') || todayISO();
+    values['Time'] = fieldVal_('Time') || nowTimeStr();
+    values['Classification'] = 'Injury';
+    values['Injury?'] = 'Yes';
+    values['Location'] = location;
+    values['Equipment Involved'] = fieldVal_('Equipment Involved');
+    values['Description'] = fieldVal_('Description');
+    values['Injured Person'] = injuredPerson;
+    values['Card No.'] = fieldVal_('Card No.');
+    values['Employee ID'] = fieldVal_('Employee ID');
+    values['Designation'] = fieldVal_('Designation');
+    values['Department'] = fieldVal_('Department');
+    values['Injured Person Mobile'] = fieldVal_('Injured Person Mobile');
+    values['Join Date'] = fieldVal_('Join Date');
+    values['Age'] = fieldVal_('Age');
+    values['Nature of Injury'] = nature.join(', ');
+    var injTypeEl = document.getElementById('im-f-injurytype');
+    values['Injury Type'] = injTypeEl ? injTypeEl.value : '';
+    values['Affected Body Part'] = parts.join(', ');
+    var outsideEl = document.getElementById('im-f-outside');
+    values['Outside Assistance Used'] = outsideEl ? outsideEl.value : 'No';
+    // Rev.192 — the nurse judges severity at the scene: LTI? (lost-time
+    // injury or not) and, only when LTI? is Yes, how many lost work
+    // days. LWD is meaningless (and left blank) for a non-LTI case.
+    var ltiEl = document.getElementById('im-f-lti');
+    var ltiVal = ltiEl ? ltiEl.value : 'No';
+    values['LTI?'] = ltiVal;
+    if (ltiVal === 'Yes'){
+      var lwdEl = document.getElementById('im-f-lwd');
+      values['LWD'] = lwdEl ? lwdEl.value.trim() : '';
+    }
+    values['Male Nurse Name'] = nurseName;
+    values['Remarks'] = fieldVal_('Remarks');
+    values['Notified By'] = nurseName;
+    values['Notified By Date'] = todayISO();
+    values['Status'] = 'OPEN';
+    values['Record Status'] = 'Active';
+    // Starts the same sign-off chain the desktop register drives
+    // (WORKFLOW_STAGES_/recNeedsWorkflow_ there) — a report begun here
+    // is immediately visible and actionable on the desktop too.
+    values['Workflow Stage'] = 'Awaiting SUI Acknowledgment';
+    values['SUI Email'] = fieldVal_('SUI Email');
+
+    var btn = document.getElementById('im-new-submit');
+    btn.disabled = true; btn.textContent = 'Submitting\u2026';
+    postJSON('write', {tab: REG_TAB}, [values]).then(function(res){
+      if (res && res.status === 'error'){
+        errEl.textContent = 'Could not save \u2014 ' + (res.error || 'unknown error');
+        errEl.style.display = 'block';
+        btn.disabled = false; btn.textContent = 'Submit Report';
+        return;
+      }
+      if (values['SUI Email']){
+        notifyIncidentStage_(values[REG_ID], 'suiAck', values['SUI Email'], 'SUI', values);
+      }
+      reload(renderMainList);
+    }).catch(function(){
+      errEl.textContent = 'Could not reach the server \u2014 check your connection.';
+      errEl.style.display = 'block';
+      btn.disabled = false; btn.textContent = 'Submit Report';
+    });
+  }
+
+  // ---------- Advance stage (SUI acknowledge / investigate, Manager verify, HSE review) ----------
+  function openStageSheet(idVal){
+    var idIdx = colIdx(_reg.headers, REG_ID);
+    var row = _reg.rows.find(function(r){ return String(r[idIdx]) === String(idVal); });
+    if (!row) return;
+    var rec = rowToObj_(_reg.headers, row);
+    var currentStage = String(rec['Workflow Stage']||'').trim() || 'Awaiting SUI Acknowledgment';
+    var info = workflowStageInfo_(currentStage);
+    var modalRoot = document.getElementById('im-modal-root');
+    var idEsc = esc(idVal);
+    if (!info){
+      modalRoot.innerHTML = '<div class="im-modal-bg" id="im-sheet-bg"><div class="im-modal">' +
+        '<h3>' + idEsc + '</h3>' + stepDotsHtml_(currentStage) + '<div class="im-modal-sub">' +
+        (currentStage === 'Completed' ? 'This incident\u2019s sign-off chain is already complete.' : esc(currentStage)) + '</div>' +
+        '<div class="im-modal-nav"><button class="im-modal-cancel" id="im-sheet-close">Close</button></div>' +
+        '</div></div>';
+      document.getElementById('im-sheet-close').onclick = function(){ modalRoot.innerHTML=''; };
+      modalRoot.firstChild.onclick = function(e){ if (e.target.id==='im-sheet-bg') modalRoot.innerHTML=''; };
+      return;
+    }
+    var html = '<div class="im-modal-bg" id="im-sheet-bg"><div class="im-modal">' +
+      '<h3>' + info.actionLabel + '</h3>' + stepDotsHtml_(currentStage) +
+      '<div class="im-modal-sub">' + idEsc + ' \u2014 ' + esc(info.note) + '</div>';
+    if (info.investigationFields){
+      html += field_('Chronology','text', rec['Chronology']||'', 'What happened, in order');
+      html += field_('Unit','text', rec['Unit']||'');
+      html += field_('Line','text', rec['Line']||'');
+      html += field_('Root Cause Factors','text', rec['Root Cause Factors']||'');
+      html += fieldTextarea_('Final Assessment', rec['Final Assessment']||'');
+      html += fieldTextarea_('Corrective Action', rec['Corrective Action']||'');
+    }
+    if (info.riskFields){
+      html += clSelectHtml_('Consequence', 'im-sheet-consequence', rec['Consequence']);
+      html += clSelectHtml_('Likelihood', 'im-sheet-likelihood', rec['Likelihood']);
+    }
+    html += field_('Name', 'text', rec[info.nameField]||'', 'Who is signing off?').replace('im-f-Name','im-sheet-name');
+    if (info.mobileField){
+      html += field_('Mobile No.', 'tel', rec[info.mobileField]||'').replace('im-f-MobileNo','im-sheet-mobile');
+    }
+    if (info.commentField){
+      html += field_('Comment', 'text', rec[info.commentField]||'').replace('im-f-Comment','im-sheet-comment');
+    }
+    if (info.captureEmailField){
+      html += field_(info.emailRecipientLabel + ' Email', 'email', rec[info.captureEmailField]||'', 'Optional — emails them now')
+        .replace('im-f-' + (info.emailRecipientLabel + ' Email').replace(/[^a-zA-Z0-9]/g,''), 'im-sheet-email');
+    }
+    html += '<div class="im-err" id="im-sheet-err"></div>';
+    html += '<div class="im-modal-nav"><button class="im-modal-cancel" id="im-sheet-cancel">Cancel</button>' +
+      '<button class="im-modal-confirm" id="im-sheet-confirm">Confirm</button></div>';
+    html += '</div></div>';
+    modalRoot.innerHTML = html;
+    document.getElementById('im-sheet-cancel').onclick = function(){ modalRoot.innerHTML=''; };
+    modalRoot.firstChild.onclick = function(e){ if (e.target.id==='im-sheet-bg') modalRoot.innerHTML=''; };
+    // Rev.193 — suggest, never force: only fills Consequence when the
+    // SUI hasn't already set one (e.g. re-opening this sheet after a
+    // partial save), from the Injury Type the nurse picked at the scene.
+    if (info.riskFields && !rec['Consequence']){
+      var consEl = document.getElementById('im-sheet-consequence');
+      var suggested = INJURY_TYPE_TO_CONSEQUENCE_[rec['Injury Type']];
+      if (consEl && suggested) consEl.value = String(suggested);
+    }
+    document.getElementById('im-sheet-confirm').onclick = function(){
+      var nameEl = document.getElementById('im-sheet-name');
+      var name = nameEl ? nameEl.value.trim() : '';
+      var errEl = document.getElementById('im-sheet-err');
+      if (!name){ errEl.textContent = 'Enter a name before confirming.'; errEl.style.display='block'; return; }
+      var patch = {};
+      if (info.investigationFields){
+        patch['Chronology'] = fieldVal_('Chronology');
+        patch['Unit'] = fieldVal_('Unit');
+        patch['Line'] = fieldVal_('Line');
+        patch['Root Cause Factors'] = fieldVal_('Root Cause Factors');
+        patch['Final Assessment'] = fieldVal_('Final Assessment');
+        patch['Corrective Action'] = fieldVal_('Corrective Action');
+      }
+      if (info.riskFields){
+        var cEl = document.getElementById('im-sheet-consequence');
+        var lEl = document.getElementById('im-sheet-likelihood');
+        var cNum = parseFloat(cEl && cEl.value);
+        var lNum = parseFloat(lEl && lEl.value);
+        patch['Consequence'] = cEl ? cEl.value : '';
+        patch['Likelihood'] = lEl ? lEl.value : '';
+        if (!isNaN(cNum) && !isNaN(lNum)){
+          var score = cNum * lNum;
+          patch['RA Score'] = String(score);
+          patch['RA Level'] = raScoreToLevel_(score);
+        }
+      }
+      patch[info.nameField] = name;
+      if (info.dateField) patch[info.dateField] = todayISO();
+      if (info.mobileField){
+        var mEl = document.getElementById('im-sheet-mobile');
+        patch[info.mobileField] = mEl ? mEl.value.trim() : '';
+      }
+      if (info.commentField){
+        var cEl = document.getElementById('im-sheet-comment');
+        patch[info.commentField] = cEl ? cEl.value.trim() : '';
+      }
+      patch['Workflow Stage'] = info.advanceTo;
+      var emailToSend = '';
+      if (info.captureEmailField){
+        var emailEl = document.getElementById('im-sheet-email');
+        emailToSend = emailEl ? emailEl.value.trim() : '';
+        patch[info.captureEmailField] = emailToSend;
+      }
+      var btn = document.getElementById('im-sheet-confirm');
+      btn.disabled = true; btn.textContent = 'Saving\u2026';
+      postJSON('update', {tab: REG_TAB, idCol: REG_ID, id: idVal}, patch).then(function(res){
+        if (res && res.status === 'error'){
+          errEl.textContent = 'Could not save \u2014 ' + (res.error || 'unknown error');
+          errEl.style.display = 'block';
+          btn.disabled = false; btn.textContent = 'Confirm';
+          return;
+        }
+        if (emailToSend){
+          notifyIncidentStage_(idVal, info.notifyStageKey, emailToSend, info.emailRecipientLabel, rec);
+        }
+        modalRoot.innerHTML = '';
+        reload(renderMainList);
+      }).catch(function(){
+        errEl.textContent = 'Could not reach the server \u2014 check your connection.';
+        errEl.style.display = 'block';
+        btn.disabled = false; btn.textContent = 'Confirm';
+      });
+    };
+  }
+
+  function blockPage(){
+    document.getElementById('im-root').innerHTML = '<div class="im-wrap" style="text-align:center;padding-top:60px">'
+      +'<div style="font-size:15px;font-weight:600;margin-bottom:8px;color:#E06060">Access Restricted</div>'
+      +'<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:300px;margin:0 auto 18px">Please sign in to use the Incident Reporting page.</div>'
+      +'<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div>';
+  }
+  if (typeof IMS_AUTH === 'undefined'){ blockPage(); }
+  else {
+    IMS_AUTH.init({ onReady: function(session){
+      _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
+      var params = new URLSearchParams(window.location.search);
+      if (params.get('fromClinic') === '1'){
+        var ctx = null;
+        try { ctx = JSON.parse(sessionStorage.getItem('incomingClinicContext') || 'null'); } catch(e){ ctx = null; }
+        if (ctx){
+          try { sessionStorage.removeItem('incomingClinicContext'); } catch(e){}
+          loadAll(function(){ renderNewIncidentForm({
+            fromClinic: true, injuredPerson: ctx.injuredPerson, department: ctx.department,
+            nurseName: ctx.nurseName, date: ctx.date, description: ctx.description
+          }); });
+          return;
+        }
+      }
+      loadAll(function(){ renderMainList(); });
+    }});
+  }
+})();
+</script>
+</body>
+</html>

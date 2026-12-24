@@ -169,14 +169,64 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 .inc-dark-wrap .rcf-item input{margin-right:6px}
 .inc-slip-page{background:#fff}
 .inc-slip-page + .inc-slip-page{margin-top:22px;padding-top:18px;border-top:2px dashed #ccc}
-.inc-slip-pageno{font-size:10px;color:#888;text-align:right;margin-top:10px}
 @media print{
+  /* Rev.182-187 (Issam, 2026-12-24) — "the data is overlapping/garbled
+     on page 2," and later "the photos / fields are missing / cut off."
+     Three stacked problems, all dating back to when the slip was ONE
+     page and this never got exercised against a real, multi-page
+     print:
+     1) .inc-slip itself was 'position:absolute' — an absolutely
+        positioned ancestor re-anchors at the top on EVERY physical
+        page a print engine breaks it across, so page 2 overlaid
+        directly on page 1, row for row. Fixed by making it static
+        (its base CSS now, not just here).
+     2) .inc-modal-bg (the full-screen dark overlay every modal in
+        this file uses) is 'position:fixed;inset:0' in its base CSS,
+        under the selector `.inc-dark-wrap .inc-modal-bg` — a plain
+        `.inc-modal-bg{position:static}` override in THIS @media print
+        block looks right but can never win: a descendant-combinator
+        selector outranks a single-class one regardless of which is
+        inside @media print, so 'fixed' silently stayed in effect the
+        whole time. Worse, even a correctly-specific CSS override
+        wouldn't fully fix it: isolating the exact markup in a minimal
+        repro showed headless Chrome's print pagination keeps treating
+        the subtree as if it sits inside a fixed element even after
+        the computed style says static — a real engine quirk, not just
+        a cascade bug. Neither is fixable from a stylesheet. The fix:
+        printSlip() flips .inc-slip-modal-bg's position (and its
+        slip-modal child's, and the two wrapper levels' height/
+        overflow) to static via actual inline styles on the
+        `beforeprint` event, restoring them on `afterprint` — see
+        printSlip below. Inline style beats any selector and is
+        applied before the print engine lays the page out, instead of
+        fighting it with a stylesheet rule after the fact.
+     3) Even with (2) fixed, Part II was still vanishing past a certain
+        point — not duplicated, not overlapping, just gone, with nothing
+        on page 2 either. Traced to .inc-modal's own base CSS (shared
+        by every modal): 'max-height:86vh;overflow-y:auto'. That's a
+        scroll box, and print doesn't scroll — anything past 86% of
+        the viewport's height was being clipped by the box itself,
+        independent of pagination. printSlip()'s beforeprint handler
+        now also sets maxHeight:none/overflowY:visible on the slip
+        modal, which was the last piece. */
+  html, body{background:#fff !important}
+  /* #inc-modal-root sits as the LAST child of .inc-dark-wrap, after
+     the entire real page (nav links, KPI cards, charts, every table)
+     as its preceding siblings — visibility:hidden alone (below) hides
+     their ink but, unlike display:none, still reserves their full
+     layout height, which would push the printed slip down by however
+     tall the live page happens to be (easily several blank pages on
+     a populated register). display:none actually removes them from
+     layout, so the slip starts at the real top of page 1 regardless
+     of how much is on screen behind it. */
+  .inc-dark-wrap > *:not(#inc-modal-root){display:none !important}
   body *{visibility:hidden}
   .inc-slip, .inc-slip *{visibility:visible}
-  .inc-slip{position:absolute;left:0;top:0;width:100%;border:none;margin:0;padding:0}
-  .inc-slip-page{page-break-after:always}
-  .inc-slip-page:last-child{page-break-after:auto}
-  .inc-slip-page + .inc-slip-page{margin-top:0;padding-top:0;border-top:none}
+  .inc-slip{position:static;width:100%;border:none;margin:0;padding:0}
+  .inc-slip-page + .inc-slip-page{margin-top:14px;padding-top:14px;border-top:2px dashed #ccc}
+  /* Keeps the body-diagram SVG from being sliced in half if a page
+     boundary would otherwise fall partway down it. */
+  .inc-slip-bodymap{page-break-inside:avoid}
   .no-print{display:none !important}
 }
 .inc-dark-wrap .inc-field{margin-bottom:10px}
@@ -364,7 +414,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
                'Chronology','Unit','Line',
                'Root Cause','Root Cause Factors','Direct Cause','Final Assessment','Remarks','Total Cost',
                'Verified By','Verified By Date','Verified By Mobile','Reviewed By','Reviewed By Date','Reviewed By Mobile',
-               'Consequence','Likelihood','RA Score','RA Level','Corrective Action','Status'],
+               'Consequence','Likelihood','RA Score','RA Level','Corrective Action','Status','Workflow Stage',
+               'SUI Email','Unit Manager Email','HSE Email'],
       /* Notification Required removed (Issam, 2026-10-07) — the field
          sat in the form with nothing anywhere reading it: no gating
          logic, no KPI, no notification actually fired. Still exists as
@@ -382,20 +433,35 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // what, did the same event happen before, further investigation
       // required, investigated by/mobile) fields — all gated the same
       // way as the original four, only shown when Injury? = Yes.
+      // Rev.195 (Issam, voice, 2026-12-24) — "Part II... the chronology,
+      // location, equipment, root cause checklist, and the sign-offs
+      // would work for any incident type" — confirmed: the full Nurse→
+      // SUI→Manager→HSE Advance Stage automation stays injury-only (no
+      // nurse part for a near miss/property damage), but the three
+      // generic investigation roles (Investigated By / Verified By /
+      // Reviewed By, with their dates and mobiles) are no longer
+      // injury-gated — they're now always in the ordinary Edit modal,
+      // so a non-injury incident can still record who investigated,
+      // verified and reviewed it by hand, no Advance Stage button
+      // needed. Notified By/Acknowledged By SUI stay gated — those are
+      // specifically the nurse→SUI handoff from HSE-FRM-20's Part I,
+      // which only exists for an injury in the first place.
       injuryDetailFields: ['Injured Person','Card No.','Employee ID','Department','Designation','Join Date','Age','Injured Person Mobile',
         'Nature of Injury','Injury Type','Affected Body Part','Outside Assistance Used','Male Nurse Name',
         'LTI?','LWD','PPE Used Correctly','PPE Specify','Same Event Before','Further Investigation Required',
-        'Investigated By','Investigator Mobile',
         'Notified By','Notified By Date','Notified By Comment','Acknowledged By SUI','Acknowledged By SUI Date','Acknowledged By SUI Comment',
-        'Verified By','Verified By Date','Verified By Mobile','Reviewed By','Reviewed By Date','Reviewed By Mobile'],
+        'Workflow Stage','SUI Email','Unit Manager Email','HSE Email'],
       /* Compact default table view (Issam, 2026-10-07) — everything
          else (Injured Person, Nature of Injury, LTI?, Root Cause,
          Direct Cause, LWD, Total Cost, Corrective Action, Consequence,
          Likelihood, CAPA/ACT Reference, Decision, etc.) is still real
          data on the sheet, just tucked
          behind the "Show all columns" toggle rather than shown by
-         default. */
-      compactFields: ['Incident ID','Date','Classification','Location','Description','Source Observation Case ID','RA Score','RA Level','Status'],
+         default. Workflow Stage joins it (Issam, voice, 2026-12-24)
+         so the nurse → SUI acknowledges → SUI investigates → Unit
+         Manager verifies → HSE reviews chain is visible without
+         opening a row — see WORKFLOW_STAGES_/openWorkflowAdvance. */
+      compactFields: ['Incident ID','Date','Classification','Location','Description','Source Observation Case ID','RA Score','RA Level','Status','Workflow Stage'],
       filterField: 'Classification'
     }
   };
@@ -635,6 +701,30 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // Incident Register only — Observations don't carry this shape.
     if (tKeyName === 'register'){
       toolbarHtml += '<button class="inc-btn" id="inc-tb-slip-'+tKeyName+'"' + disabledAttr + ' onclick="INC.printSlip(\''+tKeyName+'\', INC.getSelected(\''+tKeyName+'\'))">🖶 Print Slip</button>';
+    }
+    // Advance Stage — the nurse/SUI/Manager/HSE sign-off chain (Rev.188,
+    // Issam, voice, 2026-12-24). Only meaningful for an Injury incident;
+    // disabled (with a plain label) for anything else so it's visible
+    // but inert rather than missing, same spirit as the Decide button.
+    if (can('edit') && tKeyName === 'register'){
+      var wfDisabled = disabledAttr;
+      var wfLabel = '➡ Advance Stage';
+      if (sel && data && data.rows){
+        var idIdxWf = colIdx(data.headers, cfg.idCol);
+        var selRowWf = data.rows.filter(function(r){ return idIdxWf>=0 && String(r[idIdxWf])===String(sel); })[0];
+        if (selRowWf){
+          var recWf = rowToObj_(data.headers, selRowWf, cfg.fields);
+          if (!recNeedsWorkflow_(recWf)){
+            wfDisabled = ' disabled';
+            wfLabel = '➡ Advance Stage (not an Injury)';
+          } else {
+            var stageWf = String(recWf['Workflow Stage']||'').trim() || 'Awaiting SUI Acknowledgment';
+            wfLabel = '➡ ' + stageWf;
+            if (stageWf === 'Completed') wfDisabled = ' disabled';
+          }
+        }
+      }
+      toolbarHtml += '<button class="inc-btn" id="inc-tb-wf-'+tKeyName+'"' + wfDisabled + ' onclick="INC.openWorkflowAdvance(\''+tKeyName+'\', INC.getSelected(\''+tKeyName+'\'))">' + wfLabel + '</button>';
     }
     // Decide — one click, one decision, per incident. Disabled once a
     // row already carries a Decision (CAPA Raised / Action Raised /
@@ -1470,6 +1560,158 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     });
   }
 
+  /* Rev.188 (Issam, voice, 2026-12-24) — "the process: nurse initiates
+     Part I, then it goes to the SUI for Part II, then the safety
+     officer reviews and approves" — modeled on PTW's own Status ladder
+     (computeWorkflowStatus/approveAreaManager/approveController there):
+     one explicit 'Workflow Stage' column drives it, moved forward only
+     by a deliberate click here, never inferred from which fields happen
+     to be filled in. HSE-FRM-20 itself (the paper form) names five
+     sign-off roles in order — Male Nurse, then SUI acknowledging Part I,
+     then SUI investigating Part II ("Investigated by"), then the
+     Departmental/Unit Manager ("Verified by"), then HSE Department
+     ("Reviewed by") — confirmed with Issam by voice to keep all five as
+     real steps, not collapse Unit Manager into "just knowledge".
+     Injury-only: a non-injury incident has no nurse/SUI/HSE involvement
+     on paper, so this ladder (and the toolbar button for it) only
+     applies when Injury? = Yes; everything else keeps the existing
+     plain OPEN/CLOSED Status + ⚖ Decide flow untouched. */
+  var WORKFLOW_STAGES_ = [
+    { key: 'suiAck', label: 'Awaiting SUI Acknowledgment',
+      advanceTo: 'Awaiting SUI Investigation', actionLabel: 'Acknowledge (SUI)',
+      note: 'Confirms the SUI has received and read the nurse\u2019s Part I notification.',
+      nameField: 'Acknowledged By SUI', dateField: 'Acknowledged By SUI Date', commentField: 'Acknowledged By SUI Comment' },
+    { key: 'suiInvestigate', label: 'Awaiting SUI Investigation',
+      advanceTo: 'Awaiting Manager Verification', actionLabel: 'Investigation Complete (SUI)',
+      note: 'Fill in Chronology, Unit/Line, PPE, Root Cause Factors, Final Assessment and Corrective Action in Edit first \u2014 this just records who finished the investigation and when.',
+      nameField: 'Investigated By', dateField: null, mobileField: 'Investigator Mobile',
+      // Rev.191 (Issam, voice, 2026-12-24) — "for each step, please
+      // send an email... I need to send emails," not just show the
+      // stage on the page. Captured here (by the SUI, who knows who
+      // manages the injured person's department) and emailed right
+      // after this advance succeeds — see notifyIncidentStage_.
+      captureEmailField: 'Unit Manager Email', emailRecipientLabel: 'Unit Manager', notifyStageKey: 'managerVerify' },
+    { key: 'managerVerify', label: 'Awaiting Manager Verification',
+      advanceTo: 'Awaiting HSE Review', actionLabel: 'Verify (Unit Manager)',
+      note: 'The Departmental/Unit Manager\u2019s sign-off on the investigation above.',
+      nameField: 'Verified By', dateField: 'Verified By Date', mobileField: 'Verified By Mobile',
+      captureEmailField: 'HSE Email', emailRecipientLabel: 'HSE Officer', notifyStageKey: 'hseReview' },
+    { key: 'hseReview', label: 'Awaiting HSE Review',
+      advanceTo: 'Completed', actionLabel: 'Review & Approve (HSE)',
+      note: 'The HSE Department\u2019s final review \u2014 completes the report.',
+      nameField: 'Reviewed By', dateField: 'Reviewed By Date', mobileField: 'Reviewed By Mobile' }
+      // No captureEmailField here — Completed is the end of the chain,
+      // nobody is waiting on the next step.
+  ];
+  function workflowStageInfo_(stageLabel){
+    return WORKFLOW_STAGES_.find(function(s){ return s.label === stageLabel; }) || null;
+  }
+  // Fire-and-forget, mirrors PTW's own notifyPtwStage_ — the sheet
+  // update has already succeeded by the time this is called, so a
+  // failed/slow email never blocks or rolls back the actual sign-off.
+  function notifyIncidentStage_(incidentId, stageKey, toEmail, toName, rec){
+    if (!toEmail) return;
+    var payload = {
+      incidentId: incidentId, stage: stageKey, toEmail: toEmail, toName: toName,
+      location: (rec && rec['Location']) || '', date: (rec && rec['Date']) || '',
+      injuredPerson: (rec && rec['Injured Person']) || '', natureOfInjury: (rec && rec['Nature of Injury']) || ''
+    };
+    fetch(SHEETS_URL + '?action=sendIncidentStageEmail', { method:'POST', body: JSON.stringify(payload) })
+      .catch(function(){ /* best-effort — the sheet update already succeeded regardless */ });
+  }
+  // Shared by the table's Workflow Stage column, the toolbar button
+  // enable/disable check, and the mobile shop-floor page (same field
+  // names, so a row created there slots into this ladder unchanged).
+  function recNeedsWorkflow_(rec){
+    return String(rec['Injury?']||'').trim().toLowerCase() === 'yes';
+  }
+  function openWorkflowAdvance(tKeyName, idVal){
+    if (idVal === null || idVal === undefined || idVal === '') return alert('Select a row first.');
+    var data = _cache[tKeyName];
+    var cfg = TABLES[tKeyName];
+    var idIdx = colIdx(data.headers, cfg.idCol);
+    var row = data.rows.find(function(r){ return String(r[idIdx]) === String(idVal); });
+    if (!row) return alert('Record not found — try reloading.');
+    var rec = rowToObj_(data.headers, row, cfg.fields);
+    if (!recNeedsWorkflow_(rec)) return alert('This incident isn\'t classified as an Injury, so the nurse/SUI/Manager/HSE sign-off chain doesn\'t apply to it.');
+    var currentStage = String(rec['Workflow Stage']||'').trim() || 'Awaiting SUI Acknowledgment';
+    var info = workflowStageInfo_(currentStage);
+    var root = document.getElementById('inc-modal-root');
+    var idEsc = String(idVal).replace(/</g,'&lt;');
+    var idJs = String(idVal).replace(/'/g,"\\'");
+    if (!info){
+      // Already Completed (or an unrecognized value) — nothing further to advance.
+      root.innerHTML = '<div class="inc-modal-bg" id="inc-wf-modal-bg"><div class="inc-modal">' +
+        '<h3>➡ Workflow — ' + idEsc + '</h3>' +
+        '<div class="req-text">' + (currentStage === 'Completed' ? 'This incident\u2019s sign-off chain is already complete.' : ('Current stage: ' + String(currentStage).replace(/</g,'&lt;'))) + '</div>' +
+        '<div class="inc-modal-actions"><button class="inc-btn inc-btn-cancel" id="inc-wf-cancel">Close</button></div>' +
+      '</div></div>';
+      document.getElementById('inc-wf-cancel').onclick = function(){ root.innerHTML = ''; };
+      document.getElementById('inc-wf-modal-bg').onclick = function(e){ if (e.target.id === 'inc-wf-modal-bg') root.innerHTML = ''; };
+      return;
+    }
+    var nameVal = String(rec[info.nameField]||'').trim();
+    var mobileVal = info.mobileField ? String(rec[info.mobileField]||'').trim() : '';
+    var commentVal = info.commentField ? String(rec[info.commentField]||'').trim() : '';
+    var emailVal = info.captureEmailField ? String(rec[info.captureEmailField]||'').trim() : '';
+    root.innerHTML = '<div class="inc-modal-bg" id="inc-wf-modal-bg"><div class="inc-modal">' +
+      '<h3>➡ ' + info.actionLabel + ' — ' + idEsc + '</h3>' +
+      '<div class="req-text">Current stage: <strong>' + currentStage.replace(/</g,'&lt;') + '</strong><br>' + info.note + '</div>' +
+      '<div class="inc-field"><label>Name</label><input type="text" id="inc-wf-name" value="' + nameVal.replace(/"/g,'&quot;') + '" placeholder="Who is signing off?"></div>' +
+      (info.mobileField ? '<div class="inc-field"><label>Mobile No.</label><input type="text" id="inc-wf-mobile" value="' + mobileVal.replace(/"/g,'&quot;') + '"></div>' : '') +
+      (info.commentField ? '<div class="inc-field"><label>Comment</label><input type="text" id="inc-wf-comment" value="' + commentVal.replace(/"/g,'&quot;') + '"></div>' : '') +
+      (info.captureEmailField ? '<div class="inc-field"><label>' + info.emailRecipientLabel + ' Email <span style="font-weight:400;opacity:.7">(sends them a notification)</span></label><input type="email" id="inc-wf-email" value="' + emailVal.replace(/"/g,'&quot;') + '" placeholder="name@sagco.com"></div>' : '') +
+      '<div class="inc-modal-actions">' +
+        '<button class="inc-btn inc-btn-cancel" id="inc-wf-cancel">Cancel</button>' +
+        '<button class="inc-btn inc-btn-add" id="inc-wf-confirm">Confirm</button>' +
+      '</div>' +
+    '</div></div>';
+    document.getElementById('inc-wf-cancel').onclick = function(){ root.innerHTML = ''; };
+    document.getElementById('inc-wf-modal-bg').onclick = function(e){ if (e.target.id === 'inc-wf-modal-bg') root.innerHTML = ''; };
+    document.getElementById('inc-wf-confirm').onclick = function(){
+      var nameEl = document.getElementById('inc-wf-name');
+      var name = nameEl ? nameEl.value.trim() : '';
+      if (!name){ alert('Enter a name before confirming.'); return; }
+      var patch = {};
+      patch[info.nameField] = name;
+      if (info.dateField) patch[info.dateField] = todayISO();
+      if (info.mobileField){
+        var mEl = document.getElementById('inc-wf-mobile');
+        patch[info.mobileField] = mEl ? mEl.value.trim() : '';
+      }
+      if (info.commentField){
+        var cEl = document.getElementById('inc-wf-comment');
+        patch[info.commentField] = cEl ? cEl.value.trim() : '';
+      }
+      var emailToSend = '';
+      if (info.captureEmailField){
+        var eEl = document.getElementById('inc-wf-email');
+        emailToSend = eEl ? eEl.value.trim() : '';
+        patch[info.captureEmailField] = emailToSend;
+      }
+      patch['Workflow Stage'] = info.advanceTo;
+      postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: idVal}, patch).then(function(res){
+        if (res && res.status === 'error'){ alert('Could not save — ' + (res.error || 'unknown error')); return; }
+        if (emailToSend){
+          notifyIncidentStage_(idVal, info.notifyStageKey, emailToSend, info.emailRecipientLabel, rec);
+        }
+        root.innerHTML = '';
+        // Rev.193 (Issam, voice, 2026-12-24) — "once HSE completes the
+        // chain, the register would prompt the Decide step, so the
+        // CAPA question doesn't get forgotten." Sign-off (this chain)
+        // and the CAPA/close decision (⚖ Decide) are two separate
+        // questions — see the comment on WORKFLOW_STAGES_ above — so
+        // this only OPENS the existing Decide panel for HSE to answer,
+        // it never answers it automatically. Only fires on the real
+        // final transition (HSE → Completed), not every advance.
+        var isFinalStage = (info.advanceTo === 'Completed');
+        reloadTabAndDashboard(tKeyName).then(function(){
+          if (isFinalStage) openDecisionModal(tKeyName, idVal);
+        });
+      }).catch(function(){ alert('Could not reach the server — check your connection.'); });
+    };
+  }
+
   /* Point (Issam, voice, 2026-12-22) — "it will be better if it follows
      the same concept and layout" as the Action form: grouped sections
      instead of one field after another. Scoped to the Incident
@@ -1737,12 +1979,16 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + row('Age', r['Age']);
     }
     part1 += '</div>';
-    // Body diagram: always rendered, not gated on Injury? — shows the
-    // marked parts when there are any, or "Not used" when there are
-    // none, so Part I's layout never drops a section the paper form has.
-    var bodyPartVal = String(r['Affected Body Part']||'').trim();
-    part1 += '<div class="inc-slip-bodymap">' + bodyDiagramStaticSvgHtml_(bodyPartVal)
-      + '<div class="lbl">Affected Body Part' + (bodyPartVal ? ': ' + esc(bodyPartVal) : ' — Not used') + '</div></div>';
+    // Rev.195 (Issam, voice, 2026-12-24) — "Part I... none of that fits
+    // a near miss or property damage" — the body diagram is purely an
+    // injury-location aid, so for a non-injury incident it's dropped
+    // entirely (not even an empty "Not used" placeholder) rather than
+    // printing an irrelevant section on every report.
+    if (isInjury){
+      var bodyPartVal = String(r['Affected Body Part']||'').trim();
+      part1 += '<div class="inc-slip-bodymap">' + bodyDiagramStaticSvgHtml_(bodyPartVal)
+        + '<div class="lbl">Affected Body Part' + (bodyPartVal ? ': ' + esc(bodyPartVal) : ' — Not used') + '</div></div>';
+    }
     if (isInjury){
       part1 += '<div class="inc-slip-sec" style="margin-top:10px">'
         + row('Male Nurse Name', r['Male Nurse Name'])
@@ -1760,7 +2006,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + row('Acknowledged By SUI Comment', r['Acknowledged By SUI Comment'])
         + '</div>';
     }
-    var page1 = '<div class="inc-slip-page">' + head() + part1 + '<div class="inc-slip-pageno">Page 1 of 2</div></div>';
+    var page1 = '<div class="inc-slip-page">' + head() + part1 + '</div>';
 
     var part2 = '<div class="inc-slip-part">Part II — Investigation</div><div class="inc-slip-sec">'
       + row('Chronology', r['Chronology'])
@@ -1779,16 +2025,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }
     part2 += row('Final Assessment', r['Final Assessment'])
       + row('Corrective Action', r['Corrective Action']);
-    if (isInjury){
-      part2 += row('Investigated By', r['Investigated By'])
-        + row('Investigator Mobile', r['Investigator Mobile'])
-        + row('Verified By', r['Verified By'])
-        + row('Verified By Date', r['Verified By Date'])
-        + row('Verified By Mobile', r['Verified By Mobile'])
-        + row('Reviewed By', r['Reviewed By'])
-        + row('Reviewed By Date', r['Reviewed By Date'])
-        + row('Reviewed By Mobile', r['Reviewed By Mobile']);
-    }
+    // Rev.195 (Issam, voice, 2026-12-24) — "the sign-offs would work
+    // for any incident type," confirmed: unlike the body diagram and
+    // nurse-specific fields above, these three generic investigation
+    // roles now print for every incident, not just an injury — see the
+    // matching change to injuryDetailFields above.
+    part2 += row('Investigated By', r['Investigated By'])
+      + row('Investigator Mobile', r['Investigator Mobile'])
+      + row('Verified By', r['Verified By'])
+      + row('Verified By Date', r['Verified By Date'])
+      + row('Verified By Mobile', r['Verified By Mobile'])
+      + row('Reviewed By', r['Reviewed By'])
+      + row('Reviewed By Date', r['Reviewed By Date'])
+      + row('Reviewed By Mobile', r['Reviewed By Mobile']);
     part2 += '</div>'
       + '<div class="inc-slip-part" style="margin-top:16px">SAGCO Risk Rating (beyond HSE-FRM-20)</div><div class="inc-slip-sec">'
       + row('Consequence', r['Consequence'])
@@ -1798,7 +2047,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + row('Total Cost', r['Total Cost'])
       + row('Status', r['Status'])
       + '</div>';
-    var page2 = '<div class="inc-slip-page">' + head() + part2 + '<div class="inc-slip-pageno">Page 2 of 2</div></div>';
+    var page2 = '<div class="inc-slip-page">' + head() + part2 + '</div>';
 
     return '<div class="inc-slip">' + page1 + page2 + '</div>';
   }
@@ -1819,6 +2068,60 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + buildIncSlipHtml_(r)
       + '</div></div>';
     document.getElementById('inc-slip-modal-bg').onclick = function(e){ if(e.target.id==='inc-slip-modal-bg') root.innerHTML=''; };
+    // Rev.186/187 (Issam, 2026-12-24) — see the @media print comment
+    // above for why this can't just be a CSS override: .inc-modal-bg's
+    // base 'position:fixed' has to be gone from the DOM, via a real
+    // inline style, before Chrome's print engine lays the page out, or
+    // page breaks on the slip's content don't work right — and
+    // .inc-modal's base 'max-height:86vh;overflow-y:auto' (a scroll
+    // box; print doesn't scroll) was silently clipping away everything
+    // past 86% of the viewport's height, which is why Part II was
+    // disappearing even after the position fix. Applied on
+    // 'beforeprint' and undone on 'afterprint' so the on-screen modal
+    // (Print/Close buttons, dark backdrop, scrollable body) looks
+    // untouched the rest of the time, including right up until Print
+    // is clicked.
+    var bgEl = document.getElementById('inc-slip-modal-bg');
+    var slipModalEl = bgEl.querySelector('.inc-modal-slip');
+    var darkWrapEl = document.querySelector('.inc-dark-wrap');
+    function onSlipBeforePrint(){
+      bgEl.style.position = 'static';
+      bgEl.style.display = 'block';
+      bgEl.style.background = '#fff';
+      bgEl.style.height = 'auto';
+      bgEl.style.margin = '0';
+      bgEl.style.padding = '0';
+      if (slipModalEl){
+        slipModalEl.style.position = 'static';
+        slipModalEl.style.width = '100%';
+        slipModalEl.style.maxWidth = '100%';
+        slipModalEl.style.margin = '0';
+        slipModalEl.style.padding = '0';
+        slipModalEl.style.boxShadow = 'none';
+        slipModalEl.style.background = '#fff';
+        // .inc-modal's base CSS (shared by every modal) is
+        // 'max-height:86vh;overflow-y:auto' — a scroll box. Print
+        // doesn't scroll: content past 86% of the viewport's height
+        // was silently clipped by that box, which is why Part II
+        // appeared to just vanish (not duplicate, not overflow) once
+        // the position/display fixes above stopped it from being lost
+        // to the fixed-position bug first. Needs overriding here too.
+        slipModalEl.style.maxHeight = 'none';
+        slipModalEl.style.overflowY = 'visible';
+      }
+      if (darkWrapEl){ darkWrapEl.style.height = '0'; darkWrapEl.style.overflow = 'visible'; }
+      root.style.height = '0'; root.style.overflow = 'visible';
+    }
+    function onSlipAfterPrint(){
+      bgEl.style.cssText = '';
+      if (slipModalEl) slipModalEl.style.cssText = '';
+      if (darkWrapEl) darkWrapEl.style.cssText = '';
+      root.style.cssText = '';
+      window.removeEventListener('beforeprint', onSlipBeforePrint);
+      window.removeEventListener('afterprint', onSlipAfterPrint);
+    }
+    window.addEventListener('beforeprint', onSlipBeforePrint);
+    window.addEventListener('afterprint', onSlipAfterPrint);
   }
   function sectionForField_(f){
     if (f === 'Incident ID' || f === 'Classification' || f === 'Description' || f === 'Chronology') return 'What happened';
@@ -1833,7 +2136,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         f === 'Reviewed By' || f === 'Reviewed By Date' || f === 'Reviewed By Mobile') return 'People involved';
     if (f === 'Consequence' || f === 'Likelihood' || f === 'RA Score' || f === 'RA Level') return 'Risk rating';
     if (f === 'Root Cause' || f === 'Root Cause Factors' || f === 'Direct Cause' || f === 'Final Assessment' || f === 'Remarks' ||
-        f === 'Corrective Action' || f === 'Total Cost' || f === 'Status') return 'Corrective action';
+        f === 'Corrective Action' || f === 'Total Cost' || f === 'Status' || f === 'Workflow Stage' ||
+        f === 'SUI Email' || f === 'Unit Manager Email' || f === 'HSE Email') return 'Corrective action';
     return 'Other';
   }
   /* Point (Issam, voice, 2026-12-22) — "where and when" and "what
@@ -2002,6 +2306,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           '<input type="text" data-field="'+f+'" value="'+vEsc+'" readonly style="background:#f0f0f0;color:#222;font-weight:600;cursor:not-allowed">' +
           '</div>';
       }
+      // Rev.188 (Issam, voice, 2026-12-24) — Workflow Stage is the
+      // nurse → SUI acknowledges → SUI investigates → Unit Manager
+      // verifies → HSE reviews chain (see WORKFLOW_STAGES_ below),
+      // same reasoning as Status just above: it only ever moves via
+      // the dedicated "➡ Advance Stage" action (openWorkflowAdvance),
+      // never typed here, so a mid-chain edit can't skip or re-run a
+      // sign-off by accident.
+      if (f === 'Workflow Stage'){
+        return '<div class="inc-field"><label>'+f+' <span style="font-weight:400;opacity:.7">(set by ➡ Advance Stage, not editable here)</span></label>' +
+          '<input type="text" data-field="'+f+'" value="'+(vEsc || 'Awaiting SUI Acknowledgment')+'" readonly style="background:#f0f0f0;color:#222;font-weight:600;cursor:not-allowed">' +
+          '</div>';
+      }
       // RA Level is derived from RA Score, not typed in directly - keep
       // it read-only in the form so it can never drift out of sync.
       if (f === 'RA Level'){
@@ -2145,6 +2461,30 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // by raScoreToLevel('') below.
     if (raScoreEl && raLevelEl && !(consequenceEl && consequenceEl.value) && !(likelihoodEl && likelihoodEl.value) && !raLevelEl.value){
       raLevelEl.value = raScoreToLevel(raScoreEl.value);
+    }
+
+    // Rev.193 (Issam, voice, 2026-12-24) — "whenever that is an injury,
+    // the severity even it should be high... I think now the severity
+    // is high" / "I'd tie the consequence to the Injury Type." A
+    // SUGGESTION only, never a forced override — it only fills
+    // Consequence when the field is still blank, so the SUI (who
+    // actually does the investigation and picks the real value) can
+    // always type a different number, and re-opening an already-scored
+    // incident never silently changes its score. HSE then confirms
+    // the final number at their own review step, same as before.
+    var injTypeEl = root.querySelector('[data-field="Injury Type"]');
+    var INJURY_TYPE_TO_CONSEQUENCE_ = {
+      'First Aid Case': 2, 'Medical Treatment Case': 3, 'Lost Time Injury': 4, 'Fatality': 5
+    };
+    if (injTypeEl && consequenceEl){
+      injTypeEl.addEventListener('change', function(){
+        if (consequenceEl.value) return; // never override an already-chosen score
+        var suggested = INJURY_TYPE_TO_CONSEQUENCE_[injTypeEl.value];
+        if (suggested){
+          consequenceEl.value = String(suggested);
+          recalcFromCxL();
+        }
+      });
     }
 
     // Staged photo files, picked but not yet uploaded. Take Photo and
@@ -2597,6 +2937,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     toggleCloseComment: toggleCloseComment,
     decideRaise: decideRaise,
     decideCloseNoEscalation: decideCloseNoEscalation,
+    openWorkflowAdvance: openWorkflowAdvance,
     deletePhoto: function(idVal, fileId){
       if (!can('delete')) return;
       if (!confirm('Remove this photo? It will stay in Google Drive but no longer show here.')) return;
@@ -2613,7 +2954,21 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       initial['Status'] = 'OPEN';
       showModal(tKeyName, 'Add ' + cfg.label, effectiveFields(tKeyName), initial, function(values, close){
         values[STATUS_COL] = 'Active';
+        // Rev.188 — a brand-new Injury incident starts the sign-off
+        // chain at "Awaiting SUI Acknowledgment" (the nurse's own Part I
+        // fields are filled in this same Add, same as always — the
+        // chain picks up from there). Never overwrites a value already
+        // set (e.g. typed by hand while backfilling an older record).
+        if (tKeyName === 'register' && recNeedsWorkflow_(values) && !String(values['Workflow Stage']||'').trim()){
+          values['Workflow Stage'] = 'Awaiting SUI Acknowledgment';
+        }
         postJSON('write', {tab: cfg.tabKey}, [values]).then(function(res){
+          // Rev.191 — the nurse's own report is what starts the chain,
+          // so the SUI is emailed the moment it's saved (if an SUI
+          // Email was given) rather than waiting for a separate step.
+          if (tKeyName === 'register' && values['Workflow Stage'] === 'Awaiting SUI Acknowledgment' && String(values['SUI Email']||'').trim()){
+            notifyIncidentStage_(values[cfg.idCol], 'suiAck', values['SUI Email'], 'SUI', values);
+          }
           close();
           reloadTabAndDashboard(tKeyName);
         }).catch(function(){
@@ -2649,6 +3004,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
             values['Decision Comment'] = 'Auto-recorded: incident closed without a CAPA/Action decision.';
             values['Decision By'] = currentUserName();
             values['Decision Date'] = todayISO();
+          }
+          // Rev.188 — if Injury? is switched to Yes during an edit (it
+          // started as No, or blank) and no stage is set yet, start the
+          // sign-off chain now rather than leaving Workflow Stage blank
+          // until the next unrelated save happens to trip this.
+          if (recNeedsWorkflow_(values) && !String(values['Workflow Stage']||'').trim() && !String(initial['Workflow Stage']||'').trim()){
+            values['Workflow Stage'] = 'Awaiting SUI Acknowledgment';
           }
         }
         postJSON('update', {tab: cfg.tabKey, idCol: cfg.idCol, id: idVal}, values).then(function(res){
