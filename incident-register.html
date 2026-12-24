@@ -162,10 +162,16 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 .inc-slip-actions button{flex:1;padding:11px;border-radius:8px;border:none;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer}
 .inc-slip-print-btn{background:var(--idw-bg3);color:var(--idw-text);border:1px solid var(--idw-border) !important}
 .inc-slip-close-btn{background:var(--idw-bg2);color:var(--idw-text-muted);border:1px solid var(--idw-border) !important}
+.inc-slip-page{background:#fff}
+.inc-slip-page + .inc-slip-page{margin-top:22px;padding-top:18px;border-top:2px dashed #ccc}
+.inc-slip-pageno{font-size:10px;color:#888;text-align:right;margin-top:10px}
 @media print{
   body *{visibility:hidden}
   .inc-slip, .inc-slip *{visibility:visible}
   .inc-slip{position:absolute;left:0;top:0;width:100%;border:none;margin:0;padding:0}
+  .inc-slip-page{page-break-after:always}
+  .inc-slip-page:last-child{page-break-after:auto}
+  .inc-slip-page + .inc-slip-page{margin-top:0;padding-top:0;border-top:none}
   .no-print{display:none !important}
 }
 .inc-dark-wrap .inc-field{margin-bottom:10px}
@@ -1581,9 +1587,21 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      Further Investigation Required, Investigated By/Mobile) — the same
      fields now collected in the form above, not invented here. */
   function buildIncSlipHtml_(r){
+    // Rev.175 (Issam, voice, 2026-12-24) — two actual printed pages, one
+    // per form part, each with its own letterhead (matching how the
+    // paper HSE-FRM-20 form is laid out: Part I on page 1, Part II on
+    // page 2), separated on screen by a dashed rule and on paper by a
+    // forced page break (.inc-slip-page{page-break-after:always} above).
+    // The body diagram now always prints, injury or not — "Not used"
+    // when the incident has no injury or no part was marked, so the
+    // form always shows all its sections rather than omitting one.
     var isInjury = String(r['Injury?']||'').trim().toLowerCase() === 'yes';
     var row = function(q, a, cls){
       return '<div class="inc-slip-row"><span class="q">'+esc(q)+'</span><span class="a'+(cls?' '+cls:'')+'">'+ (esc(a)||'—') +'</span></div>';
+    };
+    var head = function(){
+      return '<div class="inc-slip-head"><div><div class="co">SAUDI ARABIAN GLASS CO. (SAGCO)</div><div class="sub">Incident Notification</div></div>'
+        + '<div class="idbox"><b>'+esc(r['Incident ID']||'')+'</b>'+esc(r['Date']||'')+'</div></div>';
     };
     var part1 = '<div class="inc-slip-part">Part I — Notification</div><div class="inc-slip-sec">'
       + row('Incident ID', r['Incident ID'])
@@ -1608,9 +1626,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + row('LWD', r['LWD']);
     }
     part1 += '</div>';
-    if (isInjury){
-      part1 += '<div class="inc-slip-bodymap">' + bodyDiagramStaticSvgHtml_(r['Affected Body Part']) + '<div class="lbl">Affected Body Part' + (r['Affected Body Part'] ? ': ' + esc(r['Affected Body Part']) : ' — none marked') + '</div></div>';
-    }
+    // Body diagram: always rendered, not gated on Injury? — shows the
+    // marked parts when there are any, or "Not used" when there are
+    // none, so Part I's layout never drops a section the paper form has.
+    var bodyPartVal = isInjury ? (r['Affected Body Part']||'') : '';
+    part1 += '<div class="inc-slip-bodymap">' + bodyDiagramStaticSvgHtml_(bodyPartVal)
+      + '<div class="lbl">Affected Body Part' + (bodyPartVal ? ': ' + esc(bodyPartVal) : ' — Not used') + '</div></div>';
+    var page1 = '<div class="inc-slip-page">' + head() + part1 + '<div class="inc-slip-pageno">Page 1 of 2</div></div>';
+
     var part2 = '<div class="inc-slip-part">Part II — Investigation</div><div class="inc-slip-sec">'
       + row('Root Cause', r['Root Cause'])
       + row('Direct Cause', r['Direct Cause']);
@@ -1630,11 +1653,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + row('Total Cost', r['Total Cost'])
       + row('Status', r['Status'])
       + '</div>';
-    return '<div class="inc-slip">'
-      + '<div class="inc-slip-head"><div><div class="co">SAUDI ARABIAN GLASS CO. (SAGCO)</div><div class="sub">Incident Notification</div></div>'
-        + '<div class="idbox"><b>'+esc(r['Incident ID']||'')+'</b>'+esc(r['Date']||'')+'</div></div>'
-      + part1 + part2
-      + '</div>';
+    var page2 = '<div class="inc-slip-page">' + head() + part2 + '<div class="inc-slip-pageno">Page 2 of 2</div></div>';
+
+    return '<div class="inc-slip">' + page1 + page2 + '</div>';
   }
   function printSlip(tKeyName, idVal){
     if (idVal === null || idVal === undefined || idVal === '') return alert('Select a row first.');
@@ -1865,10 +1886,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // same as PTW — files picked here are only staged in the browser
     // until Save is clicked, at which point whatever Incident ID is in
     // the form at that moment is what they get filed under.
+    // Rev.176 (Issam, voice, 2026-12-24) — "Once when I returned back to
+    // edit, I didn't find the submitted photo." Nothing was actually
+    // lost: this box only ever staged NEW photos about to be uploaded on
+    // Save, and never showed what was already on file, so re-opening
+    // Edit always looked empty even with a photo already attached. When
+    // opts.existingPhotoId is set (Edit only — see openEdit below), add
+    // an "Already attached" grid above the staging row and load it with
+    // the same listFiles/thumbnail/delete code the standalone 📷 Photos
+    // button already uses, so Edit shows the real state instead of
+    // nothing.
     var photoFieldHtml = (tKeyName === 'register' && can('edit')) ?
       '<div class="inc-field">' +
         '<label>Photo Evidence <span style="font-weight:400;opacity:.7">(optional — attached when you Save)</span></label>' +
-        '<div class="inc-photo-pick-row">' +
+        (opts && opts.existingPhotoId ?
+          '<div style="font-size:10px;font-weight:600;color:var(--idw-text-muted);margin:2px 0 4px">Already attached:</div>' +
+          '<div id="inc-photo-grid" class="inc-photo-grid"></div>' : '') +
+        '<div class="inc-photo-pick-row" style="margin-top:' + (opts && opts.existingPhotoId ? '10px' : '0') + '">' +
           '<label class="inc-btn inc-photo-pick-btn" for="inc-modal-photo-camera">📸 Take Photo' +
             '<input type="file" id="inc-modal-photo-camera" accept="image/*" capture="environment" style="display:none">' +
           '</label>' +
@@ -1902,6 +1936,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (injuryToggleEl) injuryToggleEl.addEventListener('change', applyInjuryVisibility);
     applyInjuryVisibility();
     wireBodyDiagram_(root);
+
+    if (opts && opts.existingPhotoId) loadAndRenderPhotoGrid(opts.existingPhotoId);
 
     // RA Score is now calculated, not typed: Consequence x Likelihood
     // drives RA Score, which in turn drives RA Level - the full chain
@@ -2425,6 +2461,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var initial = {};
       data.headers.forEach(function(h,i){ initial[h] = row[i]; });
       showModal(tKeyName, 'Edit ' + cfg.label, effectiveFields(tKeyName), initial, function(values, close){
+        // (existingPhotoId passed via opts below — lets the modal show
+        // what's already attached, see photoFieldHtml/Rev.176 above)
         /* Point 1 — auto-backfill Decision when an incident is closed
            without ever going through the ⚖ Decide panel. The generic
            Edit modal lets Status be set straight to CLOSED, which used
@@ -2455,7 +2493,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           alert('Could not save — check your connection.');
           if (window._incReenableModalSave) window._incReenableModalSave();
         });
-      });
+      }, {existingPhotoId: idVal});
     },
     remove: function(tKeyName, idVal){
       var cfg = TABLES[tKeyName];
