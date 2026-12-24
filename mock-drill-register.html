@@ -156,6 +156,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   color:var(--mdw-gold-lt);border-radius:8px;cursor:pointer;padding:5px 12px;font-size:11px;font-weight:600}
 .md-dark-wrap .md-ca-addrow:hover{background:var(--mdw-bg3)}
 .md-dark-wrap .md-ca-addrow:disabled{opacity:.4;cursor:not-allowed}
+.md-dark-wrap .md-sig-pad{margin-top:6px}
+.md-dark-wrap .md-sig-canvas{display:block;width:100%;max-width:260px;height:80px;background:#fff;border:1px solid var(--mdw-border-gold);
+  border-radius:6px;touch-action:none;cursor:crosshair}
+.md-dark-wrap .md-sig-actions{display:flex;justify-content:space-between;align-items:center;margin-top:4px}
+.md-dark-wrap .md-sig-clear{background:transparent;border:1px solid var(--mdw-border);color:var(--mdw-text-muted);
+  border-radius:6px;cursor:pointer;padding:2px 10px;font-size:11px}
+.md-dark-wrap .md-sig-clear:hover{border-color:var(--mdw-red);color:var(--mdw-red)}
 .md-dark-wrap .md-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 .md-dark-wrap .md-modal-actions .md-btn-cancel{background:var(--mdw-bg3)}
 .md-dark-wrap .md-photo-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;
@@ -249,7 +256,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
                'Alarm Sounded','Assembled at Point','Ambulance/Medical Called',
                'Finish Time','Total Time Elapsed','Previous Total Time','Production Lines Affected',
                'Deficiency Observed','Corrective Actions','Remarks',
-               'Observer(s)','HSE In Charge','Status'],
+               // Point (Issam, voice, 2026-12-24) — "is it possible for
+               // the observer and for the HSE in charge to make a
+               // manual signature?" Two new columns hold a drawn
+               // signature (a small PNG image, as base64 text) — see
+               // SIGNATURE_FIELDS/renderSignaturePad() below. These two
+               // need their own headers added to the mock_drill sheet
+               // ("Observer Signature", "HSE In Charge Signature") —
+               // same as the shoe-SKU minimum/order columns earlier in
+               // this project — or the signature just won't be saved
+               // (everything else on the form is unaffected either way).
+               'Observer(s)','Observer Signature','HSE In Charge','HSE In Charge Signature','Status'],
       selectFields: {
         'Emergency Situation': SCENARIOS,
         'Alarm Sounded': YESNO, 'Assembled at Point': YESNO, 'Ambulance/Medical Called': YESNO,
@@ -503,7 +520,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var shownSet = {};
     colNames.forEach(function(n){ shownSet[n] = true; });
     // All other fields on the form, in form order, for the expanded panel.
-    var detailFields = (cfg.fields||[]).filter(function(f){ return !shownSet[f] && f !== STATUS_COL; });
+    // Signature fields hold a base64 PNG, not readable text — they
+    // print on the report (see pfSignBlock) but have no place in this
+    // plain-text detail view.
+    var detailFields = (cfg.fields||[]).filter(function(f){
+      return !shownSet[f] && f !== STATUS_COL && f !== 'Observer Signature' && f !== 'HSE In Charge Signature';
+    });
 
     var html = '<div class="tbl-wrap"><table class="tbl-stripe">';
     html += '<thead><tr><th style="width:40px"></th>'; colNames.forEach(function(h){ html += '<th>'+h+'</th>'; }); html += '</tr></thead><tbody>';
@@ -666,12 +688,31 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   // the old textarea silently had already (parseActionLines only ever
   // read the first 4 lines).
   var MD_CA_MAX_ROWS = 4;
+  // Point (Issam, voice, 2026-12-24) — "is it possible to have the
+  // ability to select from a calendar on the date column." The date
+  // cell is now a real date picker instead of free text. A date typed
+  // the old way ("30 January") can't be shown inside a date picker, so
+  // rather than silently blank it out, it's kept visible as a small
+  // note next to the (now empty) picker — re-pick it once and the note
+  // goes away on its own.
+  function toDateInputValue(s){
+    s = String(s||'').trim();
+    if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    var d = new Date(s);
+    if (isNaN(d.getTime())) return '';
+    var mm = String(d.getMonth()+1).padStart(2,'0');
+    var dd = String(d.getDate()).padStart(2,'0');
+    return d.getFullYear() + '-' + mm + '-' + dd;
+  }
   function caRowHtml(r, i){
     var canRemove = i > 0;
+    var dateVal = toDateInputValue(r.date);
+    var legacyNote = (r.date && !dateVal) ? '<span class="md-hint" style="display:block">was: '+String(r.date).replace(/</g,'&lt;')+'</span>' : '';
     return '<div class="md-ca-row" data-idx="'+i+'">' +
       '<input type="text" placeholder="Recommendation" data-ca="rec" value="'+String(r.rec||'').replace(/"/g,'&quot;')+'" oninput="MD._caSync()">' +
       '<input type="text" placeholder="Responsibility" data-ca="resp" value="'+String(r.resp||'').replace(/"/g,'&quot;')+'" oninput="MD._caSync()">' +
-      '<input type="text" placeholder="Date" data-ca="date" value="'+String(r.date||'').replace(/"/g,'&quot;')+'" oninput="MD._caSync()">' +
+      '<div><input type="date" data-ca="date" value="'+dateVal+'" onchange="MD._caSync()">'+legacyNote+'</div>' +
       (canRemove ? '<button type="button" class="md-ca-removerow" title="Remove row" onclick="MD._caRemoveRow(this)">✕</button>' : '<span></span>') +
     '</div>';
   }
@@ -706,6 +747,65 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       '<input type="hidden" id="'+fieldHiddenId(f)+'" data-field="'+f+'" value="'+String(v||'').replace(/"/g,'&quot;')+'">' +
       '<span class="nb nb-amb" id="md-status-badge" style="font-size:12px">'+(v||'Ready to Close')+'</span>' +
       '<span class="md-hint">Set automatically from Corrective Actions and the Save button used.</span></div>';
+  }
+
+  // Point (Issam, voice, 2026-12-24) — "is it possible for the observer
+  // and for the HSE in charge to make a manual signature?" Each signer
+  // gets a small canvas to draw on with mouse or finger, a Clear
+  // button, and a hidden field holding what was drawn as a PNG
+  // (base64 data URL) — the same kind of plain embedded-image value
+  // used nowhere else on this form, so it needs its own two new sheet
+  // columns (see cfg.fields comment above). Wiring (actual drawing)
+  // happens in wireSignaturePads() once the canvas exists in the DOM.
+  var SIGNATURE_FIELDS = { 'Observer(s)': 'Observer Signature', 'HSE In Charge': 'HSE In Charge Signature' };
+  function signatureCanvasId(sigField){ return 'md-sig-canvas-' + sigField.replace(/[^a-zA-Z0-9]/g,'_'); }
+  function renderSignaturePadHtml(sigField, dataUrl){
+    var cId = signatureCanvasId(sigField);
+    return '<div class="md-sig-pad">' +
+      '<input type="hidden" id="'+fieldHiddenId(sigField)+'" data-field="'+sigField+'" value="'+String(dataUrl||'').replace(/"/g,'&quot;')+'">' +
+      '<canvas id="'+cId+'" class="md-sig-canvas" data-sigfield="'+sigField+'" width="260" height="80"></canvas>' +
+      '<div class="md-sig-actions">' +
+        '<span class="md-hint">Draw signature above</span>' +
+        '<button type="button" class="md-sig-clear" onclick="MD._sigClear(\''+cId+'\',\''+sigField+'\')">Clear</button>' +
+      '</div></div>';
+  }
+
+  // Draws freehand with mouse, pen or finger (Pointer Events cover all
+  // three) into the canvas, and keeps the hidden data-field in sync as
+  // a PNG data URL after every stroke — so the normal [data-field]
+  // save-sweep picks it up with no special casing in doSave().
+  function wireSignaturePads(root){
+    root.querySelectorAll('.md-sig-canvas').forEach(function(canvas){
+      var sigField = canvas.getAttribute('data-sigfield');
+      var hidden = document.getElementById(fieldHiddenId(sigField));
+      var ctx = canvas.getContext('2d');
+      ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#1a1a1a';
+      if (hidden && hidden.value){
+        var img = new Image();
+        img.onload = function(){ ctx.drawImage(img, 0, 0, canvas.width, canvas.height); };
+        img.src = hidden.value;
+      }
+      var drawing = false, lastX = 0, lastY = 0;
+      function pos(e){
+        var r = canvas.getBoundingClientRect();
+        return { x: (e.clientX - r.left) * (canvas.width / r.width), y: (e.clientY - r.top) * (canvas.height / r.height) };
+      }
+      function commit(){ if (hidden) hidden.value = canvas.toDataURL('image/png'); }
+      canvas.addEventListener('pointerdown', function(e){
+        drawing = true;
+        var p = pos(e); lastX = p.x; lastY = p.y;
+        canvas.setPointerCapture(e.pointerId);
+      });
+      canvas.addEventListener('pointermove', function(e){
+        if (!drawing) return;
+        var p = pos(e);
+        ctx.beginPath(); ctx.moveTo(lastX, lastY); ctx.lineTo(p.x, p.y); ctx.stroke();
+        lastX = p.x; lastY = p.y;
+      });
+      ['pointerup','pointerleave','pointercancel'].forEach(function(ev){
+        canvas.addEventListener(ev, function(){ if (drawing){ drawing = false; commit(); } });
+      });
+    });
   }
 
   function showModal(tKeyName, title, fields, initialValues, onSubmit, photoIdVal){
@@ -765,17 +865,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       });
     }
     function renderRoleField(f, v){
+      var sigField = SIGNATURE_FIELDS[f];
+      var sigHtml = sigField ? renderSignaturePadHtml(sigField, initialValues && initialValues[sigField]) : '';
       var matches = usersMatchingTitle(ROLE_FIELD_TITLES[f]);
       if (!matches.length){
         return '<div class="md-field"><label>'+f+'</label><input type="text" data-field="'+f+'" value="'+String(v).replace(/"/g,'&quot;')+'">' +
-          '<span class="md-hint">No one with that title in User Management yet — add them there for a dropdown here.</span></div>';
+          '<span class="md-hint">No one with that title in User Management yet — add them there for a dropdown here.</span>' + sigHtml + '</div>';
       }
       var names = matches.map(function(u){ return u.name; });
       var sel = v && names.indexOf(v) > -1 ? v : (names.length === 1 ? names[0] : '');
       var optsHtml = '<option value=""></option>' + names.map(function(n){
         return '<option value="'+n.replace(/"/g,'&quot;')+'"'+(n===sel?' selected':'')+'>'+n+'</option>';
       }).join('');
-      return '<div class="md-field"><label>'+f+'</label><select data-field="'+f+'">'+optsHtml+'</select></div>';
+      return '<div class="md-field"><label>'+f+'</label><select data-field="'+f+'">'+optsHtml+'</select>' + sigHtml + '</div>';
     }
     function renderField(f, fi){
       var v = (initialValues && initialValues[f] !== undefined) ? initialValues[f] : '';
@@ -879,6 +981,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     document.getElementById('md-modal-bg').onclick = function(e){ if(e.target.id==='md-modal-bg') root.innerHTML=''; };
 
     if (photoIdVal) wirePhotoManager(photoIdVal, can('edit'));
+    wireSignaturePads(root);
 
     // Reconcile the Status badge/hidden field with whatever Corrective
     // Actions rows actually loaded (and gate Save & Close) now that
@@ -1135,10 +1238,16 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     return '<div class="pf-yn-row"><span class="pf-label">'+pfEsc(label)+'</span>' + pfCb('Yes', v==='yes') + pfCb('No', v==='no') + '</div>';
   }
   function pfField(label, value){ return '<div class="pf-field"><span class="pf-label">'+pfEsc(label)+'</span><span class="pf-value">'+pfEsc(value||'')+'</span></div>'; }
-  function pfSignBlock(role, name){
+  // Point (Issam, voice, 2026-12-24) — the drawn signature (if any)
+  // prints as an actual image instead of a blank underline; a signer
+  // who hasn't drawn one yet still gets the line, same as before.
+  function pfSignBlock(role, name, sigDataUrl){
+    var signLine = sigDataUrl
+      ? '<div class="pf-sign-line">Sign: <img src="'+sigDataUrl+'" style="height:34px;vertical-align:middle;border-bottom:1px solid #333"></div>'
+      : '<div class="pf-sign-line">Sign: ______________________</div>';
     return '<div class="pf-sign-block"><div class="pf-sign-role">'+pfEsc(role)+'</div>' +
       '<div class="pf-sign-line">Name: <span class="pf-value-inline">'+pfEsc(name||'')+'</span></div>' +
-      '<div class="pf-sign-line">Sign: ______________________</div></div>';
+      signLine + '</div>';
   }
   // Parses "Recommendation | Responsibility | Date" lines into the
   // 4-row numbered table the real form uses; blank rows print empty
@@ -1313,8 +1422,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       + '<div class="pf-section"><div class="pf-field"><span class="pf-label">Remarks:</span><span class="pf-value">'+pfEsc(rec['Remarks'])+'</span></div></div>'
 
       + '<div class="pf-section"><div class="pf-sign-grid">'
-        + pfSignBlock('Observer(s)', rec['Observer(s)'])
-        + pfSignBlock('HSE In Charge', rec['HSE In Charge'])
+        + pfSignBlock('Observer(s)', rec['Observer(s)'], rec['Observer Signature'])
+        + pfSignBlock('HSE In Charge', rec['HSE In Charge'], rec['HSE In Charge Signature'])
       + '</div></div>'
 
       // Rev.3 (Issam, voice, 2026-11-11) — the printed report used to
@@ -1426,6 +1535,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       badge.className = 'nb ' + (computed === 'Closed' ? 'nb-grn' : (computed === 'Ready to Close' ? 'nb-blu' : 'nb-amb'));
       var closeBtn = document.getElementById('md-modal-saveclose');
       if (closeBtn) closeBtn.disabled = (computed !== 'Ready to Close');
+    },
+    _sigClear: function(canvasId, sigField){
+      var canvas = document.getElementById(canvasId);
+      if (canvas) canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+      var hidden = document.getElementById(fieldHiddenId(sigField));
+      if (hidden) hidden.value = '';
     },
     toggle: function(tKeyName){
       var containerId = TABLES[tKeyName].containerId;
