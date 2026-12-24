@@ -151,6 +151,17 @@
   .im-severity-box.im-sev-medium{background:rgba(232,179,57,.18); color:var(--im-amb); border-color:rgba(232,179,57,.35)}
   .im-severity-box.im-sev-high{background:rgba(240,104,92,.18); color:var(--im-red); border-color:rgba(240,104,92,.35)}
   .im-severity-box.im-sev-critical{background:rgba(240,104,92,.3); color:#fff; border-color:#B71C1C}
+  /* Rev.198 (Issam, voice, 2026-12-24) — "add the signature pad... to
+     confirm if the concerned person is the person that is accepting" —
+     every stage sheet's typed Name field now has a draw-with-finger
+     signature pad beside it (optional, but strongly encouraged), same
+     recipe as the Severity box above: plain, read-only-looking widget
+     that lives next to the field it backs up. */
+  .im-sig-wrap{background:#fff; border:1px solid var(--im-border); border-radius:8px; overflow:hidden}
+  .im-sig-canvas{display:block; width:100%; height:120px; touch-action:none; cursor:crosshair}
+  .im-sig-clear{margin-top:6px; padding:7px 14px; border-radius:7px; border:1px solid var(--im-border) !important;
+    background:var(--im-bg3); color:var(--im-text-muted); font-size:11.5px; font-weight:600; font-family:inherit; cursor:pointer}
+  .im-sig-hint{font-size:10.5px; color:var(--im-text-dim); margin-top:5px}
 </style>
 </head>
 <body>
@@ -367,6 +378,68 @@
     if (n <= 11) return 'Medium';
     if (n <= 19) return 'High';
     return 'Critical';
+  }
+  // ---------- Signature pad (Rev.198) ----------
+  // A plain canvas the person draws on with a finger or mouse, used next
+  // to the typed Name field on every stage sheet so the sign-off can
+  // carry an actual signature, not just a typed name. Uploaded only on
+  // Confirm (via the same generic uploadFilePicker action the Vehicle
+  // Handover/Visitor Induction photo flows already use), as a PNG, and
+  // only if something was actually drawn — optional, never blocks saving.
+  function signaturePadHtml_(){
+    return '<div class="im-field"><label>Signature <span style="font-weight:400;opacity:.7">(optional \u2014 draw with finger or mouse)</span></label>' +
+      '<div class="im-sig-wrap"><canvas id="im-sheet-sig" class="im-sig-canvas" width="300" height="120"></canvas></div>' +
+      '<button type="button" class="im-sig-clear" id="im-sheet-sig-clear">Clear Signature</button>' +
+      '<div class="im-sig-hint">Confirms the person above is the one accepting/signing this step.</div></div>';
+  }
+  function wireSignaturePad_(){
+    var canvas = document.getElementById('im-sheet-sig');
+    if (!canvas) return;
+    var ctx = canvas.getContext('2d');
+    ctx.strokeStyle = '#15223f'; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    canvas.dataset.drawn = '0';
+    var drawing = false, lastX = 0, lastY = 0;
+    function posFromEvent(e){
+      var rect = canvas.getBoundingClientRect();
+      var cx = e.touches ? e.touches[0].clientX : e.clientX;
+      var cy = e.touches ? e.touches[0].clientY : e.clientY;
+      return { x: (cx - rect.left) * (canvas.width / rect.width), y: (cy - rect.top) * (canvas.height / rect.height) };
+    }
+    function start(e){ e.preventDefault(); drawing = true; var p = posFromEvent(e); lastX = p.x; lastY = p.y; }
+    function move(e){
+      if (!drawing) return;
+      e.preventDefault();
+      var p = posFromEvent(e);
+      ctx.beginPath(); ctx.moveTo(lastX, lastY); ctx.lineTo(p.x, p.y); ctx.stroke();
+      lastX = p.x; lastY = p.y;
+      canvas.dataset.drawn = '1';
+    }
+    function end(){ drawing = false; }
+    canvas.addEventListener('mousedown', start);
+    canvas.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', end);
+    canvas.addEventListener('touchstart', start, {passive:false});
+    canvas.addEventListener('touchmove', move, {passive:false});
+    canvas.addEventListener('touchend', end);
+    var clearBtn = document.getElementById('im-sheet-sig-clear');
+    if (clearBtn) clearBtn.onclick = function(){ ctx.clearRect(0,0,canvas.width,canvas.height); canvas.dataset.drawn = '0'; };
+  }
+  // Resolves '' (no upload, nothing drawn) rather than rejecting, so a
+  // failed or skipped signature never blocks the sign-off itself.
+  function uploadSignaturePng_(idVal, fieldLabel){
+    var canvas = document.getElementById('im-sheet-sig');
+    if (!canvas || canvas.dataset.drawn !== '1') return Promise.resolve('');
+    var dataUrl = canvas.toDataURL('image/png');
+    var commaIdx = dataUrl.indexOf(',');
+    var base64 = commaIdx >= 0 ? dataUrl.substring(commaIdx + 1) : dataUrl;
+    var docId = 'SIG-' + idVal + '-' + String(fieldLabel).replace(/[^a-zA-Z0-9]/g,'') + '-' + Date.now();
+    return fetch(SHEETS_URL, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'uploadFilePicker', docId: docId, fileName: docId + '.png', mimeType: 'image/png', b64: base64, username: _me })
+    }).then(function(r){ return r.json(); }).then(function(res){
+      if (!res || res.ok === false) return '';
+      return res.webViewLink || res.previewLink || '';
+    }).catch(function(){ return ''; });
   }
   function clSelectHtml_(field, id, curVal){
     var curNum = parseFloat(curVal);
@@ -789,6 +862,7 @@
         '<div class="im-severity-box" id="im-sheet-severity">\u2014 Pick Consequence and Likelihood</div></div>';
     }
     html += field_('Name', 'text', rec[info.nameField]||'', 'Who is signing off?').replace('im-f-Name','im-sheet-name');
+    html += signaturePadHtml_();
     if (info.mobileField){
       html += field_('Mobile No.', 'tel', rec[info.mobileField]||'').replace('im-f-MobileNo','im-sheet-mobile');
     }
@@ -806,6 +880,7 @@
     modalRoot.innerHTML = html;
     document.getElementById('im-sheet-cancel').onclick = function(){ modalRoot.innerHTML=''; };
     modalRoot.firstChild.onclick = function(e){ if (e.target.id==='im-sheet-bg') modalRoot.innerHTML=''; };
+    wireSignaturePad_();
     // Rev.193 — suggest, never force: only fills Consequence when the
     // SUI hasn't already set one (e.g. re-opening this sheet after a
     // partial save), from the Injury Type the nurse picked at the scene.
@@ -881,7 +956,10 @@
       }
       var btn = document.getElementById('im-sheet-confirm');
       btn.disabled = true; btn.textContent = 'Saving\u2026';
-      postJSON('update', {tab: REG_TAB, idCol: REG_ID, id: idVal}, patch).then(function(res){
+      uploadSignaturePng_(idVal, info.nameField).then(function(sigLink){
+        if (sigLink) patch[info.nameField + ' Signature'] = sigLink;
+        return postJSON('update', {tab: REG_TAB, idCol: REG_ID, id: idVal}, patch);
+      }).then(function(res){
         if (res && res.status === 'error'){
           errEl.textContent = 'Could not save \u2014 ' + (res.error || 'unknown error');
           errEl.style.display = 'block';
