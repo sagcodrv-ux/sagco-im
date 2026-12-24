@@ -2727,15 +2727,20 @@
   /* Rev.13 (Issam, 2026-10-15) — mirrors notifyContractorComplianceActionCompleted()
      exactly, for the OH Surveillance Log: once this ACT-lane record
      reaches Closed, the one round that escalated it has its own
-     Status overwritten to 'Closed' too — a terminal, non-computed
-     value distinct from the Planned/Overdue/Completed states
-     evaluateRound() would otherwise derive on the page itself. */
+     Status used to be overwritten to 'Closed' here, replacing whatever
+     Planned/Overdue/Completed/"Completed – next due passed" state
+     evaluateRound() had worked out for the round itself. Rev.170
+     (Issam, voice, 2026-12-24): closing the Action should not touch
+     the round's status at all — the round's own computed status is
+     the real record of whether the surveillance was done, and the
+     Action Reference (written once, on first save, by
+     notifySourceOhSurveillance() above) is enough of a record that a
+     follow-up was raised. So this function is now deliberately a
+     no-op; it is left in place (and its call sites untouched) only so
+     a future change has one place to make it, rather than hunting
+     down every call site again. */
   function notifyOhSurveillanceActionCompleted() {
-    if (!state.sourceOhSurveillanceId || state.lane !== 'ACT' || state.status !== 'Closed') return;
-    fetch(SHEETS_URL + '?action=update&tab=oh_surveillance&idCol=' + encodeURIComponent('Round ID') + '&id=' + encodeURIComponent(state.sourceOhSurveillanceId), {
-      method: 'POST',
-      body: JSON.stringify({ 'Status': 'Closed' }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+    return;
   }
 
   /* Rev.14 (Issam, 2026-10-17) — mirrors notifyOhSurveillanceActionCompleted()
