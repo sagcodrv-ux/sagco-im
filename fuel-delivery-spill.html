@@ -152,7 +152,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
 
 <div class="req-text">HSE-FRM-XX (proposed) Fuel Delivery (Diesel/HFO) Spill Prevention Checklist · OC-02 Environment &amp; Energy, Chemical Storage &amp; Spills programme (Sh.46, companion to <code>L4-ENV-PR-05-CL-01</code>, proposed code <code>L4-ENV-PR-05-CL-02</code>). Cross-references OC-01 Safety &amp; Emergency Controls for the fire/ignition items in the pre-delivery checks.</div>
 
-<div class="flag-text">⚠ <strong>New page, this session — sheet tab not yet created:</strong> this page reads/writes Google Sheet tab <code>fuel_delivery_spill</code> → <code>Fuel Delivery Spill Prevention</code>, which does not exist in the live spreadsheet yet. Create the tab (header row matching the fields below, including all 19 individual check-item columns <code>Pre-1…Pre-10</code>, <code>During-1…During-4</code>, <code>Post-1…Post-5</code>, plus <code>Pre Completed At</code>, <code>During Completed At</code>, <code>Post Completed At</code>) and redeploy the Apps Script (Rev.24) before this page will load or save real data. Access is limited to the Environment Department, Managers, the CEO, and Superadmin — same rule as the rest of OC-02; confirm the real department field name used in your user records. The checklist is split into three tabs — Pre-Delivery, During-Delivery, Post-Delivery — matching when those checks actually happen. Each tab is answered and marked complete on its own (stamping the time it was done), so a delivery can sit "In Progress" between stages instead of forcing all 19 items to be filled in at once. A stage shows <strong>Fail</strong> if any item is No, <strong>Incomplete</strong> if any item is left blank, and <strong>Pass</strong> only once every item is answered Yes or N/A.</div>
+<div class="flag-text">⚠ <strong>New page, this session — sheet tab not yet created:</strong> this page reads/writes Google Sheet tab <code>fuel_delivery_spill</code> → <code>Fuel Delivery Spill Prevention</code>, which does not exist in the live spreadsheet yet. Create the tab (header row matching the fields below, including all 19 individual check-item columns <code>Pre-1…Pre-10</code>, <code>During-1…During-4</code>, <code>Post-1…Post-5</code>, plus <code>Pre Completed At</code>, <code>During Completed At</code>, <code>Post Completed At</code>, and (Rev., Issam, voice, 2026-12-24 — Safety Dept. memo) <code>Unloading Start Time</code>, <code>Unloading End Time</code>) and redeploy the Apps Script (Rev.24) before this page will load or save real data. If this tab already exists in your sheet from an earlier build, just add the two new <code>Unloading Start Time</code> / <code>Unloading End Time</code> header columns to row 3. Access is limited to the Environment Department, Managers, the CEO, and Superadmin — same rule as the rest of OC-02; confirm the real department field name used in your user records. The checklist is split into three tabs — Pre-Delivery, During-Delivery, Post-Delivery — matching when those checks actually happen. Each tab is answered and marked complete on its own (stamping the time it was done), so a delivery can sit "In Progress" between stages instead of forcing all 19 items to be filled in at once. A stage shows <strong>Fail</strong> if any item is No, <strong>Incomplete</strong> if any item is left blank, and <strong>Pass</strong> only once every item is answered Yes or N/A.</div>
 
 <div class="sec-banner">FUEL DELIVERIES — QUICK STATUS</div>
 <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">
@@ -463,6 +463,13 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
       + '<div class="fdw-modal-bd">'
       + '<div class="sub-hd" style="border-top:none;padding-top:0">Delivery Details</div>'
       + '<div class="fdw-field"><label>Date</label><input type="date" id="fdw-f-date" value="' + fEsc(r['Date']||'') + '"></div>'
+      // Rev (Issam, voice, 2026-12-24) — Safety Dept. memo: "تسجيل وقت
+      // بداية ونهاية التفريغ" (record start/end time of the unloading
+      // itself). Distinct from the existing Pre/During/Post "Completed
+      // At" stamps below, which mark when each checklist stage was
+      // answered, not when fuel actually started/stopped flowing.
+      + '<div class="fdw-field"><label>Unloading Start Time</label><input type="time" id="fdw-f-starttime" value="' + fEsc(r['Unloading Start Time']||'') + '"></div>'
+      + '<div class="fdw-field"><label>Unloading End Time</label><input type="time" id="fdw-f-endtime" value="' + fEsc(r['Unloading End Time']||'') + '"></div>'
       + '<div class="fdw-field"><label>Fuel Type</label><select id="fdw-f-fuel">' + fopts + '</select></div>'
       + '<div class="fdw-field"><label>Tanker / Vehicle No.</label><input type="text" id="fdw-f-tanker" value="' + fEsc(r['Tanker/Vehicle No.']||'') + '"></div>'
       + '<div class="fdw-field"><label>Supplier</label><input type="text" id="fdw-f-supplier" value="' + fEsc(r['Supplier']||'') + '"></div>'
@@ -499,6 +506,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
   function save(existingId){
     var rec = {
       'Date': document.getElementById('fdw-f-date').value,
+      'Unloading Start Time': document.getElementById('fdw-f-starttime').value,
+      'Unloading End Time': document.getElementById('fdw-f-endtime').value,
       'Fuel Type': document.getElementById('fdw-f-fuel').value,
       'Tanker/Vehicle No.': document.getElementById('fdw-f-tanker').value,
       'Supplier': document.getElementById('fdw-f-supplier').value,
@@ -718,14 +727,35 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
 
 <script>
 (function(){
+  function allowed(s){
+    if(!s) return false;
+    /* Rev.170 (Issam, voice, 2026-12-07) — same role-based fix as
+       operations-hub.html/safety-hub.html (Rev.167/168) and the Rev.169
+       rollout: the title/department-only gate below never checked the
+       account's actual role, so a genuine editor/admin whose Job Title or
+       Department text didn't happen to match could be wrongly blocked.
+       See operations-hub.html for the full rationale. */
+    if(IMS_AUTH.roleAtLeast(s.role, 'editor')) return true;
+    if(s.role==='superadmin') return true;
+    var u = (typeof IMS_AUTH!=='undefined' && IMS_AUTH.getUserById) ? IMS_AUTH.getUserById(s.userId) : null;
+    var title = (u && u.title) || '';
+    var dept  = (u && u.department) || '';
+    if(/manager|head/i.test(title)) return true;
+    /* Same best-guess access rule as the rest of OC-02 (oc02-scopes.html,
+       safety-hub.html) — confirm the real department field name used in
+       your user records and adjust if it differs. */
+    if(/^(env|environment)$/i.test(dept)) return true;
+    if(s.username==='ceo') return true;
+    return false;
+  }
   function blockPage(){
     document.body.innerHTML = '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0D1B35;color:#fff;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',system-ui,sans-serif;text-align:center;padding:40px">'
       +'<div><div style="font-size:15px;font-weight:600;margin-bottom:8px;color:#E06060">Access Restricted</div>'
-      +'<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:360px;margin:0 auto 18px;line-height:1.6">This page requires a logged-in SAGCO IMS Portal account.</div>'
+      +'<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:360px;margin:0 auto 18px;line-height:1.6">The Fuel Delivery Spill Prevention register is limited to the Environment Department, Managers, the CEO, and Superadmin accounts.</div>'
       +'<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div></div>';
   }
   if (typeof IMS_AUTH === 'undefined') { blockPage(); return; }
-  IMS_AUTH.init({ onReady: function(session){ if(!session || !IMS_AUTH.can('view')) blockPage(); } });
+  IMS_AUTH.init({ onReady: function(session){ if(!allowed(session)) blockPage(); } });
 })();
 </script>
 </div>
