@@ -113,6 +113,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 .ctw-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
 .ctw-note{font-size:10.5px;color:var(--ctw-amb);background:rgba(232,179,57,.1);border-left:3px solid var(--ctw-amb);
   padding:8px 10px;border-radius:6px;margin-bottom:12px;line-height:1.5}
+/* Rev.171 (Issam, voice, 2026-12-24) — attachments grid, same shape as
+   mock-drill-register.html's .md-photo-grid, renamed to this page's
+   ctw- prefix. A non-image file (contract PDF, insurance certificate)
+   shows as a plain document tile rather than forcing an <img> onto a
+   mime type Drive can't thumbnail reliably. */
+.ctw-attach-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.ctw-attach-item{position:relative;border:1px solid var(--ctw-border);border-radius:8px;overflow:hidden;background:var(--ctw-bg3)}
+.ctw-attach-item img{width:100%;height:90px;object-fit:cover;display:block}
+.ctw-attach-item .ctw-attach-doc{height:90px;display:flex;align-items:center;justify-content:center;font-size:28px;color:var(--ctw-text-dim)}
+.ctw-attach-meta{font-size:9.5px;color:var(--ctw-text-dim);padding:3px 6px;word-break:break-word}
+.ctw-attach-del{position:absolute;top:4px;right:4px;background:rgba(0,0,0,.6);color:#fff;border-radius:50%;
+  width:18px;height:18px;display:flex;align-items:center;justify-content:center;font-size:11px;cursor:pointer}
 </style>
 </head><body><div class="ctr-dark-wrap">
 <div class="back-row"><a href="proc-c8.html" class="back-link">← L2-IMS-800-P-05</a><a href="oc01-safety.html" class="back-link">← OC-01 Safety &amp; Emergency</a></div>
@@ -129,6 +141,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   <input type="text" id="ct-con-search" placeholder="Search name / supplier no…" oninput="CTR.onConSearch(this.value)">
   <button class="ctw-btn ctw-btn-add" id="ct-con-btn-new" onclick="CTR.openConAdd()">+ Add Contractor</button>
   <button class="ctw-btn" id="ct-con-btn-edit" disabled onclick="CTR.openConEditSelected()">Open / Edit</button>
+  <button class="ctw-btn" id="ct-con-btn-attach" disabled onclick="CTR.openAttachmentsSelected()">📎 Attachments</button>
   <button class="ctw-btn" id="ct-con-btn-remove" disabled onclick="CTR.removeConSelected()">Remove</button>
   <span style="margin-left:auto;font-size:10px;color:var(--ctw-text-dim)" id="ct-con-count-sub"></span>
 </div>
@@ -266,6 +279,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   function updateConButtons(){
     var rc = getSelectedCon();
     document.getElementById('ct-con-btn-edit').disabled = !rc;
+    document.getElementById('ct-con-btn-attach').disabled = !rc;
     document.getElementById('ct-con-btn-remove').disabled = !rc || !can('delete');
   }
   function getSelectedCon(){
@@ -280,10 +294,35 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 
   /* ── Contractor Add/Edit modal ───────────────────────────────── */
   var CON_STATUSES = ['Active','Inactive','Blacklisted'];
+  /* Rev.171 (Issam, voice, 2026-12-24) — five fields added following the
+     IMS contractor-management requirement (pre-qualification/insurance,
+     risk tiering by type of work, periodic evaluation), after agreeing
+     headcount/supervisor/per-worker fields stay OUT since the Visitor
+     Register already covers those:
+       Contractor Type      — Long-term / Short-term
+       Contract End Date    — only meaningful for Short-term; the field
+                               is still saved either way (so it's never
+                               silently dropped if the type is switched
+                               back and forth), just hidden when the
+                               type is Long-term, via toggleContractType_()
+       Insurance Expiry     — applies to BOTH types ("a company has to
+                               be insured whether it stays two months or
+                               years" — Issam, voice)
+       Risk Tier             — High/Medium/Low, by danger of the work
+       Last Evaluation Date  — merges "last compliance review" and
+                               "annual performance evaluation" into one
+                               date, since the two overlap in practice
+  */
+  var CON_TYPES = ['Long-term','Short-term'];
+  var CON_RISK_TIERS = ['High','Medium','Low'];
   function buildConModal(existingRec){
     var root = document.getElementById('ct-modal-root');
     var isEdit = !!existingRec;
     var statusOpts = CON_STATUSES.map(function(s){ return '<option value="'+s+'"'+((existingRec&&existingRec['Status']===s)?' selected':(!existingRec&&s==='Active'?' selected':''))+'>'+s+'</option>'; }).join('');
+    var typeVal = existingRec ? (existingRec['Contractor Type']||'') : '';
+    var typeOpts = '<option value="">—</option>' + CON_TYPES.map(function(t){ return '<option value="'+t+'"'+(typeVal===t?' selected':'')+'>'+t+'</option>'; }).join('');
+    var tierVal = existingRec ? (existingRec['Risk Tier']||'') : '';
+    var tierOpts = '<option value="">—</option>' + CON_RISK_TIERS.map(function(t){ return '<option value="'+t+'"'+(tierVal===t?' selected':'')+'>'+t+'</option>'; }).join('');
     root.innerHTML = '<div class="ctw-modal-bg" id="ctm-bg"><div class="ctw-modal">'
       + '<h3>' + (isEdit?'Edit':'Add') + ' Contractor' + (isEdit?' — '+ctEsc(conField(existingRec,'Supplier No.')):'') + '</h3>'
       + (isEdit ? '' : '<div class="ctw-note">Supplier No. is assigned by Procurement (e.g. C1587) — enter it as issued, it is not auto-generated here.</div>')
@@ -293,6 +332,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + '<div><label>Department</label><input type="text" id="ctm-con-dept" value="' + ctEsc(existingRec?(existingRec['Department']||'Contractor'):'Contractor') + '"></div>'
         + '<div><label>Designation / Scope</label><input type="text" id="ctm-con-desig" value="' + ctEsc(existingRec?existingRec['Designation']:'') + '"></div>'
         + '<div><label>Status</label><select id="ctm-con-status">' + statusOpts + '</select></div>'
+        + '<div><label>Contractor Type</label><select id="ctm-con-type" onchange="CTR.toggleContractType_()">' + typeOpts + '</select></div>'
+        + '<div id="ctm-con-ced-wrap"><label>Contract End Date <span style="font-weight:400;text-transform:none;opacity:.7">(Short-term only)</span></label><input type="date" id="ctm-con-ced" value="' + ctEsc(existingRec?existingRec['Contract End Date']:'') + '"></div>'
+        + '<div><label>Insurance Expiry</label><input type="date" id="ctm-con-ins" value="' + ctEsc(existingRec?existingRec['Insurance Expiry']:'') + '"></div>'
+        + '<div><label>Risk Tier</label><select id="ctm-con-tier">' + tierOpts + '</select></div>'
+        + '<div><label>Last Evaluation Date</label><input type="date" id="ctm-con-eval" value="' + ctEsc(existingRec?existingRec['Last Evaluation Date']:'') + '"></div>'
       + '</div>'
       + '<div class="ctw-field" style="margin-bottom:14px"><label>Remarks</label><textarea id="ctm-con-remarks" rows="2" style="width:100%;background:var(--ctw-bg3);border:1px solid var(--ctw-border);color:var(--ctw-text);border-radius:7px;padding:7px 9px;font-size:12px">' + ctEsc(existingRec?existingRec['Remarks']:'') + '</textarea></div>'
       + '<div id="ctm-con-status-msg" style="font-size:10px;min-height:14px"></div>'
@@ -301,6 +345,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     document.getElementById('ctm-con-cancel').onclick = function(){ root.innerHTML=''; };
     document.getElementById('ctm-bg').onclick = function(e){ if (e.target.id==='ctm-bg') root.innerHTML=''; };
     document.getElementById('ctm-con-save').onclick = function(){ saveCon(isEdit); };
+    toggleContractType_();
+  }
+  /* Hides (not disables — value is kept) the Contract End Date field
+     whenever Contractor Type is Long-term or unset, since an ongoing
+     contractor has no end date to track. Re-showing it on switching
+     back to Short-term restores whatever was already typed. */
+  function toggleContractType_(){
+    var typeSel = document.getElementById('ctm-con-type');
+    var wrap = document.getElementById('ctm-con-ced-wrap');
+    if (!typeSel || !wrap) return;
+    wrap.style.display = (typeSel.value === 'Short-term') ? '' : 'none';
   }
   function saveCon(isEdit){
     var root = document.getElementById('ct-modal-root');
@@ -327,6 +382,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Department': document.getElementById('ctm-con-dept').value.trim() || 'Contractor',
       'Designation': document.getElementById('ctm-con-desig').value.trim(),
       'Status': document.getElementById('ctm-con-status').value,
+      'Contractor Type': document.getElementById('ctm-con-type').value,
+      'Contract End Date': document.getElementById('ctm-con-ced').value,
+      'Insurance Expiry': document.getElementById('ctm-con-ins').value,
+      'Risk Tier': document.getElementById('ctm-con-tier').value,
+      'Last Evaluation Date': document.getElementById('ctm-con-eval').value,
       'Remarks': document.getElementById('ctm-con-remarks').value.trim()
     };
     if (values['Sr.no.'] === undefined) delete values['Sr.no.'];
@@ -344,6 +404,99 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     }
   }
 
+  /* ── Attachments (contract / insurance certificate / induction docs,
+     etc.) — Rev.171 (Issam, voice, 2026-12-24): "an auditor will ask to
+     see the contract and the insurance certificate, not just the
+     dates... an attachments button per contractor, the same way the
+     mock drill holds photos." Reuses the EXACT SAME Google Drive
+     attachment backend already live for PTW/Document Register/Mock
+     Drill (uploadFilePicker / listFiles / deleteAttachment), keyed by
+     this contractor's own Supplier No. in the generic "docId" slot —
+     same pattern as mock-drill-register.html's buildPhotoManagerHtml()/
+     wirePhotoManager(), simplified (no caption/date editing — a
+     contract or certificate doesn't need one) and accepting any
+     document type, not just images, since most of what's attached here
+     will be PDFs. */
+  function attachThumbUrl_(fileId){
+    return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(fileId) + '&sz=w300';
+  }
+  function loadAndRenderAttachGrid_(idVal){
+    var gridEl = document.getElementById('ctm-attach-grid');
+    if (!gridEl) return;
+    gridEl.innerHTML = '<div style="padding:16px;text-align:center;color:var(--ctw-text-dim);font-size:11px">⏳ Loading…</div>';
+    fetch(SHEETS_URL + '?action=listFiles&docId=' + encodeURIComponent(idVal))
+      .then(function(r){ return r.json(); })
+      .then(function(res){
+        var files = (res && res.files) || [];
+        if (!files.length){
+          gridEl.innerHTML = '<div style="padding:16px;text-align:center;color:var(--ctw-text-dim);font-size:11px">No files attached to this contractor yet.</div>';
+          return;
+        }
+        var canDel = can('delete');
+        gridEl.innerHTML = '<div class="ctw-attach-grid">' + files.map(function(f){
+          var isImg = /^image\//.test(f.mimeType||'');
+          var fidEsc = String(f.fileId).replace(/'/g,"\\'");
+          return '<div class="ctw-attach-item">'
+            + '<a href="'+String(f.webViewLink||'#').replace(/"/g,'&quot;')+'" target="_blank" title="'+ctEsc(f.fileName||'')+'">'
+              + (isImg ? '<img src="'+attachThumbUrl_(f.fileId)+'" alt="" loading="lazy">' : '<div class="ctw-attach-doc">📄</div>')
+            + '</a>'
+            + (canDel ? '<span class="ctw-attach-del" title="Remove file" onclick="CTR.deleteAttachment_(\''+idVal+'\',\''+fidEsc+'\')">✕</span>' : '')
+            + '<div class="ctw-attach-meta">'+ctEsc(f.fileName||'')+'</div>'
+            + '<div class="ctw-attach-meta">'+ctEsc(f.date||f.uploadedDate||'')+(f.uploadedBy?' · '+ctEsc(f.uploadedBy):'')+'</div>'
+          + '</div>';
+        }).join('') + '</div>';
+      })
+      .catch(function(){ gridEl.innerHTML = '<div style="padding:16px;text-align:center;color:var(--ctw-red);font-size:11px">Could not load files — check your connection.</div>'; });
+  }
+  function uploadOneAttachment_(file, idVal, done){
+    var reader = new FileReader();
+    reader.onerror = function(){ done(false); };
+    reader.onload = function(ev){
+      var b64 = ev.target.result.split(',')[1];
+      fetch(SHEETS_URL, { method:'POST', body: JSON.stringify({
+        action:'uploadFilePicker', docId: idVal,
+        username: (typeof IMS_AUTH!=='undefined' && IMS_AUTH.getUser && IMS_AUTH.getUser()) ? IMS_AUTH.getUser().username : '',
+        fileName: file.name, mimeType: file.type || 'application/octet-stream', b64: b64
+      }) }).then(function(r){ return r.json(); })
+        .then(function(res){ done(!!(res && res.ok)); })
+        .catch(function(){ done(false); });
+    };
+    reader.readAsDataURL(file);
+  }
+  function manageAttachmentsModal_(idVal){
+    var root = document.getElementById('ct-modal-root');
+    var canUpload = can('edit');
+    root.innerHTML = '<div class="ctw-modal-bg" id="ctm-attach-bg"><div class="ctw-modal" style="max-width:560px">'
+      + '<h3>📎 Attachments — ' + ctEsc(idVal) + '</h3>'
+      + '<div class="ctw-note">Contract, insurance certificate, induction record — any document, not just photos.</div>'
+      + (canUpload ?
+          '<div class="ctw-field"><label>Add a File</label><input type="file" id="ctm-attach-input" style="color:var(--ctw-text)"></div>'
+          + '<div class="ctw-field" style="margin-bottom:14px"><button class="ctw-btn ctw-btn-add" id="ctm-attach-add-btn">+ Add File</button>'
+          + '<span id="ctm-attach-status" style="font-size:10px;margin-left:8px"></span></div>'
+        : '')
+      + '<div id="ctm-attach-grid"></div>'
+      + '<div class="ctw-modal-actions"><button class="ctw-btn" id="ctm-attach-close">Close</button></div>'
+    + '</div></div>';
+    document.getElementById('ctm-attach-close').onclick = function(){ root.innerHTML=''; };
+    document.getElementById('ctm-attach-bg').onclick = function(e){ if (e.target.id==='ctm-attach-bg') root.innerHTML=''; };
+    loadAndRenderAttachGrid_(idVal);
+    if (!canUpload) return;
+    var fi = document.getElementById('ctm-attach-input');
+    var addBtn = document.getElementById('ctm-attach-add-btn');
+    var statusEl = document.getElementById('ctm-attach-status');
+    addBtn.onclick = function(){
+      var file = (fi.files||[])[0];
+      if (!file){ if (statusEl){ statusEl.textContent = 'Choose a file first.'; statusEl.style.color = 'var(--ctw-red)'; } return; }
+      addBtn.disabled = true;
+      if (statusEl){ statusEl.textContent = 'Uploading…'; statusEl.style.color = ''; }
+      uploadOneAttachment_(file, idVal, function(ok){
+        addBtn.disabled = false;
+        if (statusEl){ statusEl.textContent = ok ? 'Added.' : 'Upload failed — try again.'; statusEl.style.color = ok ? 'var(--ctw-grn)' : 'var(--ctw-red)'; }
+        if (ok){ fi.value = ''; loadAndRenderAttachGrid_(idVal); }
+      });
+    };
+  }
+
   /* ── Public API ───────────────────────────────────────────────── */
   window.CTR = {
     onConSearch: function(v){ _conFilters.search = v; render(); },
@@ -351,6 +504,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     selectCon: function(id){ _conSelected = (_conSelected!==null && String(_conSelected)===String(id)) ? null : id; render(); },
     openConAdd: function(){ if (can('add')) buildConModal(null); },
     openConEditSelected: function(){ var rc=getSelectedCon(); if(!rc) return alert('Select a row first.'); buildConModal(rc); },
+    toggleContractType_: toggleContractType_,
+    openAttachmentsSelected: function(){ var rc=getSelectedCon(); if(!rc) return alert('Select a row first.'); manageAttachmentsModal_(conField(rc,'Supplier No.')); },
+    deleteAttachment_: function(idVal, fileId){
+      if (!confirm('Remove this file?')) return;
+      fetch(SHEETS_URL + '?action=deleteAttachment&fileId=' + encodeURIComponent(fileId) + '&docId=' + encodeURIComponent(idVal))
+        .then(function(r){ return r.json(); })
+        .then(function(){ loadAndRenderAttachGrid_(idVal); })
+        .catch(function(){ alert('Could not remove — check your connection.'); });
+    },
     removeConSelected: function(){
       if (!can('delete')) return;
       var rc = getSelectedCon(); if(!rc) return alert('Select a row first.');
