@@ -146,6 +146,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
 <div class="toolbar">
   <button class="btn" id="am-raise-btn" onclick="CAPA_WIZARD.open()">＋ Raise New CAPA / Action</button>
   <button class="btn btn-grn" id="am-continue-btn" disabled onclick="AM.continueSelected()">↺ Continue Selected</button>
+  <button class="btn" id="am-print-btn" disabled onclick="AM.printSelected()">🖨 Print Action Report</button>
 </div>
 
 <div class="tbl-wrap">
@@ -585,6 +586,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     if (raiseBtn) raiseBtn.disabled = !can('add');
     var contBtn = document.getElementById('am-continue-btn');
     if (contBtn) contBtn.disabled = !_selectedId || !can('edit');
+    /* Rev.170 (Issam, voice, 2026-12-24) — print is read-only, so unlike
+       Continue it's never gated on can('edit'); a viewer can print a
+       slip of a record they can't edit. */
+    var printBtn = document.getElementById('am-print-btn');
+    if (printBtn) printBtn.disabled = !_selectedId;
   }
 
   function selectRow(id){
@@ -602,6 +608,155 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     }
   }
 
+  /* ══════════════════════════════════════════════════════════════
+     Rev.170 (Issam, voice, 2026-12-24) — "add a button to print a
+     slip for the action... showing even the pictures... how much the
+     preliminary risk and how much the residual risk." buildRecords()
+     above only carries the subset of columns this register's own
+     table displays, so the print slip reads the raw sheet row
+     directly instead — same colIdx() helper, any column by name,
+     nothing lost. Photos: every evidence file a CAPA/Action has ever
+     had attached (first-save "Initial Evidence" AND later progress-
+     log uploads) all go through the same uploadFilePicker backend,
+     keyed by docId=<CAPA ID> (see uploadEvidence() in capa-wizard.js)
+     — so one listFiles call, the same one mock-drill-register.html's
+     own print report uses, returns the complete set with no need to
+     also parse the Initial Evidence column text. The capa_log tab is
+     read separately for the dated progress-update feed (note text,
+     who logged it, status changes) exactly as capa-wizard.js's own
+     loadLog() does.
+     ══════════════════════════════════════════════════════════════ */
+  function rawRowById(id){
+    var idIdx = colIdx(DATA.headers, 'CAPA ID');
+    if (idIdx < 0) return null;
+    for (var i=0;i<(DATA.rows||[]).length;i++){
+      if (String(DATA.rows[i][idIdx]) === String(id)) return DATA.rows[i];
+    }
+    return null;
+  }
+  function rawCol(row, name){
+    var i = colIdx(DATA.headers, name);
+    return (row && i>=0) ? String(row[i]==null?'':row[i]) : '';
+  }
+  function photoThumbUrl_(fileId){
+    return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(fileId) + '&sz=w500';
+  }
+  function fmtRiskPair_(likelihood, consequence, score, severityLabel){
+    if (!likelihood && !consequence && !score) return '<span style="color:#9aa5b1">Not recorded</span>';
+    var parts = [];
+    if (likelihood) parts.push('Likelihood ' + escHtml(likelihood));
+    if (consequence) parts.push('Consequence ' + escHtml(consequence));
+    var line = parts.join(' &times; ');
+    if (score) line += (line?' = ':'') + '<strong>' + escHtml(score) + '</strong>';
+    if (severityLabel) line += ' &nbsp;<span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.3px;color:#555">(' + escHtml(severityLabel) + ')</span>';
+    return line || '<span style="color:#9aa5b1">Not recorded</span>';
+  }
+  function buildActionPrintHtml_(id, row, logEntries, photoFiles){
+    function col(name){ return rawCol(row, name); }
+    var type = col('Type') || 'Action';
+    var desc = col('Description');
+    var status = col('Status') || 'Open';
+    var owner = col('Owner');
+    var due = col('Due Date');
+    var source = col('Source');
+    var severity = severityFromScore(col('Risk Score'), col('Severity'));
+    var prelimHtml = fmtRiskPair_(col('Likelihood'), col('Consequence'), col('Risk Score'), severity);
+    var residLevel = col('RA Residual Level');
+    var residHtml = fmtRiskPair_(col('RA Residual Likelihood'), col('RA Residual Consequence'), '', residLevel);
+    var residComment = col('RA Residual Comment');
+
+    var photosHtml = photoFiles.length
+      ? '<div class="pf-photo-grid">' + photoFiles.map(function(f){
+          var caption = String(f.revNote||f.fileName||'').trim();
+          return '<div class="pf-photo-item">'
+            + '<img src="'+photoThumbUrl_(f.fileId)+'" alt="">'
+            + (caption ? '<div class="pf-photo-cap">'+escHtml(caption)+'</div>' : '')
+            + '<div class="pf-photo-meta">'+escHtml(f.date||f.uploadedDate||'')+(f.uploadedBy?' · '+escHtml(f.uploadedBy):'')+'</div>'
+            + '</div>';
+        }).join('') + '</div>'
+      : '<div class="pf-hint">No photos attached.</div>';
+
+    var logHtml = logEntries.length
+      ? logEntries.map(function(e){
+          return '<div class="pf-log-item">'
+            + '<div class="pf-log-head">'+escHtml(e.date)+' · '+escHtml(e.by)+(e.change?' · <strong>'+escHtml(e.change)+'</strong>':'')+'</div>'
+            + '<div class="pf-log-note">'+escHtml(e.note)+'</div>'
+            + '</div>';
+        }).join('')
+      : '<div class="pf-hint">No progress updates logged.</div>';
+
+    return '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Action Report — '+escHtml(id)+'</title>'
+      + '<style>'
+      + 'body{font-family:Arial,Helvetica,sans-serif;color:#1B2A4A;padding:32px;max-width:900px;margin:0 auto}'
+      + 'h1{font-size:20px;margin:0 0 2px 0}'
+      + '.pf-sub{color:#667;font-size:12px;margin-bottom:18px}'
+      + '.pf-badge{display:inline-block;padding:3px 10px;border-radius:10px;font-size:11px;font-weight:700;background:#eef1f6;color:#333;margin-right:6px}'
+      + '.pf-section{margin-top:20px}'
+      + '.pf-section h2{font-size:13px;text-transform:uppercase;letter-spacing:.4px;color:#C9A84C;border-bottom:1px solid #e3e8ef;padding-bottom:4px;margin-bottom:10px}'
+      + '.pf-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px}'
+      + '.pf-field label{display:block;font-size:10.5px;color:#7a869a;text-transform:uppercase;letter-spacing:.3px;margin-bottom:2px}'
+      + '.pf-field div{font-size:13px}'
+      + '.pf-photo-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}'
+      + '.pf-photo-item img{width:100%;border-radius:6px;border:1px solid #e3e8ef;display:block}'
+      + '.pf-photo-cap{font-size:11px;font-weight:600;margin-top:3px}'
+      + '.pf-photo-meta{font-size:10px;color:#7a869a}'
+      + '.pf-log-item{border-left:3px solid #C9A84C;padding:6px 10px;margin-bottom:8px;background:#f9fafb}'
+      + '.pf-log-head{font-size:10.5px;color:#7a869a}'
+      + '.pf-log-note{font-size:12px;margin-top:2px}'
+      + '.pf-hint{font-size:12px;color:#9aa5b1;font-style:italic}'
+      + '.pf-print-btn{margin-bottom:18px}'
+      + '@media print{.pf-print-btn{display:none}}'
+      + '</style></head><body>'
+      + '<button class="pf-print-btn" onclick="window.print()">🖨 Print</button>'
+      + '<h1>Action Report — '+escHtml(id)+'</h1>'
+      + '<div class="pf-sub"><span class="pf-badge">'+escHtml(type)+'</span><span class="pf-badge">'+escHtml(status)+'</span>'+(severity?'<span class="pf-badge">'+escHtml(severity)+'</span>':'')+'</div>'
+      + '<div class="pf-section"><h2>Details</h2><div class="pf-grid">'
+      + '<div class="pf-field" style="grid-column:1/-1"><label>Description</label><div>'+escHtml(desc)+'</div></div>'
+      + '<div class="pf-field"><label>Owner</label><div>'+escHtml(owner||'—')+'</div></div>'
+      + '<div class="pf-field"><label>Due Date</label><div>'+escHtml(due||'—')+'</div></div>'
+      + '<div class="pf-field" style="grid-column:1/-1"><label>Source</label><div>'+escHtml(source||'—')+'</div></div>'
+      + '</div></div>'
+      + '<div class="pf-section"><h2>Risk Rating</h2><div class="pf-grid">'
+      + '<div class="pf-field"><label>Preliminary (at raising)</label><div>'+prelimHtml+'</div></div>'
+      + '<div class="pf-field"><label>Residual (at closure)</label><div>'+residHtml+(residComment?'<div style="font-size:11.5px;color:#555;margin-top:3px">'+escHtml(residComment)+'</div>':'')+'</div></div>'
+      + '</div></div>'
+      + '<div class="pf-section"><h2>Evidence / Photos</h2>'+photosHtml+'</div>'
+      + '<div class="pf-section"><h2>Progress Log</h2>'+logHtml+'</div>'
+      + '</body></html>';
+  }
+  function printSelected(){
+    if (!_selectedId) return;
+    var row = rawRowById(_selectedId);
+    if (!row){ alert('Could not find that record.'); return; }
+    var id = _selectedId;
+    /* Open synchronously so pop-up blockers see it as a direct
+       response to the click — same reasoning as mock-drill-
+       register.html's own print report. */
+    var w = window.open('', '_blank');
+    if (!w){ alert('Pop-up blocked — please allow pop-ups for this site to print the Action report.'); return; }
+    w.document.open();
+    w.document.write('<!DOCTYPE html><html><body style="font-family:Arial,sans-serif;padding:40px;color:#555">Loading report and photos…</body></html>');
+    w.document.close();
+    Promise.all([
+      fetch(SHEETS_URL + '?tab=capa_log&action=read').then(function(r){ return r.json(); }).catch(function(){ return null; }),
+      fetch(SHEETS_URL + '?action=listFiles&docId=' + encodeURIComponent(id)).then(function(r){ return r.json(); }).catch(function(){ return null; }),
+    ]).then(function(results){
+      var logData = results[0], fileData = results[1];
+      var logEntries = [];
+      if (logData && logData.headers){
+        var h = logData.headers, idIdx = colIdx(h, 'CAPA ID');
+        function c(r,name){ var i=colIdx(h,name); return i>=0?String(r[i]||''):''; }
+        logEntries = (logData.rows||[]).filter(function(r){ return String(r[idIdx])===String(id); })
+          .map(function(r){ return { date:c(r,'Date'), note:c(r,'Note'), by:c(r,'Logged By'), change:c(r,'Status Change') }; })
+          .sort(function(a,b){ return (a.date||'').localeCompare(b.date||''); });
+      }
+      var photoFiles = (fileData && fileData.files) || [];
+      w.document.open(); w.document.write(buildActionPrintHtml_(id, row, logEntries, photoFiles)); w.document.close();
+    }).catch(function(){
+      w.document.open(); w.document.write(buildActionPrintHtml_(id, row, [], [])); w.document.close();
+    });
+  }
+
   function cardFilter(which){
     _filterState.special = (which === 'all') ? '' : which;
     document.getElementById('am-type-filter').value = '';
@@ -617,7 +772,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     render();
   }
 
-  window.AM = { render: render, selectRow: selectRow, continueSelected: continueSelected, cardFilter: cardFilter, clearFilters: clearFilters };
+  window.AM = { render: render, selectRow: selectRow, continueSelected: continueSelected, printSelected: printSelected, cardFilter: cardFilter, clearFilters: clearFilters };
   /* capa-wizard.js calls global.reloadLive() after every save (new
      record, evidence attach, status change, etc.) so the register
      reflects the save immediately instead of waiting up to 60s for

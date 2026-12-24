@@ -617,6 +617,22 @@
     if (session.title === 'IMS Manager') return true;
     return false;
   }
+  /* Rev.170 (Issam, voice, 2026-12-24) — a plain Action (ACT lane) had
+     no closed-lock at all: "Continue Selected" on an already-Closed
+     Action reopened the exact same editable form, Save button
+     included, so anyone could keep changing a closed record with no
+     trace. Mirrors canReopen() above, but gated to Safety Manager/
+     Super Admin rather than IMS Manager/Super Admin — same
+     isSafetyManager_() check canDowngrade()/canEditActionRating_()
+     already use for "the safety side only" on this ACT lane. See
+     render()'s state.lane === 'ACT' branch and submitReopenAction(). */
+  function canReopenAction_() {
+    if (!global.IMS_AUTH) return true;
+    var session = IMS_AUTH.getUser();
+    if (!session) return true;
+    if (session.role === 'superadmin') return true;
+    return isSafetyManager_(session);
+  }
   /* Rev.122 (Issam, voice, 2026-12-17) — "only for him [the Safety
      Manager] and the superadmin": who may downgrade an auto-escalated
      CAPA back to a plain Action (see submitDowngrade() below). No
@@ -759,7 +775,15 @@
     }
 
     if (state.lane === 'ACT') {
-      mount.innerHTML = wrapShell(actionFormHtml() + actionFooterHTML());
+      /* Rev.170 (Issam, voice, 2026-12-24) — once a plain Action is
+         Closed, the whole form (description, owner, due date, status,
+         rating, residual) and the Save button all lock read-only, the
+         same way a full CAPA already locks at implShell's status ===
+         'Closed' branch. Reopening is gated to canReopenAction_()
+         (Safety Manager/Super Admin), with a required written reason
+         logged automatically — see submitReopenAction(). */
+      var closedLocked = !!state.capaId && state.status === 'Closed';
+      mount.innerHTML = wrapShell(actionFormHtml() + actionFooterHTML() + (closedLocked ? actionReopenBlockHTML_() : ''));
       bindShellEvents();
       bindStepEvents(); /* owner-select/manual-toggle bindings — score/evidence listeners no-op, those elements aren't in this form */
       wireActionRating_(); /* Rev.121 — live Risk Score/Severity recompute as Likelihood/Consequence are picked */
@@ -777,6 +801,11 @@
          plumbing the full CAPA flow already uses — Action IDs (ACT-…)
          match on CAPA ID there exactly the same way. */
       if (state.capaId) loadLog(state.capaId, function (entries) { renderActionProgressArea(entries); });
+      if (closedLocked) {
+        lockActionFormUI_();
+        var reopenBtn = document.getElementById('cw-act-reopen-btn');
+        if (reopenBtn) reopenBtn.addEventListener('click', function () { submitReopenAction(state.capaId); });
+      }
       return;
     }
 
@@ -3841,6 +3870,93 @@
           .catch(function (err) { implSaving = false; setImplButtonsSaving(false); alert('Log saved, but reopening failed to reach the live sheet: ' + err); });
       })
       .catch(function (err) { implSaving = false; setImplButtonsSaving(false); alert('Could not reach the live sheet: ' + err); });
+  }
+
+  /* ── Rev.170 (Issam, voice, 2026-12-24) — closed-Action lock ──────
+     Mirrors submitReopen() above exactly, but for the ACT lane (a
+     plain Action, never a full 4-step CAPA): same written-reason
+     requirement, same progress-log entry, same reset back to
+     'In Progress' — just a different role gate (canReopenAction_(),
+     Safety Manager/Super Admin, not IMS Manager/Super Admin) and a
+     different saving-lock flag (actProgressSaving, the one the ACT
+     lane's own progress buttons already use). */
+  function actionReopenBlockHTML_() {
+    return '<div class="cw-sev-banner minor" style="background:#e8f5e9;border-color:#a5d6a7;color:#1B5E20;margin-top:16px" id="cw-act-reopen-block">'
+      + 'Closed — read-only. '
+      + (canReopenAction_()
+        ? 'You can reopen this Action below (Safety Manager / Super Admin only).'
+        : 'Reopening a closed Action is restricted to the Safety Manager or Super Admin.')
+      + '</div>'
+      + (canReopenAction_()
+        ? '<div style="margin-top:12px;padding-top:12px;border-top:1px solid #eef1f6" id="cw-act-reopen-form">'
+          + '<div class="cw-field"><label>Reason for reopening</label>'
+          + '<textarea id="cw-act-reopen-reason" placeholder="e.g. follow-up wasn\'t actually done — logged automatically"></textarea></div>'
+          + '<button class="cw-btn ghost" id="cw-act-reopen-btn">↩ Reopen (back to In Progress)</button>'
+          + '</div>'
+        : '');
+  }
+  /* Disables every input/select/textarea/button that belongs to the
+     Action form or footer — everything EXCEPT the reopen block
+     (#cw-act-reopen-block/#cw-act-reopen-form, excluded by not being
+     inside #capa-wiz-box's form/footer selectors below) and the
+     shell's own Cancel/Close (#cw-cancel, left alone so the modal can
+     still be dismissed). Runs once, right after the closed-locked
+     markup is in the DOM — nothing here needs to run again until the
+     next render() (e.g. after a reopen, when closedLocked is false and
+     this is never called). */
+  function lockActionFormUI_() {
+    var box = document.getElementById('capa-wiz-box');
+    if (!box) return;
+    box.querySelectorAll('.cw-body input, .cw-body select, .cw-body textarea, .cw-footer button').forEach(function (el) {
+      if (el.closest('#cw-act-reopen-block') || el.closest('#cw-act-reopen-form')) return;
+      if (el.id === 'cw-cancel') return;
+      el.disabled = true;
+    });
+  }
+  var actReopenSaving = false;
+  function submitReopenAction(capaId) {
+    if (actProgressSaving || actReopenSaving) return;
+    if (!canReopenAction_()) { alert('Reopening a closed Action is restricted to the Safety Manager or Super Admin.'); return; }
+    var reasonEl = document.getElementById('cw-act-reopen-reason');
+    var reason = reasonEl ? reasonEl.value.trim() : '';
+    if (!reason) { alert('Add a reason before reopening — this is written to the progress log automatically.'); return; }
+
+    actReopenSaving = true;
+    var btn = document.getElementById('cw-act-reopen-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Reopening…'; }
+
+    var logRow = {
+      'Log ID': 'LOG-' + capaId + '-' + Date.now(),
+      'CAPA ID': capaId,
+      'Date': new Date().toISOString().split('T')[0],
+      'Note': reason,
+      'Photo URL': '',
+      'Logged By': currentUserName(),
+      'Status Change': '→ In Progress (reopened from Closed)',
+    };
+    fetch(SHEETS_URL + '?action=write&tab=' + LOG_TAB, { method: 'POST', body: JSON.stringify([logRow]) })
+      .then(function (r) { return r.json(); })
+      .then(function (result) {
+        if (!(result && result.status === 'ok')) {
+          actReopenSaving = false;
+          if (btn) { btn.disabled = false; btn.textContent = '↩ Reopen (back to In Progress)'; }
+          alert('Could not log the reopen: ' + JSON.stringify(result));
+          return;
+        }
+        fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(capaId), {
+          method: 'POST', body: JSON.stringify({ 'Status': 'In Progress' }),
+        })
+          .then(function (r) { return r.json(); })
+          .then(function () {
+            actReopenSaving = false;
+            state.status = 'In Progress';
+            alert(capaId + ' reopened — back to In Progress.');
+            render();
+            if (global.reloadLive) reloadLive();
+          })
+          .catch(function (err) { actReopenSaving = false; if (btn) { btn.disabled = false; btn.textContent = '↩ Reopen (back to In Progress)'; } alert('Log saved, but reopening failed to reach the live sheet: ' + err); });
+      })
+      .catch(function (err) { actReopenSaving = false; if (btn) { btn.disabled = false; btn.textContent = '↩ Reopen (back to In Progress)'; } alert('Could not reach the live sheet: ' + err); });
   }
 
   function submitVerification(capaId, headers, row) {
