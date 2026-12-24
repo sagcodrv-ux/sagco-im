@@ -80,6 +80,22 @@
   .im-cb-chip{padding:9px 13px; border-radius:20px; border:1px solid var(--im-border); background:var(--im-bg3);
     color:var(--im-text-muted); font-size:12.5px; font-weight:600; cursor:pointer; font-family:inherit}
   .im-cb-chip-on{background:rgba(201,168,76,.22); color:var(--im-gold-lt); border-color:var(--im-gold)}
+  /* Rev (Issam, voice, 2026-12-24) — "the body diagram... more
+     practical than the injury details [chip list]": the same
+     tap-to-mark body map already used in incident-register.html's
+     Add/Edit modal (bodyDiagramHtml_/wireBodyDiagram_), ported here so
+     the nurse marks the spot on a silhouette instead of picking names
+     off a chip grid. Same shape data, same "Affected Body Part" value
+     format (comma-joined part names, "Body systems" included as its
+     own checkbox) — so a report made here looks and prints exactly
+     the same as one made on the desktop register. */
+  .im-bodymap-wrap{background:var(--im-bg3); border:1px solid var(--im-border); border-radius:10px; padding:10px; margin-bottom:6px}
+  .im-bodymap-wrap svg{display:block; margin:0 auto}
+  .ibm-part{fill:var(--im-bg2); stroke:rgba(255,255,255,.3); stroke-width:1; cursor:pointer}
+  .ibm-part.ibm-sel{fill:var(--im-red); stroke:#B71C1C}
+  .ibm-title{font-size:9px; fill:var(--im-gold-lt); font-weight:700; text-anchor:middle}
+  .im-bodymap-systems-row{display:flex; align-items:center; gap:6px; margin-top:8px; font-size:12px; color:var(--im-text-muted)}
+  .im-bodymap-selected{font-size:11.5px; color:var(--im-text-muted); margin-top:6px; min-height:14px}
   .im-modal-nav{display:flex; gap:10px; margin-top:16px}
   .im-modal-nav button{flex:1; padding:13px; border-radius:9px; border:none; font-size:13.5px; font-weight:700;
     cursor:pointer; font-family:inherit}
@@ -175,8 +191,97 @@
     return html;
   }
 
-  var BODY_PARTS_ = ['Head','Eye','Face','Neck','Trunk','Back','Shoulder','Arm','Wrist','Hand',
-    'Leg','Nose','Pelvis','Knee','Ankle','Foot','Toe, toenail','Body systems'];
+  // Same shape data as incident-register.html's IBM_PARTS_FRONT_/IBM_PARTS_BACK_
+  // (kept in sync by hand, same as CL_SCALE_ below — the two files are
+  // standalone) so the two pages mark and print the exact same spots.
+  var IBM_PARTS_FRONT_ = [
+    ['Trunk','rect','48 56 34 50 6'], ['Pelvis','rect','48 104 34 18 4'],
+    ['Leg','rect','48 120 14 62 4'], ['Leg','rect','68 120 14 62 4'],
+    ['Knee','circle','55 152 7'], ['Knee','circle','75 152 7'],
+    ['Ankle','circle','55 182 6'], ['Ankle','circle','75 182 6'],
+    ['Foot','ellipse','55 192 10 5'], ['Foot','ellipse','75 192 10 5'],
+    ['Toe, toenail','circle','83 195 3'],
+    ['Shoulder','circle','40 58 9'], ['Shoulder','circle','90 58 9'],
+    ['Arm','rect','28 60 12 55 5'], ['Arm','rect','90 60 12 55 5'],
+    ['Wrist','rect','28 113 12 9 0'], ['Wrist','rect','90 113 12 9 0'],
+    ['Hand','circle','34 129 8'], ['Hand','circle','96 129 8'],
+    ['Neck','rect','58 44 14 12 0'],
+    ['Head','circle','65 24 18'], ['Face','circle','65 30 11'],
+    ['Eye','circle','59 23 2'], ['Eye','circle','71 23 2'], ['Nose','circle','65 29 2.2']
+  ];
+  var IBM_PARTS_BACK_ = [
+    ['Leg','rect','48 120 14 62 4'], ['Leg','rect','68 120 14 62 4'],
+    ['Knee','circle','55 152 7'], ['Knee','circle','75 152 7'],
+    ['Ankle','circle','55 182 6'], ['Ankle','circle','75 182 6'],
+    ['Foot','ellipse','55 192 10 5'], ['Foot','ellipse','75 192 10 5'],
+    ['Pelvis','rect','48 104 34 18 4'], ['Back','rect','46 56 38 50 6'],
+    ['Shoulder','circle','40 58 9'], ['Shoulder','circle','90 58 9'],
+    ['Arm','rect','28 60 12 55 5'], ['Arm','rect','90 60 12 55 5'],
+    ['Wrist','rect','28 113 12 9 0'], ['Wrist','rect','90 113 12 9 0'],
+    ['Hand','circle','34 129 8'], ['Hand','circle','96 129 8'],
+    ['Neck','rect','58 44 14 12 0'], ['Head','circle','65 24 18']
+  ];
+  function ibmShape_(part, kind, nums){
+    var n = nums.split(' ').map(Number);
+    var pEsc = String(part).replace(/"/g,'&quot;');
+    if (kind === 'rect') return '<rect class="ibm-part" data-part="'+pEsc+'" x="'+n[0]+'" y="'+n[1]+'" width="'+n[2]+'" height="'+n[3]+'" rx="'+n[4]+'"/>';
+    if (kind === 'circle') return '<circle class="ibm-part" data-part="'+pEsc+'" cx="'+n[0]+'" cy="'+n[1]+'" r="'+n[2]+'"/>';
+    if (kind === 'ellipse') return '<ellipse class="ibm-part" data-part="'+pEsc+'" cx="'+n[0]+'" cy="'+n[1]+'" rx="'+n[2]+'" ry="'+n[3]+'"/>';
+    return '';
+  }
+  function bodyDiagramHtml_(valueStr){
+    var selected = String(valueStr||'').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
+    var frontShapes = IBM_PARTS_FRONT_.map(function(p){ return ibmShape_(p[0], p[1], p[2]); }).join('');
+    var backShapes = IBM_PARTS_BACK_.map(function(p){ return ibmShape_(p[0], p[1], p[2]); }).join('');
+    var hasSystems = selected.indexOf('Body systems') !== -1;
+    return '<div class="im-bodymap-wrap">' +
+      '<svg id="im-bodymap" viewBox="0 0 300 206" width="100%" style="max-width:360px">' +
+        '<text x="65" y="12" class="ibm-title">FRONT</text>' +
+        '<g transform="translate(0,14)">' + frontShapes + '</g>' +
+        '<text x="215" y="12" class="ibm-title">BACK</text>' +
+        '<g transform="translate(150,14)">' + backShapes + '</g>' +
+      '</svg>' +
+      '<label class="im-bodymap-systems-row"><input type="checkbox" id="im-bodymap-systems"' + (hasSystems?' checked':'') + '> Body systems <span style="opacity:.7">(e.g. poisoning, heat illness)</span></label>' +
+      '<div class="im-bodymap-selected" id="im-bodymap-list"></div>' +
+      '<input type="hidden" id="im-bodymap-value" value="' + String(valueStr||'').replace(/"/g,'&quot;') + '">' +
+    '</div>';
+  }
+  // Same selected/selectedLabel_ normalization as incident-register.html's
+  // wireBodyDiagram_ (Rev.178) — matched case-insensitively so a value
+  // typed straight into the sheet still highlights correctly here.
+  function wireBodyDiagram_(){
+    var svg = document.getElementById('im-bodymap');
+    var valueEl = document.getElementById('im-bodymap-value');
+    var listEl = document.getElementById('im-bodymap-list');
+    var sysEl = document.getElementById('im-bodymap-systems');
+    if (!svg || !valueEl) return;
+    var selected = {}, selectedLabel_ = {};
+    String(valueEl.value||'').split(',').forEach(function(s){
+      s = s.trim(); if (!s) return;
+      selected[s.toLowerCase()] = true; selectedLabel_[s.toLowerCase()] = s;
+    });
+    function refresh(){
+      var parts = Object.keys(selected).filter(function(k){ return selected[k]; }).map(function(k){ return selectedLabel_[k]; });
+      svg.querySelectorAll('.ibm-part').forEach(function(el){
+        el.classList.toggle('ibm-sel', !!selected[String(el.getAttribute('data-part')).toLowerCase()]);
+      });
+      var all = parts.slice();
+      if (sysEl && sysEl.checked) all.push('Body systems');
+      valueEl.value = all.join(', ');
+      listEl.textContent = all.length ? ('Selected: ' + all.join(', ')) : '';
+    }
+    svg.querySelectorAll('.ibm-part').forEach(function(el){
+      el.addEventListener('click', function(){
+        var part = el.getAttribute('data-part');
+        var key = part.toLowerCase();
+        selected[key] = !selected[key];
+        selectedLabel_[key] = part;
+        refresh();
+      });
+    });
+    if (sysEl) sysEl.addEventListener('change', refresh);
+    refresh();
+  }
   var NATURE_OPTIONS_ = ['Cuts','Fractures','Sprains','Prick','Chemical burns/corrosions','Thermal burns','Wound','Soreness/pain','Bruises','Strain lesion'];
   // Same 1-5 Consequence/Likelihood scale and RA Score->RA Level bands
   // as incident-register.html's own CL_SCALE/raScoreToLevel — kept in
@@ -366,9 +471,7 @@
     html += '<div class="im-field"><label>Nature of Injury</label><div class="im-cb-grid" id="im-nature-grid">' +
       NATURE_OPTIONS_.map(function(n){ return '<button type="button" class="im-cb-chip" data-nature="' + escAttr(n) + '">' + esc(n) + '</button>'; }).join('') +
       '</div></div>';
-    html += '<div class="im-field"><label>Affected Body Part</label><div class="im-cb-grid" id="im-bodypart-grid">' +
-      BODY_PARTS_.map(function(p){ return '<button type="button" class="im-cb-chip" data-part="' + escAttr(p) + '">' + esc(p) + '</button>'; }).join('') +
-      '</div></div>';
+    html += '<div class="im-field"><label>Affected Body Part</label>' + bodyDiagramHtml_('') + '</div>';
     html += '<div class="im-field"><label>Outside Assistance Used</label><select id="im-f-outside"><option value="No">No</option><option value="Ambulance Used">Ambulance Used</option></select></div>';
     // Rev.192 (Issam, voice, 2026-12-24) — "the nurse will specify
     // exactly the gravity of the injury... LTI or LWD" — the nurse is
@@ -400,7 +503,7 @@
     root.innerHTML = html;
     document.getElementById('im-back-btn').onclick = renderMainList;
     wireChipGrid_('im-nature-grid', 'data-nature', true);
-    wireChipGrid_('im-bodypart-grid', 'data-part', false);
+    wireBodyDiagram_();
     var ltiSel = document.getElementById('im-f-lti');
     var lwdWrap = document.getElementById('im-lwd-wrap');
     if (ltiSel && lwdWrap){
@@ -457,7 +560,8 @@
       return;
     }
     var nature = chipSelection_('im-nature-grid','data-nature');
-    var parts = chipSelection_('im-bodypart-grid','data-part');
+    var bodymapEl = document.getElementById('im-bodymap-value');
+    var bodyPartValue = bodymapEl ? bodymapEl.value : '';
     var values = {};
     values[REG_ID] = nextSequentialId();
     values['Date'] = fieldVal_('Date') || todayISO();
@@ -478,7 +582,7 @@
     values['Nature of Injury'] = nature.join(', ');
     var injTypeEl = document.getElementById('im-f-injurytype');
     values['Injury Type'] = injTypeEl ? injTypeEl.value : '';
-    values['Affected Body Part'] = parts.join(', ');
+    values['Affected Body Part'] = bodyPartValue;
     var outsideEl = document.getElementById('im-f-outside');
     values['Outside Assistance Used'] = outsideEl ? outsideEl.value : 'No';
     // Rev.192 — the nurse judges severity at the scene: LTI? (lost-time
