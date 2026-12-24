@@ -178,6 +178,15 @@
 
 (function (global) {
   'use strict';
+  // Diagnostic marker (2026-12-24) — bumped every time this file
+  // changes, so a stale copy on GitHub Pages or a cached browser
+  // fetch can be told apart from the real thing in seconds: open
+  // DevTools Console on the live Action wizard page and look for this
+  // line. If it's missing or shows an older date, the browser/GitHub
+  // Pages is still serving an old capa-wizard.js — that alone explains
+  // a feature added in a newer file (like the Mock Drill photo
+  // carry-over) silently not happening.
+  console.log('capa-wizard.js build: 2026-12-24-drill-photo-carryover');
 
   /* ── Severity classification (proc-c10.html §5) ─────────────── */
   var SEVERITY_RULES = [
@@ -3629,11 +3638,21 @@
      file; done() fires once every file has settled either way. */
   function carryOverDrillPhotos(capaId, sourceDrillId, done) {
     done = done || function () {};
-    if (!sourceDrillId) { done(); return; }
+    // Diagnostic logging (2026-12-24) — this whole carry-over is
+    // fire-and-forget by design (a failed photo copy shouldn't block
+    // the Action save or alert the user), but entirely silent made it
+    // impossible to tell "nothing to carry over" from "something
+    // failed" when Issam reported no photo showing up on the Action.
+    // These console.warn calls change nothing about behavior — open
+    // DevTools Console during an escalate+save to see which stage, if
+    // any, is failing.
+    console.log('carryOverDrillPhotos: capaId=' + capaId + ' sourceDrillId=' + sourceDrillId);
+    if (!sourceDrillId) { console.warn('carryOverDrillPhotos: no sourceDrillId — nothing to carry over'); done(); return; }
     fetch(SHEETS_URL + '?action=listFiles&docId=' + encodeURIComponent(sourceDrillId))
       .then(function (r) { return r.json(); })
       .then(function (res) {
         var files = (res && res.files) || [];
+        console.log('carryOverDrillPhotos: listFiles returned ' + files.length + ' file(s) for docId=' + sourceDrillId, res);
         if (!files.length) { done(); return; }
         var remaining = files.length;
         function oneDone() { remaining--; if (remaining <= 0) done(); }
@@ -3641,7 +3660,10 @@
           fetch(SHEETS_URL + '?action=getPtwAttachmentFile&fileId=' + encodeURIComponent(f.fileId))
             .then(function (r) { return r.json(); })
             .then(function (fileRes) {
-              if (!fileRes || fileRes.status !== 'ok' || !fileRes.dataBase64) { oneDone(); return; }
+              if (!fileRes || fileRes.status !== 'ok' || !fileRes.dataBase64) {
+                console.warn('carryOverDrillPhotos: getPtwAttachmentFile failed for fileId=' + f.fileId, fileRes);
+                oneDone(); return;
+              }
               fetch(SHEETS_URL, {
                 method: 'POST',
                 body: JSON.stringify({
@@ -3651,12 +3673,15 @@
                   b64: fileRes.dataBase64,
                   caption: f.revNote || '', capturedAt: f.date || f.uploadedDate || '',
                 }),
-              }).catch(function () { /* silent — same reasoning as every other carry-over above */ }).then(oneDone, oneDone);
+              }).then(function (r) { return r.json(); })
+                .then(function (upRes) { console.log('carryOverDrillPhotos: uploadFilePicker result for ' + f.fileId, upRes); })
+                .catch(function (err) { console.warn('carryOverDrillPhotos: uploadFilePicker POST failed for fileId=' + f.fileId, err); })
+                .then(oneDone, oneDone);
             })
-            .catch(function () { oneDone(); });
+            .catch(function (err) { console.warn('carryOverDrillPhotos: getPtwAttachmentFile request failed for fileId=' + f.fileId, err); oneDone(); });
         });
       })
-      .catch(function () { done(); /* silent — same reasoning as carryOverObservationPhoto above */ });
+      .catch(function (err) { console.warn('carryOverDrillPhotos: listFiles request failed for docId=' + sourceDrillId, err); done(); });
   }
 
   function submitProgress(capaId, headers, row, statusChange, entries) {
