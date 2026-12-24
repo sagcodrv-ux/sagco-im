@@ -3674,7 +3674,36 @@
                   caption: f.revNote || '', capturedAt: f.date || f.uploadedDate || '',
                 }),
               }).then(function (r) { return r.json(); })
-                .then(function (upRes) { console.log('carryOverDrillPhotos: uploadFilePicker result for ' + f.fileId, upRes); })
+                .then(function (upRes) {
+                  console.log('carryOverDrillPhotos: uploadFilePicker result for ' + f.fileId, upRes);
+                  // Fix (2026-12-24) — the upload itself was always
+                  // succeeding (confirmed live: ok:true, a real
+                  // webViewLink, filed correctly under the new
+                  // capaId), but nothing ever showed it anywhere on the
+                  // Action. carryOverObservationPhoto/
+                  // carryOverChecklistPhotos (the two proven-working
+                  // precedents right above) don't stop at the raw
+                  // upload either — they (1) push the link into
+                  // state.initialEvidenceUrls, the array the Action's
+                  // own "Evidence" section actually renders from, and
+                  // (2) write a capa_log row so it also shows as a
+                  // Progress Update entry with its photo attached. This
+                  // was missing both steps, so the photo was filed on
+                  // the server with nowhere for the UI to find it.
+                  if (!upRes || !upRes.ok || !upRes.webViewLink) return;
+                  state.initialEvidenceUrls.push(upRes.webViewLink);
+                  var logRow = {
+                    'Log ID': 'LOG-' + capaId + '-' + Date.now() + '-' + f.fileId,
+                    'CAPA ID': capaId,
+                    'Date': new Date().toISOString().split('T')[0],
+                    'Note': 'Photo automatically carried over from source Mock Drill ' + sourceDrillId + '.',
+                    'Photo URL': upRes.webViewLink,
+                    'Logged By': currentUserName(),
+                    'Status Change': '',
+                  };
+                  return fetch(SHEETS_URL + '?action=write&tab=' + LOG_TAB, { method: 'POST', body: JSON.stringify([logRow]) })
+                    .catch(function (err) { console.warn('carryOverDrillPhotos: capa_log write failed for fileId=' + f.fileId, err); });
+                })
                 .catch(function (err) { console.warn('carryOverDrillPhotos: uploadFilePicker POST failed for fileId=' + f.fileId, err); })
                 .then(oneDone, oneDone);
             })
