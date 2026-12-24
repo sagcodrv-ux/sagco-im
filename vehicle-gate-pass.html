@@ -251,8 +251,10 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
   function visibleRows(){
     var statIdx = colIdx(_headers, STATUS_COL);
     var dirIdx = colIdx(_headers, 'Direction');
-    var statusIdx = colIdx(_headers, 'Status');
-    var plateIdx = colIdx(_headers, 'Plate No.');
+    var apprReqIdx = colIdx(_headers, 'Approval Required');
+    var apprStatIdx = colIdx(_headers, 'Approval Status');
+    var stageIdx = colIdx(_headers, 'Stage');
+    var plateIdx = colIdx(_headers, 'Truck Plate Number');
     var driverIdx = colIdx(_headers, 'Driver Name');
     var coIdx = colIdx(_headers, 'Transport Company');
     var search = (document.getElementById('gp-search').value||'').trim().toLowerCase();
@@ -261,7 +263,10 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     return _rows.filter(function(r){
       if (statIdx >= 0 && String(r[statIdx]||'').trim().toLowerCase() === 'removed') return false;
       if (dirFilter && dirIdx >= 0 && String(r[dirIdx]||'') !== dirFilter) return false;
-      if (statusFilter && statusIdx >= 0 && String(r[statusIdx]||'') !== statusFilter) return false;
+      if (statusFilter){
+        var eff = effectiveStatus(apprReqIdx>=0?String(r[apprReqIdx]||''):'', apprStatIdx>=0?String(r[apprStatIdx]||''):'', stageIdx>=0?String(r[stageIdx]||''):'');
+        if (eff !== statusFilter) return false;
+      }
       if (search){
         var hay = ((plateIdx>=0?r[plateIdx]:'')+' '+(driverIdx>=0?r[driverIdx]:'')+' '+(coIdx>=0?r[coIdx]:'')).toLowerCase();
         if (hay.indexOf(search) < 0) return false;
@@ -270,13 +275,15 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     });
   }
 
-  function statusBadge(status){
+  function statusBadge(status, expired){
     var map = {
       'Pending Approval': 'amb', 'Rejected': 'red', 'Approved': 'blu',
       'Gated In': 'blu', 'Weighed In': 'blu', 'Weighed Out': 'grn',
       'Hold - Abnormal Weight': 'red', 'Closed': 'grey'
     };
-    return '<span class="gp-badge ' + (map[status]||'grey') + '">' + vEsc(status||'—') + '</span>';
+    var badge = '<span class="gp-badge ' + (map[status]||'grey') + '">' + vEsc(status||'—') + '</span>';
+    if (expired) badge += ' <span class="gp-badge red" title="Past its Valid Until time without being Closed">Expired</span>';
+    return badge;
   }
 
   function renderKpis(){
@@ -284,19 +291,23 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       var statIdx = colIdx(_headers, STATUS_COL);
       return !(statIdx >= 0 && String(r[statIdx]||'').trim().toLowerCase() === 'removed');
     });
-    var statusIdx = colIdx(_headers, 'Status');
-    var dateIdx = colIdx(_headers, 'Created Date');
-    var gateInIdx = colIdx(_headers, 'Gate-In Time');
+    var apprReqIdx = colIdx(_headers, 'Approval Required');
+    var apprStatIdx = colIdx(_headers, 'Approval Status');
+    var stageIdx = colIdx(_headers, 'Stage');
+    var dateIdx = colIdx(_headers, 'Created At');
+    var gateInIdx = colIdx(_headers, 'Gate In At');
     var loadIdx = colIdx(_headers, 'Load Type');
     var today = new Date().toISOString().slice(0,10);
     var totalToday = rows.filter(function(r){ return dateIdx>=0 && String(r[dateIdx]||'').slice(0,10) === today; }).length;
-    var pending = rows.filter(function(r){ return statusIdx>=0 && String(r[statusIdx]||'')==='Pending Approval'; }).length;
+    var pending = rows.filter(function(r){
+      return apprReqIdx>=0 && String(r[apprReqIdx]||'')==='Yes' && apprStatIdx>=0 && String(r[apprStatIdx]||'')==='Pending';
+    }).length;
     var atGate = rows.filter(function(r){
-      var s = statusIdx>=0 ? String(r[statusIdx]||'') : '';
+      var s = stageIdx>=0 ? String(r[stageIdx]||'') : '';
       return ['Gated In','Weighed In','Weighed Out','Hold - Abnormal Weight'].indexOf(s) > -1;
     }).length;
     var overdue = rows.filter(function(r){
-      var s = statusIdx>=0 ? String(r[statusIdx]||'') : '';
+      var s = stageIdx>=0 ? String(r[stageIdx]||'') : '';
       var load = loadIdx>=0 ? String(r[loadIdx]||'') : '';
       if (s !== 'Gated In' || load !== 'Bulk / Loose Material') return false;
       var t = gateInIdx>=0 ? new Date(r[gateInIdx]).getTime() : NaN;
@@ -317,17 +328,21 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     if (!rows.length){ tbody.innerHTML = '<tr><td colspan="8" class="gp-empty">No gate passes recorded yet.</td></tr>'; updateToolbar(); return; }
     var idIdx = colIdx(_headers, ID_FIELD), dirIdx = colIdx(_headers,'Direction'),
         moveIdx = colIdx(_headers,'Movement Type'), loadIdx = colIdx(_headers,'Load Type'),
-        plateIdx = colIdx(_headers,'Plate No.'), driverIdx = colIdx(_headers,'Driver Name'),
-        qtyIdx = colIdx(_headers,'Declared Quantity'), unitIdx = colIdx(_headers,'Quantity Unit'),
-        statusIdx = colIdx(_headers,'Status'), dateIdx = colIdx(_headers,'Created Date');
+        plateIdx = colIdx(_headers,'Truck Plate Number'), driverIdx = colIdx(_headers,'Driver Name'),
+        qtyIdx = colIdx(_headers,'Quantity'), unitIdx = colIdx(_headers,'Unit'),
+        apprReqIdx = colIdx(_headers,'Approval Required'), apprStatIdx = colIdx(_headers,'Approval Status'),
+        stageIdx = colIdx(_headers,'Stage'), validUntilIdx = colIdx(_headers,'Valid Until'),
+        dateIdx = colIdx(_headers,'Created At');
     rows.sort(function(a,b){ return String(b[idIdx]||'').localeCompare(String(a[idIdx]||'')); });
     tbody.innerHTML = rows.map(function(r){
       var id = r[idIdx];
+      var eff = effectiveStatus(apprReqIdx>=0?String(r[apprReqIdx]||''):'', apprStatIdx>=0?String(r[apprStatIdx]||''):'', stageIdx>=0?String(r[stageIdx]||''):'');
+      var expired = validUntilIdx>=0 ? isPastValidUntil({'Valid Until': r[validUntilIdx], 'Stage': stageIdx>=0?r[stageIdx]:''}) : false;
       return '<tr class="'+(String(id)===String(_selected)?'sel':'')+'" onclick="GP.selectRow(\''+vEsc(id)+'\')">'
         + '<td><b>'+vEsc(id)+'</b></td><td>'+vEsc(r[dirIdx])+'</td><td>'+vEsc(r[moveIdx])+'</td><td>'+vEsc(r[loadIdx])+'</td>'
         + '<td>'+vEsc(r[plateIdx])+' / '+vEsc(r[driverIdx])+'</td>'
         + '<td>'+vEsc(r[qtyIdx])+' '+vEsc(r[unitIdx])+'</td>'
-        + '<td>'+statusBadge(statusIdx>=0?r[statusIdx]:'')+'</td>'
+        + '<td>'+statusBadge(eff, expired)+'</td>'
         + '<td>'+fmtDt(dateIdx>=0?r[dateIdx]:'')+'</td></tr>';
     }).join('');
     updateToolbar();
@@ -335,15 +350,17 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
 
   function updateToolbar(){
     var rec = _selected ? recOf(_selected) : null;
-    var status = rec ? String(rec['Status']||'') : '';
+    var apprReq = rec ? String(rec['Approval Required']||'') : '';
+    var apprStat = rec ? String(rec['Approval Status']||'') : '';
+    var stage = rec ? String(rec['Stage']||'') : '';
     var load = rec ? String(rec['Load Type']||'') : '';
-    document.getElementById('gp-tb-edit').disabled = !rec || ['Pending Approval','Approved'].indexOf(status) < 0;
-    document.getElementById('gp-tb-approve').disabled = !rec || status !== 'Pending Approval';
-    document.getElementById('gp-tb-gatein').disabled = !rec || status !== 'Approved';
-    document.getElementById('gp-tb-weighin').disabled = !rec || status !== 'Gated In' || load !== 'Bulk / Loose Material';
-    document.getElementById('gp-tb-weighout').disabled = !rec || status !== 'Weighed In';
-    document.getElementById('gp-tb-override').disabled = !rec || status !== 'Hold - Abnormal Weight';
-    document.getElementById('gp-tb-gateout').disabled = !rec || ['Gated In','Weighed Out'].indexOf(status) < 0 || (status === 'Gated In' && load === 'Bulk / Loose Material');
+    document.getElementById('gp-tb-edit').disabled = !rec || stage !== 'Created';
+    document.getElementById('gp-tb-approve').disabled = !rec || apprReq !== 'Yes' || apprStat !== 'Pending';
+    document.getElementById('gp-tb-gatein').disabled = !rec || stage !== 'Created' || (apprReq === 'Yes' && apprStat !== 'Approved');
+    document.getElementById('gp-tb-weighin').disabled = !rec || stage !== 'Gated In' || load !== 'Bulk / Loose Material';
+    document.getElementById('gp-tb-weighout').disabled = !rec || stage !== 'Weighed In';
+    document.getElementById('gp-tb-override').disabled = !rec || stage !== 'Hold - Abnormal Weight';
+    document.getElementById('gp-tb-gateout').disabled = !rec || (stage !== 'Gated In' && stage !== 'Weighed Out') || (stage === 'Gated In' && load === 'Bulk / Loose Material');
     document.getElementById('gp-tb-remove').disabled = !rec;
     var escBtn = document.getElementById('gp-tb-escalate');
     var existingRef = rec ? String(rec['Action Reference']||'').trim() : '';
@@ -389,27 +406,35 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
         + '<div class="gp-field"><label>Movement Type</label><select id="gpn-movement"></select></div>'
         + '<div class="gp-field"><label>Load Type</label><select id="gpn-loadtype">'
           + LOAD_TYPES.map(function(l){ return '<option value="'+vEsc(l)+'">'+l+'</option>'; }).join('') + '</select></div>'
-        + '<div class="gp-field"><label>Declared Quantity</label><input type="number" id="gpn-qty" step="any"></div>'
-        + '<div class="gp-field"><label>Quantity Unit</label><input type="text" id="gpn-unit" placeholder="kg / MT / pcs"></div>'
+        + '<div class="gp-field"><label>Quantity</label><input type="number" id="gpn-qty" step="any"></div>'
+        + '<div class="gp-field"><label>Unit</label><input type="text" id="gpn-unit" placeholder="kg / MT / pcs"></div>'
         + '<div class="gp-field full" id="gpn-smarttracker-wrap" style="display:none"><label>Smart Tracker Reference</label><input type="text" id="gpn-smarttracker"></div>'
-        + '<div class="gp-field full"><label>Material / Description</label><input type="text" id="gpn-material"></div>'
+        + '<div class="gp-field full"><label>Material Description</label><input type="text" id="gpn-material"></div>'
+        + '<div class="gp-field full"><label>Delivery Note / PO Number</label><input type="text" id="gpn-ponum"></div>'
+        + '<div class="gp-field" id="gpn-preapproved-wrap" style="display:none"><label>Pre-Approved (obtained in advance)</label><select id="gpn-preapproved"><option value="No">No</option><option value="Yes">Yes</option></select></div>'
+        + '<div class="gp-field"><label>Valid Until (optional)</label><input type="datetime-local" id="gpn-validuntil"></div>'
         + '<div class="gp-sec-hd">Vehicle &amp; Driver</div>'
-        + '<div class="gp-field"><label>Plate No.</label><input type="text" id="gpn-plate"></div>'
+        + '<div class="gp-field"><label>Truck Plate Number</label><input type="text" id="gpn-plate"></div>'
         + '<div class="gp-field"><label>Driver Name</label><input type="text" id="gpn-driver"></div>'
-        + '<div class="gp-field"><label>Transport Company</label><input type="text" id="gpn-transco"></div>'
-        + '<div class="gp-field"><label>Requested By (Dept.)</label><input type="text" id="gpn-reqdept"></div>'
-        + '<div class="gp-field full"><label>Customer / Supplier / Destination</label><input type="text" id="gpn-counterparty"></div>'
+        + '<div class="gp-field full"><label>Transport Company</label><input type="text" id="gpn-transco"></div>'
+        + '<div class="gp-field full"><label>Remarks (optional)</label><textarea id="gpn-remarks"></textarea></div>'
         + '</div>'
         + '<div class="gp-modal-actions"><button class="gp-btn" id="gpn-cancel">Cancel</button><button class="gp-btn gp-btn-add" id="gpn-save">Save</button></div>';
       openModal('New Gate Pass — ' + passId, html, function(root){
         var dirSel = root.querySelector('#gpn-direction');
         var moveSel = root.querySelector('#gpn-movement');
         var loadSel = root.querySelector('#gpn-loadtype');
+        function approvalWouldBeRequired(){ return dirSel.value === 'Out' && loadSel.value !== 'No Material / Visit'; }
         function refreshMovement(){
           moveSel.innerHTML = MOVEMENT_TYPES[dirSel.value].map(function(m){ return '<option value="'+vEsc(m)+'">'+m+'</option>'; }).join('');
+          refreshPreApproved();
         }
         function refreshSmartTracker(){
           root.querySelector('#gpn-smarttracker-wrap').style.display = (loadSel.value === 'Palletized Finished Goods') ? '' : 'none';
+          refreshPreApproved();
+        }
+        function refreshPreApproved(){
+          root.querySelector('#gpn-preapproved-wrap').style.display = approvalWouldBeRequired() ? '' : 'none';
         }
         dirSel.onchange = refreshMovement; refreshMovement();
         loadSel.onchange = refreshSmartTracker; refreshSmartTracker();
@@ -419,27 +444,34 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           var qty = root.querySelector('#gpn-qty').value;
           var plate = root.querySelector('#gpn-plate').value.trim();
           var driver = root.querySelector('#gpn-driver').value.trim();
-          if (!plate || !driver){ alert('Plate No. and Driver Name are required.'); return; }
-          if (loadType !== 'No Material / Visit' && !qty){ alert('Declared Quantity is required for this load type.'); return; }
-          var approvalRequired = (direction === 'Out' && loadType !== 'No Material / Visit');
+          if (!plate || !driver){ alert('Truck Plate Number and Driver Name are required.'); return; }
+          if (loadType !== 'No Material / Visit' && !qty){ alert('Quantity is required for this load type.'); return; }
+          var approvalRequired = approvalWouldBeRequired();
+          var preApproved = approvalRequired && root.querySelector('#gpn-preapproved').value === 'Yes';
+          var remarks = root.querySelector('#gpn-remarks').value.trim();
           var values = {};
           values[ID_FIELD] = passId;
           values['Direction'] = direction;
           values['Movement Type'] = moveSel.value;
           values['Load Type'] = loadType;
-          values['Declared Quantity'] = qty;
-          values['Quantity Unit'] = root.querySelector('#gpn-unit').value.trim();
-          values['Material / Description'] = root.querySelector('#gpn-material').value.trim();
+          values['Pre-Approved'] = approvalRequired ? (preApproved ? 'Yes' : 'No') : '';
+          values['Valid Until'] = root.querySelector('#gpn-validuntil').value || '';
+          values['Material Description'] = root.querySelector('#gpn-material').value.trim();
+          values['Quantity'] = qty;
+          values['Unit'] = root.querySelector('#gpn-unit').value.trim();
           values['Smart Tracker Reference'] = root.querySelector('#gpn-smarttracker').value.trim();
-          values['Plate No.'] = plate;
+          values['Delivery Note / PO Number'] = root.querySelector('#gpn-ponum').value.trim();
+          values['Truck Plate Number'] = plate;
           values['Driver Name'] = driver;
           values['Transport Company'] = root.querySelector('#gpn-transco').value.trim();
-          values['Requested By (Dept.)'] = root.querySelector('#gpn-reqdept').value.trim();
-          values['Customer / Supplier / Destination'] = root.querySelector('#gpn-counterparty').value.trim();
-          values['Status'] = approvalRequired ? 'Pending Approval' : 'Approved';
-          values['QR Code'] = 'SAGCO-GP:' + passId;
           values['Created By'] = currentUserName();
-          values['Created Date'] = nowIso();
+          values['Created At'] = nowIso();
+          values['Approval Required'] = approvalRequired ? 'Yes' : 'No';
+          values['Approval Status'] = !approvalRequired ? 'N/A' : (preApproved ? 'Approved' : 'Pending');
+          if (preApproved){ values['Approved By'] = currentUserName(); values['Approved At'] = nowIso(); }
+          values['Stage'] = 'Created';
+          values['QR Token'] = 'SAGCO-GP:' + passId;
+          values['Remarks'] = preApproved ? (remarks ? remarks + ' | Pre-approved at creation.' : 'Pre-approved at creation.') : remarks;
           values[STATUS_COL] = 'Active';
           postJSON('write', {tab: TAB_KEY}, [values]).then(function(res){
             if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
@@ -450,30 +482,32 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       });
     },
 
-    // ---- Edit (basic fields only, pre-Gate-In) ----
+    // ---- Edit (basic fields only, Stage === 'Created') ----
     openEdit: function(id){
       if (!can('edit') || !id) return;
       var rec = recOf(id);
       if (!rec) return alert('Record not found — try refreshing.');
       var html = '<div class="gp-modal-grid">'
-        + '<div class="gp-field"><label>Plate No.</label><input type="text" id="gpe-plate" value="'+vEsc(rec['Plate No.'])+'"></div>'
+        + '<div class="gp-field"><label>Truck Plate Number</label><input type="text" id="gpe-plate" value="'+vEsc(rec['Truck Plate Number'])+'"></div>'
         + '<div class="gp-field"><label>Driver Name</label><input type="text" id="gpe-driver" value="'+vEsc(rec['Driver Name'])+'"></div>'
         + '<div class="gp-field"><label>Transport Company</label><input type="text" id="gpe-transco" value="'+vEsc(rec['Transport Company'])+'"></div>'
-        + '<div class="gp-field"><label>Declared Quantity</label><input type="number" step="any" id="gpe-qty" value="'+vEsc(rec['Declared Quantity'])+'"></div>'
-        + '<div class="gp-field"><label>Quantity Unit</label><input type="text" id="gpe-unit" value="'+vEsc(rec['Quantity Unit'])+'"></div>'
-        + '<div class="gp-field full"><label>Material / Description</label><input type="text" id="gpe-material" value="'+vEsc(rec['Material / Description'])+'"></div>'
+        + '<div class="gp-field"><label>Quantity</label><input type="number" step="any" id="gpe-qty" value="'+vEsc(rec['Quantity'])+'"></div>'
+        + '<div class="gp-field"><label>Unit</label><input type="text" id="gpe-unit" value="'+vEsc(rec['Unit'])+'"></div>'
+        + '<div class="gp-field full"><label>Material Description</label><input type="text" id="gpe-material" value="'+vEsc(rec['Material Description'])+'"></div>'
+        + '<div class="gp-field full"><label>Delivery Note / PO Number</label><input type="text" id="gpe-ponum" value="'+vEsc(rec['Delivery Note / PO Number'])+'"></div>'
         + '</div>'
         + '<div class="gp-modal-actions"><button class="gp-btn" id="gpe-cancel">Cancel</button><button class="gp-btn gp-btn-add" id="gpe-save">Save</button></div>';
       openModal('Edit Gate Pass — ' + id, html, function(root){
         root.querySelector('#gpe-cancel').onclick = closeModal;
         root.querySelector('#gpe-save').onclick = function(){
           var values = {
-            'Plate No.': root.querySelector('#gpe-plate').value.trim(),
+            'Truck Plate Number': root.querySelector('#gpe-plate').value.trim(),
             'Driver Name': root.querySelector('#gpe-driver').value.trim(),
             'Transport Company': root.querySelector('#gpe-transco').value.trim(),
-            'Declared Quantity': root.querySelector('#gpe-qty').value,
-            'Quantity Unit': root.querySelector('#gpe-unit').value.trim(),
-            'Material / Description': root.querySelector('#gpe-material').value.trim()
+            'Quantity': root.querySelector('#gpe-qty').value,
+            'Unit': root.querySelector('#gpe-unit').value.trim(),
+            'Material Description': root.querySelector('#gpe-material').value.trim(),
+            'Delivery Note / PO Number': root.querySelector('#gpe-ponum').value.trim()
           };
           postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, values).then(function(res){
             if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
@@ -490,7 +524,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       if (!rec) return alert('Record not found — try refreshing.');
       var html = '<div class="gp-modal-grid">'
         + '<div class="gp-field"><label>Decision</label><select id="gpa-decision"><option value="Approved">Approve</option><option value="Rejected">Reject</option></select></div>'
-        + '<div class="gp-field"><label>Deputy Approval</label><select id="gpa-deputy"><option value="No">No</option><option value="Yes">Yes</option></select></div>'
+        + '<div class="gp-field"><label>Approved As Deputy</label><select id="gpa-deputy"><option value="No">No</option><option value="Yes">Yes</option></select></div>'
         + '<div class="gp-field full" id="gpa-reason-wrap" style="display:none"><label>Rejection Reason</label><textarea id="gpa-reason"></textarea></div>'
         + '</div>'
         + '<div class="gp-modal-actions"><button class="gp-btn" id="gpa-cancel">Cancel</button><button class="gp-btn gp-btn-add" id="gpa-save">Save</button></div>';
@@ -506,11 +540,12 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           var values = {
             'Approval Status': decision,
             'Approved By': currentUserName(),
-            'Approval Date': nowIso(),
-            'Deputy Approval': root.querySelector('#gpa-deputy').value,
-            'Rejection Reason': decision === 'Rejected' ? reason : '',
-            'Status': decision
+            'Approved At': nowIso(),
+            'Approved As Deputy': root.querySelector('#gpa-deputy').value
           };
+          if (decision === 'Rejected'){
+            values['Remarks'] = (rec['Remarks'] ? rec['Remarks'] + ' | ' : '') + 'Rejected: ' + reason;
+          }
           postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, values).then(function(res){
             if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
             closeModal(); loadAll();
@@ -532,7 +567,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           var guard = root.querySelector('#gpi-guard').value.trim();
           if (!guard){ alert('Guard name is required.'); return; }
           postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, {
-            'Gate-In Guard': guard, 'Gate-In Time': nowIso(), 'Status': 'Gated In'
+            'Gate In Guard': guard, 'Gate In At': nowIso(), 'Stage': 'Gated In'
           }).then(function(res){
             if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
             closeModal(); _selected = null; loadAll();
@@ -565,10 +600,10 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
             var values = {};
             if (stage === 'in'){
               values['Weight In (kg)'] = weight;
-              values['Weighed By (In)'] = by;
-              values['Weigh-In Time'] = nowIso();
-              if (dataUrl) values['Weigh-In Photo'] = dataUrl;
-              values['Status'] = 'Weighed In';
+              values['Weighed In By'] = by;
+              values['Weighed In At'] = nowIso();
+              if (dataUrl) values['Weigh In Photo'] = dataUrl;
+              values['Stage'] = 'Weighed In';
               postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, values).then(function(res){
                 if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); saveBtn.disabled=false; return; }
                 closeModal(); _selected = null; loadAll();
@@ -577,16 +612,17 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
               var weightIn = parseFloat(rec['Weight In (kg)']);
               var weightOut = parseFloat(weight);
               var net = Math.abs(weightOut - weightIn);
-              var declared = parseFloat(rec['Declared Quantity']) || 0;
+              var declared = parseFloat(rec['Quantity']) || 0;
               var pctOff = declared ? Math.abs(net - declared) / declared : 0;
               var abnormal = declared > 0 && pctOff > TOLERANCE_PCT;
               values['Weight Out (kg)'] = weightOut;
-              values['Weighed By (Out)'] = by;
-              values['Weigh-Out Time'] = nowIso();
-              if (dataUrl) values['Weigh-Out Photo'] = dataUrl;
+              values['Weighed Out By'] = by;
+              values['Weighed Out At'] = nowIso();
+              if (dataUrl) values['Weigh Out Photo'] = dataUrl;
               values['Net Weight (kg)'] = net.toFixed(2);
-              values['Tolerance Check Result'] = abnormal ? 'Abnormal' : 'OK';
-              values['Status'] = abnormal ? 'Hold - Abnormal Weight' : 'Weighed Out';
+              values['Weight Tolerance %'] = (TOLERANCE_PCT*100);
+              values['Weight Check Result'] = abnormal ? 'Abnormal' : 'OK';
+              values['Stage'] = abnormal ? 'Hold - Abnormal Weight' : 'Weighed Out';
               postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, values).then(function(res){
                 if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); saveBtn.disabled=false; return; }
                 closeModal(); _selected = null; loadAll();
@@ -612,11 +648,10 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           var reason = root.querySelector('#gpo-reason').value.trim();
           if (!reason){ alert('An override reason is required.'); return; }
           postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, {
-            'Override By': root.querySelector('#gpo-by').value.trim(),
-            'Override Reason': reason,
-            'Override Date': nowIso(),
-            'Tolerance Check Result': 'Abnormal (Overridden)',
-            'Status': 'Weighed Out'
+            'Weight Override By': root.querySelector('#gpo-by').value.trim(),
+            'Weight Override Reason': reason,
+            'Weight Check Result': 'Abnormal (Overridden)',
+            'Stage': 'Weighed Out'
           }).then(function(res){
             if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
             closeModal(); _selected = null; loadAll();
@@ -645,11 +680,11 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           if (!c1 || !c2 || !c3){ alert('All three security checks must be answered.'); return; }
           if (c1 === 'No' || c2 === 'No' || c3 === 'No'){ alert('Gate-Out cannot be closed while a security check is No. Resolve the issue (e.g. raise a violation / escalate) before closing this pass.'); return; }
           postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, {
-            'Gate-Out Guard': guard, 'Gate-Out Time': nowIso(),
-            'Security Check - Cargo Matches Paperwork': c1,
-            'Security Check - Seals Intact': c2,
-            'Security Check - No Unauthorized Items': c3,
-            'Status': 'Closed'
+            'Gate Out Guard': guard, 'Gate Out At': nowIso(),
+            'Cargo Matches Paperwork': c1,
+            'Seals Intact': c2,
+            'No Unauthorized Items': c3,
+            'Stage': 'Closed'
           }).then(function(res){
             if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
             closeModal(); _selected = null; loadAll();
@@ -674,7 +709,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       if (String(rec['Action Reference']||'').trim()){
         return alert('This record was already escalated — see Action Register record ' + rec['Action Reference'] + '.');
       }
-      var descParts = ['Vehicle Gate Pass: ' + id, 'Direction: ' + (rec['Direction']||''), 'Movement: ' + (rec['Movement Type']||''), 'Plate: ' + (rec['Plate No.']||'')];
+      var descParts = ['Vehicle Gate Pass: ' + id, 'Direction: ' + (rec['Direction']||''), 'Movement: ' + (rec['Movement Type']||''), 'Plate: ' + (rec['Truck Plate Number']||'')];
       var ctx = { passId: id, description: descParts.join('\n'), date: new Date().toISOString().slice(0,10) };
       try { sessionStorage.setItem('incomingVehicleGatePassContext', JSON.stringify(ctx)); } catch(e){ /* not fatal */ }
       window.open('action-register.html?fromVehicleGatePass=' + encodeURIComponent(id) + '&lane=ACT', '_blank');
@@ -716,7 +751,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
             resultEl.innerHTML = '<div class="gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">✗ Not found — no gate pass with that ID.</div>';
             return;
           }
-          var status = String(rec['Status']||'');
+          var status = effectiveStatusOfRec(rec);
           if (status === 'Rejected'){
             resultEl.innerHTML = '<div class="gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">✗ Rejected — this pass was not approved.</div>';
             return;
@@ -725,15 +760,15 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
             resultEl.innerHTML = '<div class="gp-verify-result" style="background:rgba(232,179,57,.15);color:#ffe9b8">⏳ Not yet approved — awaiting store manager / deputy sign-off.</div>';
             return;
           }
-          var createdT = new Date(rec['Created Date']).getTime();
-          var stale = !isNaN(createdT) && ['Pending Approval','Approved'].indexOf(status) > -1 && (Date.now()-createdT)/3600000 > 24;
-          if (stale){
-            resultEl.innerHTML = '<div class="gp-verify-result" style="background:rgba(232,179,57,.15);color:#ffe9b8">⏳ Expired — this pass was approved more than 24 hours ago and never gated in. Re-issue a new pass.</div>';
+          var createdT = new Date(rec['Created At']).getTime();
+          var stale = !isNaN(createdT) && String(rec['Stage']||'') === 'Created' && (Date.now()-createdT)/3600000 > 24;
+          if (stale || isPastValidUntil(rec)){
+            resultEl.innerHTML = '<div class="gp-verify-result" style="background:rgba(232,179,57,.15);color:#ffe9b8">⏳ Expired — this pass is past its validity window and was never gated in. Re-issue a new pass.</div>';
             return;
           }
           resultEl.innerHTML = '<div class="gp-verify-result" style="background:rgba(79,203,158,.15);color:#c9f5e4">'
             + '✓ ' + vEsc(status) + '<br>Direction: ' + vEsc(rec['Direction']) + ' · Movement: ' + vEsc(rec['Movement Type'])
-            + '<br>Plate: ' + vEsc(rec['Plate No.']) + ' · Driver: ' + vEsc(rec['Driver Name'])
+            + '<br>Plate: ' + vEsc(rec['Truck Plate Number']) + ' · Driver: ' + vEsc(rec['Driver Name'])
             + '<br>Transport Co.: ' + vEsc(rec['Transport Company']) + '</div>';
         }
         root.querySelector('#gpv-check').onclick = doVerify;
