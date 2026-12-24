@@ -162,6 +162,11 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
 .inc-slip-actions button{flex:1;padding:11px;border-radius:8px;border:none;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer}
 .inc-slip-print-btn{background:var(--idw-bg3);color:var(--idw-text);border:1px solid var(--idw-border) !important}
 .inc-slip-close-btn{background:var(--idw-bg2);color:var(--idw-text-muted);border:1px solid var(--idw-border) !important}
+.inc-dark-wrap .rcf-wrap{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:2px}
+.inc-dark-wrap .rcf-group{background:var(--idw-bg3);border:1px solid var(--idw-border);border-radius:6px;padding:8px 10px}
+.inc-dark-wrap .rcf-group-title{font-size:10px;font-weight:700;color:var(--idw-text-muted);text-transform:uppercase;letter-spacing:.3px;margin-bottom:6px}
+.inc-dark-wrap .rcf-item{display:block;font-size:11px;color:var(--idw-text);padding:2px 0;cursor:pointer}
+.inc-dark-wrap .rcf-item input{margin-right:6px}
 .inc-slip-page{background:#fff}
 .inc-slip-page + .inc-slip-page{margin-top:22px;padding-top:18px;border-top:2px dashed #ccc}
 .inc-slip-pageno{font-size:10px;color:#888;text-align:right;margin-top:10px}
@@ -351,11 +356,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       idCol: 'Incident ID', idEditable: true,
       idPrefix: 'INC-2026-', idPad: 3,
       fields: ['Incident ID','Date','Time','Classification','Location','Equipment Involved','Description','Injury?','Injured Person',
-               'Card No.','Employee ID','Department','Join Date','Age',
-               'Nature of Injury','Injury Type','Affected Body Part','Outside Assistance Used',
+               'Card No.','Employee ID','Department','Designation','Join Date','Age','Injured Person Mobile',
+               'Nature of Injury','Injury Type','Affected Body Part','Outside Assistance Used','Male Nurse Name',
                'LTI?','LWD','PPE Used Correctly','PPE Specify','Same Event Before','Further Investigation Required',
                'Investigated By','Investigator Mobile',
-               'Root Cause','Direct Cause','Total Cost',
+               'Notified By','Notified By Date','Notified By Comment','Acknowledged By SUI','Acknowledged By SUI Date','Acknowledged By SUI Comment',
+               'Chronology','Unit','Line',
+               'Root Cause','Root Cause Factors','Direct Cause','Final Assessment','Remarks','Total Cost',
+               'Verified By','Verified By Date','Verified By Mobile','Reviewed By','Reviewed By Date','Reviewed By Mobile',
                'Consequence','Likelihood','RA Score','RA Level','Corrective Action','Status'],
       /* Notification Required removed (Issam, 2026-10-07) — the field
          sat in the form with nothing anywhere reading it: no gating
@@ -374,10 +382,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       // what, did the same event happen before, further investigation
       // required, investigated by/mobile) fields — all gated the same
       // way as the original four, only shown when Injury? = Yes.
-      injuryDetailFields: ['Injured Person','Card No.','Employee ID','Department','Join Date','Age',
-        'Nature of Injury','Injury Type','Affected Body Part','Outside Assistance Used',
+      injuryDetailFields: ['Injured Person','Card No.','Employee ID','Department','Designation','Join Date','Age','Injured Person Mobile',
+        'Nature of Injury','Injury Type','Affected Body Part','Outside Assistance Used','Male Nurse Name',
         'LTI?','LWD','PPE Used Correctly','PPE Specify','Same Event Before','Further Investigation Required',
-        'Investigated By','Investigator Mobile'],
+        'Investigated By','Investigator Mobile',
+        'Notified By','Notified By Date','Notified By Comment','Acknowledged By SUI','Acknowledged By SUI Date','Acknowledged By SUI Comment',
+        'Verified By','Verified By Date','Verified By Mobile','Reviewed By','Reviewed By Date','Reviewed By Mobile'],
       /* Compact default table view (Issam, 2026-10-07) — everything
          else (Injured Person, Nature of Injury, LTI?, Root Cause,
          Direct Cause, LWD, Total Cost, Corrective Action, Consequence,
@@ -1527,12 +1537,22 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var listEl = document.getElementById('inc-modal-bodymap-list');
     var sysEl = document.getElementById('inc-modal-bodysystems');
     if (!svg || !valueEl) return;
-    var selected = {};
-    String(valueEl.value||'').split(',').forEach(function(s){ s = s.trim(); if (s) selected[s] = true; });
+    // Rev.178 (Issam, voice, 2026-12-24) — keyed in lowercase now (same
+    // normalization as bodyDiagramStaticSvgHtml_) so a value that ends up
+    // in the sheet with different casing or stray spacing — e.g. typed
+    // straight into the cell rather than picked on the diagram — still
+    // highlights here and on the Print Slip, instead of silently
+    // matching nothing. selectedLabel_ keeps the original on-screen
+    // casing for display and for what gets written back on save.
+    var selected = {}, selectedLabel_ = {};
+    String(valueEl.value||'').split(',').forEach(function(s){
+      s = s.trim(); if (!s) return;
+      selected[s.toLowerCase()] = true; selectedLabel_[s.toLowerCase()] = s;
+    });
     function refresh(){
-      var parts = Object.keys(selected).filter(function(k){ return selected[k]; });
+      var parts = Object.keys(selected).filter(function(k){ return selected[k]; }).map(function(k){ return selectedLabel_[k]; });
       svg.querySelectorAll('.ibm-part').forEach(function(el){
-        el.classList.toggle('ibm-sel', !!selected[el.getAttribute('data-part')]);
+        el.classList.toggle('ibm-sel', !!selected[String(el.getAttribute('data-part')).toLowerCase()]);
       });
       var all = parts.slice();
       if (sysEl && sysEl.checked) all.push('Body systems');
@@ -1542,7 +1562,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     svg.querySelectorAll('.ibm-part').forEach(function(el){
       el.addEventListener('click', function(){
         var part = el.getAttribute('data-part');
-        selected[part] = !selected[part];
+        var key = part.toLowerCase();
+        selected[key] = !selected[key];
+        selectedLabel_[key] = part;
         refresh();
       });
     });
@@ -1554,12 +1576,20 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
      (the slip is a printout of what was already saved, not a place to
      change it). */
   function bodyDiagramStaticSvgHtml_(valueStr){
+    // Rev.178 (Issam, voice, 2026-12-24) — "it's not shown... used on the
+    // slip": the saved value can reach here slightly differently cased
+    // or spaced than when it was first picked on the diagram (e.g. a
+    // value typed straight into the Google Sheet cell, or a stray extra
+    // space from a manual edit) — matched case-sensitively before, a
+    // part name that didn't match byte-for-byte just silently failed to
+    // highlight. Normalized (trim + lowercase) on both sides now, so
+    // "hand", " Hand", "HAND" all still mark the same part.
     var selected = {};
-    String(valueStr||'').split(',').forEach(function(s){ s = s.trim(); if (s) selected[s] = true; });
+    String(valueStr||'').split(',').forEach(function(s){ s = s.trim().toLowerCase(); if (s) selected[s] = true; });
     function shapes(list){
       return list.map(function(p){
         var html = ibmShape_(p[0], p[1], p[2]);
-        return selected[p[0]] ? html.replace('class="ibm-part"', 'class="ibm-part ibm-sel"') : html;
+        return selected[String(p[0]).toLowerCase()] ? html.replace('class="ibm-part"', 'class="ibm-part ibm-sel"') : html;
       }).join('');
     }
     return '<svg viewBox="0 0 300 206" width="100%" style="max-width:380px;display:block;margin:0 auto">' +
@@ -1568,6 +1598,50 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       '<text x="215" y="12" class="ibm-title" style="fill:#15223f">BACK</text>' +
       '<g transform="translate(150,14)">' + shapes(IBM_PARTS_BACK_) + '</g>' +
     '</svg>';
+  }
+  // Rev.179 (Issam, 2026-12-24) — "use the same report... to print on
+  // the incident register": HSE-FRM-20 Part II's "Root cause analysis"
+  // checklist, reproduced as four checkbox groups (Unsafe Conditions /
+  // Unsafe Actions / Job Factors / Personal factors), stored as one
+  // comma-joined value on the "Root Cause Factors" field — same
+  // click-to-toggle-then-serialize recipe as the body diagram above,
+  // kept separate from the existing free-text "Root Cause"/"Direct
+  // Cause" fields rather than replacing them (those already feed
+  // CAPA hand-off elsewhere — see isCapaEligible/raLevelToCapaSeverity).
+  var ROOT_CAUSE_GROUPS_ = [
+    ['Unsafe Conditions', ['Defective equipment or tool','Defective material','Sub-standard housekeeping',
+      'Inadequate illumination/ventilation','Slipped/Broken/Worn Tool','Slippery Walking Surfaces','Poor equipment or tool placement']],
+    ['Unsafe Actions', ['Incorrect tool selection','Neglecting Safety Procedures','PPE not available']],
+    ['Job Factors', ['Lack of Supervision','Lack of Resources','Lack of Preparation','No or poor procedures',
+      'PPE not suitable for the task','Tool not available','Equipment or tool not suitable for task',
+      'Poor maintenance or design','Mechanical Failure','Lack of Contractor Management','Lack of Communication']],
+    ['Personal factors', ['Improper/Inadequate Training','Lack of competency','Mental Distractions',
+      'Lack of Awareness','Overconfidence','Shortcuts','Rushing']]
+  ];
+  function rootCauseFactorsHtml_(valueStr){
+    var selected = {};
+    String(valueStr||'').split(',').forEach(function(s){ s = s.trim().toLowerCase(); if (s) selected[s] = true; });
+    var groupsHtml = ROOT_CAUSE_GROUPS_.map(function(g){
+      var items = g[1].map(function(item){
+        var checked = selected[item.toLowerCase()] ? ' checked' : '';
+        return '<label class="rcf-item"><input type="checkbox" class="rcf-check" data-rcf="'+esc(item)+'"'+checked+'> '+esc(item)+'</label>';
+      }).join('');
+      return '<div class="rcf-group"><div class="rcf-group-title">'+esc(g[0])+'</div>'+items+'</div>';
+    }).join('');
+    return '<div class="rcf-wrap">' + groupsHtml +
+      '<input type="hidden" data-field="Root Cause Factors" id="inc-modal-rcf-value" value="' + String(valueStr||'').replace(/"/g,'&quot;') + '">' +
+    '</div>';
+  }
+  function wireRootCauseFactors_(root){
+    var valueEl = document.getElementById('inc-modal-rcf-value');
+    if (!valueEl) return;
+    var boxes = root.querySelectorAll('.rcf-check');
+    function refresh(){
+      var picked = [];
+      boxes.forEach(function(b){ if (b.checked) picked.push(b.getAttribute('data-rcf')); });
+      valueEl.value = picked.join(', ');
+    }
+    boxes.forEach(function(b){ b.addEventListener('change', refresh); });
   }
   /* Rev.174 (Issam, voice, 2026-12-24) — "Print Slip", one button above
      the Incident Register table (not per-row), building on the record
@@ -1603,6 +1677,20 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       return '<div class="inc-slip-head"><div><div class="co">SAUDI ARABIAN GLASS CO. (SAGCO)</div><div class="sub">Incident Notification</div></div>'
         + '<div class="idbox"><b>'+esc(r['Incident ID']||'')+'</b>'+esc(r['Date']||'')+'</div></div>';
     };
+    // Rev.179 (Issam, 2026-12-24) — "use the same report enclosed as the
+    // slip to print on the incident register": field order below now
+    // follows the actual HSE-FRM-20.docx template he attached, section
+    // for section (Person involved → Affected Body Part → Accident
+    // Details → Male Nurse → Nature of Injury → Brief of what happen →
+    // Outside assistance → Remarks → Notified by/Acknowledged by SUI,
+    // then Part II's Chronology → location → PPE → Root cause analysis
+    // → Same event/Further investigation → Final assessment →
+    // Corrective action → Investigated/Verified/Reviewed by), not the
+    // sheet's own column order. Risk-rating fields (Consequence,
+    // Likelihood, RA Score/Level, Total Cost, Status) are SAGCO's own
+    // additions beyond the paper form, so they're kept but set apart
+    // under their own heading at the end rather than folded into
+    // "Part II" as if the paper form had them.
     var part1 = '<div class="inc-slip-part">Part I — Notification</div><div class="inc-slip-sec">'
       + row('Incident ID', r['Incident ID'])
       + row('Date', r['Date'])
@@ -1616,40 +1704,71 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       part1 += row('Injured Person', r['Injured Person'])
         + row('Card No.', r['Card No.'])
         + row('Employee ID', r['Employee ID'])
+        + row('Designation', r['Designation'])
         + row('Department', r['Department'])
+        + row('Mobile No.', r['Injured Person Mobile'])
         + row('Join Date', r['Join Date'])
-        + row('Age', r['Age'])
-        + row('Nature of Injury', r['Nature of Injury'])
-        + row('Injury Type', r['Injury Type'])
-        + row('Outside Assistance Used', r['Outside Assistance Used'])
-        + row('LTI?', r['LTI?'])
-        + row('LWD', r['LWD']);
+        + row('Age', r['Age']);
     }
     part1 += '</div>';
     // Body diagram: always rendered, not gated on Injury? — shows the
     // marked parts when there are any, or "Not used" when there are
     // none, so Part I's layout never drops a section the paper form has.
-    var bodyPartVal = isInjury ? (r['Affected Body Part']||'') : '';
+    var bodyPartVal = String(r['Affected Body Part']||'').trim();
     part1 += '<div class="inc-slip-bodymap">' + bodyDiagramStaticSvgHtml_(bodyPartVal)
       + '<div class="lbl">Affected Body Part' + (bodyPartVal ? ': ' + esc(bodyPartVal) : ' — Not used') + '</div></div>';
+    if (isInjury){
+      part1 += '<div class="inc-slip-sec" style="margin-top:10px">'
+        + row('Male Nurse Name', r['Male Nurse Name'])
+        + row('Nature of Injury', r['Nature of Injury'])
+        + row('Injury Type', r['Injury Type'])
+        + row('Outside Assistance Used', r['Outside Assistance Used'])
+        + row('LTI?', r['LTI?'])
+        + row('LWD', r['LWD'])
+        + row('Remarks/Comments', r['Remarks'])
+        + row('Notified By', r['Notified By'])
+        + row('Notified By Date', r['Notified By Date'])
+        + row('Notified By Comment', r['Notified By Comment'])
+        + row('Acknowledged By SUI', r['Acknowledged By SUI'])
+        + row('Acknowledged By SUI Date', r['Acknowledged By SUI Date'])
+        + row('Acknowledged By SUI Comment', r['Acknowledged By SUI Comment'])
+        + '</div>';
+    }
     var page1 = '<div class="inc-slip-page">' + head() + part1 + '<div class="inc-slip-pageno">Page 1 of 2</div></div>';
 
     var part2 = '<div class="inc-slip-part">Part II — Investigation</div><div class="inc-slip-sec">'
+      + row('Chronology', r['Chronology'])
+      + row('Unit', r['Unit'])
+      + row('Line', r['Line']);
+    if (isInjury){
+      part2 += row('PPE Used Correctly', r['PPE Used Correctly'])
+        + row('PPE Specify', r['PPE Specify']);
+    }
+    part2 += row('Root Cause Factors', r['Root Cause Factors'])
       + row('Root Cause', r['Root Cause'])
       + row('Direct Cause', r['Direct Cause']);
     if (isInjury){
-      part2 += row('PPE Used Correctly', r['PPE Used Correctly'])
-        + row('PPE Specify', r['PPE Specify'])
-        + row('Same Event Before', r['Same Event Before'])
-        + row('Further Investigation Required', r['Further Investigation Required'])
-        + row('Investigated By', r['Investigated By'])
-        + row('Investigator Mobile', r['Investigator Mobile']);
+      part2 += row('Same Event Before', r['Same Event Before'])
+        + row('Further Investigation Required', r['Further Investigation Required']);
     }
-    part2 += row('Consequence', r['Consequence'])
+    part2 += row('Final Assessment', r['Final Assessment'])
+      + row('Corrective Action', r['Corrective Action']);
+    if (isInjury){
+      part2 += row('Investigated By', r['Investigated By'])
+        + row('Investigator Mobile', r['Investigator Mobile'])
+        + row('Verified By', r['Verified By'])
+        + row('Verified By Date', r['Verified By Date'])
+        + row('Verified By Mobile', r['Verified By Mobile'])
+        + row('Reviewed By', r['Reviewed By'])
+        + row('Reviewed By Date', r['Reviewed By Date'])
+        + row('Reviewed By Mobile', r['Reviewed By Mobile']);
+    }
+    part2 += '</div>'
+      + '<div class="inc-slip-part" style="margin-top:16px">SAGCO Risk Rating (beyond HSE-FRM-20)</div><div class="inc-slip-sec">'
+      + row('Consequence', r['Consequence'])
       + row('Likelihood', r['Likelihood'])
       + row('RA Score', r['RA Score'])
       + row('RA Level', r['RA Level'])
-      + row('Corrective Action', r['Corrective Action'])
       + row('Total Cost', r['Total Cost'])
       + row('Status', r['Status'])
       + '</div>';
@@ -1677,14 +1796,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     document.getElementById('inc-slip-modal-bg').onclick = function(e){ if(e.target.id==='inc-slip-modal-bg') root.innerHTML=''; };
   }
   function sectionForField_(f){
-    if (f === 'Incident ID' || f === 'Classification' || f === 'Description') return 'What happened';
-    if (f === 'Location' || f === 'Date' || f === 'Time' || f === 'Equipment Involved') return 'Where & when';
-    if (f === 'Injury?' || f === 'Injured Person' || f === 'Card No.' || f === 'Employee ID' || f === 'Department' ||
-        f === 'Join Date' || f === 'Age' || f === 'Nature of Injury' || f === 'Injury Type' || f === 'Affected Body Part' ||
-        f === 'Outside Assistance Used' || f === 'LTI?' || f === 'LWD' || f === 'PPE Used Correctly' || f === 'PPE Specify' ||
-        f === 'Same Event Before' || f === 'Further Investigation Required' || f === 'Investigated By' || f === 'Investigator Mobile') return 'People involved';
+    if (f === 'Incident ID' || f === 'Classification' || f === 'Description' || f === 'Chronology') return 'What happened';
+    if (f === 'Location' || f === 'Date' || f === 'Time' || f === 'Equipment Involved' || f === 'Unit' || f === 'Line') return 'Where & when';
+    if (f === 'Injury?' || f === 'Injured Person' || f === 'Card No.' || f === 'Employee ID' || f === 'Department' || f === 'Designation' ||
+        f === 'Join Date' || f === 'Age' || f === 'Injured Person Mobile' || f === 'Nature of Injury' || f === 'Injury Type' || f === 'Affected Body Part' ||
+        f === 'Outside Assistance Used' || f === 'Male Nurse Name' || f === 'LTI?' || f === 'LWD' || f === 'PPE Used Correctly' || f === 'PPE Specify' ||
+        f === 'Same Event Before' || f === 'Further Investigation Required' || f === 'Investigated By' || f === 'Investigator Mobile' ||
+        f === 'Notified By' || f === 'Notified By Date' || f === 'Notified By Comment' ||
+        f === 'Acknowledged By SUI' || f === 'Acknowledged By SUI Date' || f === 'Acknowledged By SUI Comment' ||
+        f === 'Verified By' || f === 'Verified By Date' || f === 'Verified By Mobile' ||
+        f === 'Reviewed By' || f === 'Reviewed By Date' || f === 'Reviewed By Mobile') return 'People involved';
     if (f === 'Consequence' || f === 'Likelihood' || f === 'RA Score' || f === 'RA Level') return 'Risk rating';
-    if (f === 'Root Cause' || f === 'Direct Cause' || f === 'Corrective Action' || f === 'Total Cost' || f === 'Status') return 'Corrective action';
+    if (f === 'Root Cause' || f === 'Root Cause Factors' || f === 'Direct Cause' || f === 'Final Assessment' || f === 'Remarks' ||
+        f === 'Corrective Action' || f === 'Total Cost' || f === 'Status') return 'Corrective action';
     return 'Other';
   }
   /* Point (Issam, voice, 2026-12-22) — "where and when" and "what
@@ -1759,7 +1883,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
           return '<option value="'+String(s).replace(/"/g,'&quot;')+'">';
         }).join('') + '</datalist>';
       }
-      var isTextarea = (f === 'Description' || f === 'Corrective Action' || f === 'Root Cause' || f === 'Direct Cause');
+      var isTextarea = (f === 'Description' || f === 'Corrective Action' || f === 'Root Cause' || f === 'Direct Cause' ||
+        f === 'Chronology' || f === 'Final Assessment' || f === 'Remarks');
       var isTimeField = (f === 'Time');
       var inputType = isDateField ? 'date' : (isTimeField ? 'time' : 'text');
       if (isTextarea){
@@ -1798,15 +1923,36 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         }).join('');
         return '<div class="inc-field inc-injury-field" data-injury-field="1"><label>Injury Type</label><select data-field="Injury Type">' + injTypeHtml + '</select></div>';
       }
+      if (f === 'Outside Assistance Used'){
+        // Rev.179 (Issam, voice, 2026-12-24) — matches the paper form's
+        // own two choices ("No" / "Ambulance used"), not a generic
+        // Yes/No — "outside assistance" on HSE-FRM-20 only ever means
+        // an ambulance was called.
+        var oauOpts = ['No', 'Ambulance Used'];
+        var oauIsAmb = String(v).trim().toLowerCase() === 'ambulance used';
+        return '<div class="inc-field inc-injury-field" data-injury-field="1"><label>Outside Assistance Used</label>' +
+          '<select data-field="Outside Assistance Used">' +
+            '<option value="No"'+(oauIsAmb?'':' selected')+'>No</option>' +
+            '<option value="Ambulance Used"'+(oauIsAmb?' selected':'')+'>Ambulance Used</option>' +
+          '</select></div>';
+      }
+      if (f === 'Root Cause Factors'){
+        // Reproduces HSE-FRM-20 Part II's "Root cause analysis" checklist
+        // (Unsafe Conditions / Unsafe Actions / Job Factors / Personal
+        // factors) as four checkbox groups, stored as one comma-joined
+        // value on this field — same recipe as the body diagram's
+        // click-to-toggle selection, wired after render by
+        // wireRootCauseFactors_(root) below.
+        return '<div class="inc-field inc-span2"><label>Root Cause Factors <span style="font-weight:400;opacity:.7">(choose all that apply — HSE-FRM-20 checklist)</span></label>' + rootCauseFactorsHtml_(v) + '</div>';
+      }
       if (injuryDetailFields.indexOf(f) !== -1){
         // LTI? (and now the other Yes/No fields copied from HSE-FRM-20
-        // — Outside Assistance Used, PPE Used Correctly, Same Event
-        // Before, Further Investigation Required) get their own
-        // select, matching the semantics isCapaEligible/
-        // raLevelToCapaSeverity already read LTI? with — a free-text
-        // field here could drift into values those functions, or a
-        // future filter on these, don't recognize.
-        var yesNoFields_ = ['LTI?','Outside Assistance Used','PPE Used Correctly','Same Event Before','Further Investigation Required'];
+        // — PPE Used Correctly, Same Event Before, Further Investigation
+        // Required) get their own select, matching the semantics
+        // isCapaEligible/raLevelToCapaSeverity already read LTI? with —
+        // a free-text field here could drift into values those
+        // functions, or a future filter on these, don't recognize.
+        var yesNoFields_ = ['LTI?','PPE Used Correctly','Same Event Before','Further Investigation Required'];
         var inner;
         if (yesNoFields_.indexOf(f) !== -1){
           var isYes = String(v).trim().toUpperCase() === 'YES';
@@ -1936,6 +2082,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (injuryToggleEl) injuryToggleEl.addEventListener('change', applyInjuryVisibility);
     applyInjuryVisibility();
     wireBodyDiagram_(root);
+    wireRootCauseFactors_(root);
 
     if (opts && opts.existingPhotoId) loadAndRenderPhotoGrid(opts.existingPhotoId);
 
