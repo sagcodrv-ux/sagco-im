@@ -71,6 +71,9 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
   border-top:1px solid var(--gp-border);padding-top:10px;margin:12px 0 10px}
 .gp-sec-hd:first-child{border-top:none;padding-top:0;margin-top:0}
 .gp-empty{text-align:center;padding:22px 10px;color:var(--gp-text-muted);font-size:13px}
+.gp-lang-btn{font-size:11px;font-weight:700;padding:6px 11px;border-radius:7px;border:1px solid var(--gp-border-gold);
+  background:var(--gp-bg2);color:var(--gp-gold-lt);cursor:pointer;white-space:nowrap}
+[dir="rtl"] body{font-family:'Segoe UI',Tahoma,Arial,sans-serif}
 </style>
 </head>
 <body>
@@ -78,18 +81,19 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
   <div class="gp-back-row">
     <a href="index.html" class="gp-back-link">← IMS Portal</a>
     <a href="security-hub.html" class="gp-back-link">← Security Operations Hub</a>
+    <button type="button" class="gp-lang-btn" id="gpm-lang-btn" onclick="GPM.toggleLang()">عربي</button>
   </div>
-  <h1 class="gp-h1">🚛 Vehicle Gate Pass — Guard</h1>
-  <div class="gp-sub">Scan or enter a Pass ID to verify it, then Gate-In, Weigh, or Gate-Out that vehicle. Issuing, approving, and overriding a hold are done by the office on the full Vehicle Gate Pass page, not here.</div>
+  <h1 class="gp-h1">🚛 <span id="gpm-t-title">Vehicle Gate Pass — Guard</span></h1>
+  <div class="gp-sub" id="gpm-t-sub">Scan or enter a Pass ID to verify it, then Gate-In, Weigh, or Gate-Out that vehicle. Issuing, approving, and overriding a hold are done by the office on the full Vehicle Gate Pass page, not here.</div>
 
   <div class="gp-card">
-    <button class="gp-btn gp-btn-add" id="gpm-scan-btn">📷 Scan with Camera</button>
+    <button class="gp-btn gp-btn-add" id="gpm-scan-btn"><span id="gpm-t-scanbtn">📷 Scan with Camera</span></button>
     <div id="gpm-scan-area" style="display:none;text-align:center;margin:12px 0"></div>
     <div class="gp-field" style="margin-top:14px">
-      <label>Or enter the Pass ID manually</label>
+      <label id="gpm-t-manual">Or enter the Pass ID manually</label>
       <input type="text" id="gpm-code" placeholder="GP-2026-0001 or SAGCO-GP:GP-2026-0001">
     </div>
-    <button class="gp-btn" id="gpm-verify">🔍 Verify</button>
+    <button class="gp-btn" id="gpm-verify"><span id="gpm-t-verifybtn">🔍 Verify</span></button>
   </div>
 
   <div id="gpm-result"></div>
@@ -113,6 +117,107 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
   function vEsc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function colIdx(headers, name){ var out=-1; (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out=i; }); return out; }
   function nowIso(){ return new Date().toISOString(); }
+
+  /* ── i18n: English / Arabic ──────────────────────────────────────
+     Rev (Issam, voice, 2026-12-25): "this is by English and Arabic" —
+     same STR/t()/dir-switch pattern already used in security-hub.html. */
+  var LANG_KEY = 'gp_lang';
+  var _lang = (function(){ try { return (localStorage.getItem(LANG_KEY)==='ar') ? 'ar' : 'en'; } catch(e){ return 'en'; } })();
+  var STR = {
+    title:        { en:'Vehicle Gate Pass — Guard', ar:'تصريح دخول المركبة — الحارس' },
+    sub:          { en:'Scan or enter a Pass ID to verify it, then Gate-In, Weigh, or Gate-Out that vehicle. Issuing, approving, and overriding a hold are done by the office on the full Vehicle Gate Pass page, not here.', ar:'امسح أو أدخل رقم التصريح للتحقق منه، ثم قم بالدخول أو الوزن أو الخروج لتلك المركبة. الإصدار والاعتماد وإلغاء الإيقاف تتم من المكتب على الصفحة الكاملة، وليس من هنا.' },
+    scanBtn:      { en:'📷 Scan with Camera', ar:'📷 المسح بالكاميرا' },
+    manualLabel:  { en:'Or enter the Pass ID manually', ar:'أو أدخل رقم التصريح يدويًا' },
+    verifyBtn:    { en:'🔍 Verify', ar:'🔍 تحقق' },
+    lookingUp:    { en:'⏳ Looking up…', ar:'⏳ جارٍ البحث…' },
+    codeMismatch: { en:'✗ Code mismatch — this does not look like a Vehicle Gate Pass QR code.', ar:'✗ عدم تطابق الرمز — هذا لا يبدو رمز QR لتصريح دخول مركبة.' },
+    notFound:     { en:'✗ Not found — no gate pass with that ID.', ar:'✗ غير موجود — لا يوجد تصريح بهذا الرقم.' },
+    rejectedMsg:  { en:'✗ Rejected — this pass was not approved. Do not let this vehicle in.', ar:'✗ مرفوض — لم يتم اعتماد هذا التصريح. لا تسمح بدخول هذه المركبة.' },
+    pendingMsg:   { en:'⏳ Not yet approved — awaiting store manager / deputy sign-off. Do not let this vehicle in yet.', ar:'⏳ لم يُعتمد بعد — بانتظار توقيع مدير المستودع / نائبه. لا تسمح بالدخول بعد.' },
+    expiredMsg:   { en:'⏳ Expired — this pass is past its validity window and was never gated in. Office must re-issue a new pass.', ar:'⏳ منتهي الصلاحية — تجاوز هذا التصريح فترة صلاحيته ولم يُستخدم للدخول. يجب على المكتب إصدار تصريح جديد.' },
+    holdMsg:      { en:'⚠ On hold — abnormal weight. A manager/deputy must record an override on the office page before Gate-Out.', ar:'⚠ موقوف — وزن غير طبيعي. يجب على المدير/النائب تسجيل تجاوز على صفحة المكتب قبل الخروج.' },
+    rejectedGateMsg:{ en:'✗ This pass was already rejected at the gate. See the office page for follow-up.', ar:'✗ تم رفض هذا التصريح بالفعل عند البوابة. راجع صفحة المكتب للمتابعة.' },
+    closedMsg:    { en:'This pass is already Closed — nothing further to do here.', ar:'هذا التصريح مغلق بالفعل — لا يوجد إجراء آخر هنا.' },
+    expiredBadge: { en:'Expired', ar:'منتهي' },
+    direction:    { en:'Direction', ar:'الاتجاه' },
+    movementType: { en:'Movement Type', ar:'نوع الحركة' },
+    loadType:     { en:'Load Type', ar:'نوع الحمولة' },
+    material:     { en:'Material', ar:'المادة' },
+    quantity:     { en:'Quantity', ar:'الكمية' },
+    plate:        { en:'Plate', ar:'اللوحة' },
+    driver:       { en:'Driver', ar:'السائق' },
+    driverId:     { en:'Driver ID', ar:'هوية السائق' },
+    transportCo:  { en:'Transport Co.', ar:'شركة النقل' },
+    poNumber:     { en:'Delivery Note / PO', ar:'إذن التسليم / أمر الشراء' },
+    giSecHd:      { en:'Gate-In Check', ar:'فحص الدخول' },
+    guardName:    { en:'Guard Name', ar:'اسم الحارس' },
+    lockedHint:   { en:'Locked to your signed-in account.', ar:'مرتبط بحسابك المسجّل.' },
+    sigOnlyMatch: { en:'Only saved if you confirm Match — a Mismatch is not signed.', ar:'يُحفظ فقط عند تأكيد التطابق — في حال عدم التطابق لا يتم التوقيع.' },
+    photosLabel:  { en:'Entry Check Photos', ar:'صور فحص الدخول' },
+    photosHint:   { en:'(optional, up to 3 — nameplate / vehicle contents, and the delivery note — take these yourself, don\u2019t rely on a driver-supplied photo)', ar:'(اختياري، حتى 3 صور — لوحة المركبة / محتوياتها، وإذن التسليم — التقطها بنفسك، ولا تعتمد على صورة من السائق)' },
+    takePhoto:    { en:'📷 Take Photo', ar:'📷 التقاط صورة' },
+    choosePhoto:  { en:'🖼️ Choose', ar:'🖼️ اختيار' },
+    reasonLabel:  { en:'Reason', ar:'السبب' },
+    reasonHint:   { en:'(required only if rejecting)', ar:'(مطلوب فقط عند الرفض)' },
+    reasonPh:     { en:'What does not match — e.g. wrong plate, extra items not on the pass...', ar:'ما الذي لا يتطابق — مثل لوحة خاطئة، أو أصناف إضافية غير مدرجة في التصريح...' },
+    confirmBtn:   { en:'✓ Match — Confirm Gate-In', ar:'✓ تطابق — تأكيد الدخول' },
+    rejectBtn:    { en:'✗ Mismatch — Reject Entry', ar:'✗ عدم تطابق — رفض الدخول' },
+    savingDots:   { en:'Saving…', ar:'جارٍ الحفظ…' },
+    guardReq:     { en:'You must be signed in with a name on file to confirm this step.', ar:'يجب تسجيل الدخول باسم مسجل لتأكيد هذه الخطوة.' },
+    reasonReq:    { en:'Enter what does not match before rejecting entry.', ar:'أدخل سبب عدم التطابق قبل رفض الدخول.' },
+    saveFailedP:  { en:'Save failed: ', ar:'فشل الحفظ: ' },
+    connFail:     { en:'Could not save — check your connection.', ar:'تعذر الحفظ — تحقق من اتصالك.' },
+    rejectedDone: { en:' recorded as Rejected at Gate by ', ar:' تم تسجيله كمرفوض عند البوابة بواسطة ' },
+    rejectedDone2:{ en:'. The office will follow up (Escalate to Action).', ar:'. سيقوم المكتب بالمتابعة (تصعيد إلى الإجراءات).' },
+    gatedDone:    { en:' now recorded as Gated In, confirmed by ', ar:' تم تسجيله كداخل، تم التأكيد من قبل ' },
+    weighInLabel: { en:'Weigh In', ar:'وزن الدخول' },
+    weighOutLabel:{ en:'Weigh Out', ar:'وزن الخروج' },
+    weightLabel:  { en:'Weight (kg)', ar:'الوزن (كجم)' },
+    weighedByLabel:{ en:'Weighed By', ar:'تم الوزن بواسطة' },
+    photoSlipLabel:{ en:'Photo of Slip / Screen (optional)', ar:'صورة إيصال الوزن / الشاشة (اختياري)' },
+    saveWeighBtn: { en:'Save ', ar:'حفظ ' },
+    weightReq:    { en:'Weight and Weighed By are required.', ar:'الوزن واسم من قام بالوزن مطلوبان.' },
+    weighInDone:  { en:'✓ Weigh In saved — ', ar:'✓ تم حفظ وزن الدخول — ' },
+    kgSuffix:     { en:' kg.', ar:' كجم.' },
+    abnormalMsg1: { en:'⚠ Net weight ', ar:'⚠ الوزن الصافي ' },
+    abnormalMsg2: { en:' kg is outside the 3% tolerance vs. the declared ', ar:' كجم خارج نطاق التفاوت 3% مقارنة بالمصرح به ' },
+    abnormalMsg3: { en:' kg. Pass is on HOLD at Gate-Out until the office records an override.', ar:' كجم. التصريح موقوف عند الخروج حتى يسجل المكتب تجاوزًا.' },
+    weighOutOk1:  { en:'✓ Weigh Out saved — net ', ar:'✓ تم حفظ وزن الخروج — الصافي ' },
+    weighOutOk2:  { en:' kg, within tolerance.', ar:' كجم، ضمن نطاق التفاوت.' },
+    goSecHd:      { en:'Gate-Out', ar:'الخروج من البوابة' },
+    cargoLabel:   { en:'Cargo matches paperwork', ar:'الحمولة مطابقة للمستندات' },
+    sealsLabel:   { en:'Seals intact', ar:'الأختام سليمة' },
+    itemsLabel:   { en:'No unauthorized items', ar:'لا توجد أصناف غير مصرح بها' },
+    yesOpt:       { en:'Yes', ar:'نعم' },
+    noOpt:        { en:'No', ar:'لا' },
+    confirmCloseBtn:{ en:'Confirm Gate-Out &amp; Close', ar:'تأكيد الخروج والإغلاق' },
+    goGuardReq:   { en:'You must be signed in with a name on file to confirm Gate-Out.', ar:'يجب تسجيل الدخول باسم مسجل لتأكيد الخروج.' },
+    checksReq:    { en:'All three security checks must be answered.', ar:'يجب الإجابة على جميع الفحوصات الأمنية الثلاثة.' },
+    checksBlocked:{ en:'Gate-Out cannot be closed while a security check is No. Resolve the issue (e.g. raise a violation / escalate on the office page) before closing this pass.', ar:'لا يمكن إغلاق الخروج ما دامت إحدى الفحوصات الأمنية \u201cلا\u201d. عالج المشكلة (مثل رفع مخالفة / تصعيد على صفحة المكتب) قبل إغلاق هذا التصريح.' },
+    goDone:       { en:'✓ Gate-Out confirmed — ', ar:'✓ تم تأكيد الخروج — ' },
+    goDone2:      { en:' is now Closed.', ar:' أصبح الآن مغلقًا.' },
+    scanPoint:    { en:'Point the camera at the QR code', ar:'وجّه الكاميرا نحو رمز QR' },
+    scanFound:    { en:'QR code found', ar:'تم العثور على رمز QR' },
+    scanLibFail:  { en:'QR scanning library failed to load — enter the Pass ID manually below.', ar:'تعذر تحميل مكتبة مسح QR — أدخل رقم التصريح يدويًا أدناه.' },
+    scanNoCam:    { en:'No camera available on this device — enter the Pass ID manually below.', ar:'لا توجد كاميرا متاحة على هذا الجهاز — أدخل رقم التصريح يدويًا أدناه.' },
+    scanNoAccess: { en:'Could not access the camera — check permissions, or enter the Pass ID manually below.', ar:'تعذر الوصول إلى الكاميرا — تحقق من الأذونات، أو أدخل رقم التصريح يدويًا أدناه.' }
+  };
+  function t(key){ var e = STR[key]; if (!e) return key; return e[_lang] || e.en || key; }
+  function applyStaticLang(){
+    document.getElementById('gpm-t-title').textContent = t('title');
+    document.getElementById('gpm-t-sub').textContent = t('sub');
+    document.getElementById('gpm-t-scanbtn').textContent = t('scanBtn');
+    document.getElementById('gpm-t-manual').textContent = t('manualLabel');
+    document.getElementById('gpm-t-verifybtn').textContent = t('verifyBtn');
+    document.getElementById('gpm-lang-btn').textContent = _lang === 'ar' ? 'English' : 'عربي';
+    document.documentElement.setAttribute('dir', _lang === 'ar' ? 'rtl' : 'ltr');
+    document.documentElement.setAttribute('lang', _lang);
+  }
+  function setLang(l){
+    _lang = (l === 'ar') ? 'ar' : 'en';
+    try { localStorage.setItem(LANG_KEY, _lang); } catch(e){}
+    applyStaticLang();
+  }
 
   var _headers = [], _rows = [];
 
@@ -153,13 +258,19 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     var t = new Date(v).getTime();
     return !isNaN(t) && Date.now() > t && String(rec['Stage']||'') !== 'Closed';
   }
+  var STATUS_AR = {
+    'Pending Approval': 'بانتظار الاعتماد', 'Rejected': 'مرفوض', 'Approved': 'معتمد', 'Ready for Gate-In': 'جاهز للدخول',
+    'Gated In': 'داخل', 'Weighed In': 'تم وزن الدخول', 'Weighed Out': 'تم وزن الخروج',
+    'Hold - Abnormal Weight': 'موقوف - وزن غير طبيعي', 'Closed': 'مغلق', 'Rejected at Gate': 'مرفوض عند البوابة'
+  };
+  function statusLabel(status){ return (_lang === 'ar' && STATUS_AR[status]) ? STATUS_AR[status] : (status||'—'); }
   function statusBadge(status){
     var map = {
       'Pending Approval': 'amb', 'Rejected': 'red', 'Approved': 'blu', 'Ready for Gate-In': 'blu',
       'Gated In': 'blu', 'Weighed In': 'blu', 'Weighed Out': 'grn',
       'Hold - Abnormal Weight': 'red', 'Closed': 'grey', 'Rejected at Gate': 'red'
     };
-    return '<span class="gp-badge ' + (map[status]||'grey') + '">' + vEsc(status||'—') + '</span>';
+    return '<span class="gp-badge ' + (map[status]||'grey') + '">' + vEsc(statusLabel(status)) + '</span>';
   }
 
   function loadData(cb){
@@ -232,16 +343,18 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     return '<div class="gp-card">'
       + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
       + '<div style="font-weight:800;color:var(--gp-gold-lt);font-size:15px">' + vEsc(rec[ID_FIELD]) + '</div>'
-      + statusBadge(status) + (expired ? ' <span class="gp-badge red">Expired</span>' : '')
+      + statusBadge(status) + (expired ? ' <span class="gp-badge red">' + vEsc(t('expiredBadge')) + '</span>' : '')
       + '</div>'
-      + '<div class="gp-detail-row"><b>Direction</b><span>' + vEsc(rec['Direction']) + '</span></div>'
-      + '<div class="gp-detail-row"><b>Movement Type</b><span>' + vEsc(rec['Movement Type']) + '</span></div>'
-      + '<div class="gp-detail-row"><b>Load Type</b><span>' + vEsc(rec['Load Type']) + '</span></div>'
-      + '<div class="gp-detail-row"><b>Material</b><span>' + vEsc(rec['Material Description']) + '</span></div>'
-      + '<div class="gp-detail-row"><b>Quantity</b><span>' + vEsc(rec['Quantity']) + ' ' + vEsc(rec['Unit']) + '</span></div>'
-      + '<div class="gp-detail-row"><b>Plate</b><span>' + vEsc(rec['Truck Plate Number']) + '</span></div>'
-      + '<div class="gp-detail-row"><b>Driver</b><span>' + vEsc(rec['Driver Name']) + '</span></div>'
-      + '<div class="gp-detail-row" style="border-bottom:none"><b>Transport Co.</b><span>' + vEsc(rec['Transport Company']) + '</span></div>'
+      + '<div class="gp-detail-row"><b>' + vEsc(t('direction')) + '</b><span>' + vEsc(rec['Direction']) + '</span></div>'
+      + '<div class="gp-detail-row"><b>' + vEsc(t('movementType')) + '</b><span>' + vEsc(rec['Movement Type']) + '</span></div>'
+      + '<div class="gp-detail-row"><b>' + vEsc(t('loadType')) + '</b><span>' + vEsc(rec['Load Type']) + '</span></div>'
+      + '<div class="gp-detail-row"><b>' + vEsc(t('material')) + '</b><span>' + vEsc(rec['Material Description']) + '</span></div>'
+      + '<div class="gp-detail-row"><b>' + vEsc(t('quantity')) + '</b><span>' + vEsc(rec['Quantity']) + ' ' + vEsc(rec['Unit']) + '</span></div>'
+      + '<div class="gp-detail-row"><b>' + vEsc(t('plate')) + '</b><span>' + vEsc(rec['Truck Plate Number']) + '</span></div>'
+      + '<div class="gp-detail-row"><b>' + vEsc(t('driver')) + '</b><span>' + vEsc(rec['Driver Name']) + '</span></div>'
+      + '<div class="gp-detail-row"><b>' + vEsc(t('driverId')) + '</b><span>' + vEsc(rec['Driver ID Number']) + '</span></div>'
+      + '<div class="gp-detail-row"><b>' + vEsc(t('transportCo')) + '</b><span>' + vEsc(rec['Transport Company']) + '</span></div>'
+      + '<div class="gp-detail-row" style="border-bottom:none"><b>' + vEsc(t('poNumber')) + '</b><span>' + vEsc(rec['Delivery Note / PO Number']) + '</span></div>'
       + '</div>';
   }
 
@@ -258,21 +371,22 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     var stagedPhotos = [];
     var box = document.createElement('div');
     box.className = 'gp-card';
-    box.innerHTML = '<div class="gp-sec-hd">Gate-In Check</div>'
-      + '<div class="gp-field"><label>Guard Name</label><input type="text" id="gpm-gi-guard" value="'+vEsc(currentUserName())+'" readonly style="background:#f0f0f0;color:#555;cursor:not-allowed">'
-      + '<div class="gp-sig-hint">Locked to your signed-in account.</div></div>'
+    box.innerHTML = '<div class="gp-sec-hd">' + vEsc(t('giSecHd')) + '</div>'
+      + '<div class="gp-field"><label>' + vEsc(t('guardName')) + '</label><input type="text" id="gpm-gi-guard" value="'+vEsc(currentUserName())+'" readonly style="background:#f0f0f0;color:#555;cursor:not-allowed">'
+      + '<div class="gp-sig-hint">' + vEsc(t('lockedHint')) + '</div></div>'
       + signaturePadHtml_()
-      + '<div class="gp-field"><label>Entry Check Photos <span style="font-weight:400;opacity:.7">(optional, up to 3 — nameplate / vehicle contents only)</span></label>'
+      + '<div class="gp-sig-hint" style="margin:-8px 0 12px">' + vEsc(t('sigOnlyMatch')) + '</div>'
+      + '<div class="gp-field"><label>' + vEsc(t('photosLabel')) + ' <span style="font-weight:400;opacity:.7">' + vEsc(t('photosHint')) + '</span></label>'
         + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">'
           + '<input type="file" id="gpm-gi-cam" accept="image/*" capture="environment" style="display:none">'
           + '<input type="file" id="gpm-gi-gal" accept="image/*" multiple style="display:none">'
-          + '<button type="button" class="gp-btn" style="width:auto;flex:1" id="gpm-gi-cam-btn">📷 Take Photo</button>'
-          + '<button type="button" class="gp-btn" style="width:auto;flex:1" id="gpm-gi-gal-btn">🖼️ Choose</button>'
+          + '<button type="button" class="gp-btn" style="width:auto;flex:1" id="gpm-gi-cam-btn">' + vEsc(t('takePhoto')) + '</button>'
+          + '<button type="button" class="gp-btn" style="width:auto;flex:1" id="gpm-gi-gal-btn">' + vEsc(t('choosePhoto')) + '</button>'
         + '</div><div id="gpm-gi-photo-stage"></div></div>'
-      + '<div class="gp-field"><label>Reason <span style="font-weight:400;opacity:.7">(required only if rejecting)</span></label><textarea id="gpm-gi-reason" placeholder="What does not match — e.g. wrong plate, extra items not on the pass..."></textarea></div>'
+      + '<div class="gp-field"><label>' + vEsc(t('reasonLabel')) + ' <span style="font-weight:400;opacity:.7">' + vEsc(t('reasonHint')) + '</span></label><textarea id="gpm-gi-reason" placeholder="'+vEsc(t('reasonPh'))+'"></textarea></div>'
       + '<div class="gp-btn-row">'
-        + '<button class="gp-btn gp-btn-add" id="gpm-gi-confirm">✓ Match — Confirm Gate-In</button>'
-        + '<button class="gp-btn gp-btn-red" id="gpm-gi-reject">✗ Mismatch — Reject Entry</button>'
+        + '<button class="gp-btn gp-btn-add" id="gpm-gi-confirm">' + vEsc(t('confirmBtn')) + '</button>'
+        + '<button class="gp-btn gp-btn-red" id="gpm-gi-reject">' + vEsc(t('rejectBtn')) + '</button>'
       + '</div>';
     container.appendChild(box);
     wireSignaturePad_();
@@ -321,13 +435,17 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
 
     function doDecision(decision){
       var guard = box.querySelector('#gpm-gi-guard').value.trim();
-      if (!guard){ alert('You must be signed in with a name on file to confirm this step.'); return; }
+      if (!guard){ alert(t('guardReq')); return; }
       var reason = box.querySelector('#gpm-gi-reason').value.trim();
-      if (decision === 'Mismatch' && !reason){ alert('Enter what does not match before rejecting entry.'); return; }
+      if (decision === 'Mismatch' && !reason){ alert(t('reasonReq')); return; }
       var confirmBtn = box.querySelector('#gpm-gi-confirm'), rejectBtn = box.querySelector('#gpm-gi-reject');
       confirmBtn.disabled = true; rejectBtn.disabled = true;
-      (decision === 'Mismatch' ? rejectBtn : confirmBtn).textContent = 'Saving…';
-      uploadSignaturePng_(id, 'Gate In Guard').then(function(sigLink){
+      (decision === 'Mismatch' ? rejectBtn : confirmBtn).textContent = t('savingDots');
+      /* Rev (Issam, voice, 2026-12-25): signing means the guard is
+         confirming everything is fine — so a signature only gets saved
+         on Match. On Mismatch the guard does not sign, whatever may be
+         drawn on the pad; the reason field is the record instead. */
+      (decision === 'Match' ? uploadSignaturePng_(id, 'Gate In Guard') : Promise.resolve('')).then(function(sigLink){
         uploadPhotos(function(photoLinks){
           var patch = { 'Gate In Guard': guard, 'Gate In At': nowIso(), 'Gate In Check Result': decision };
           if (sigLink) patch['Gate In Guard Signature'] = sigLink;
@@ -340,15 +458,15 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
           }
           postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, patch).then(function(res){
             if (res && res.status === 'error'){
-              alert('Save failed: ' + (res.message||'unknown error'));
+              alert(t('saveFailedP') + (res.message||'unknown error'));
               confirmBtn.disabled=false; rejectBtn.disabled=false;
-              confirmBtn.textContent='✓ Match — Confirm Gate-In'; rejectBtn.textContent='✗ Mismatch — Reject Entry';
+              confirmBtn.textContent=t('confirmBtn'); rejectBtn.textContent=t('rejectBtn');
               return;
             }
             box.innerHTML = decision === 'Mismatch'
-              ? '<div class="gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">✗ Entry rejected — ' + vEsc(id) + ' recorded as Rejected at Gate by ' + vEsc(guard) + '. The office will follow up (Escalate to Action).</div>'
-              : '<div class="gp-verify-result" style="background:rgba(79,203,158,.15);color:#c9f5e4">✓ Gated in — ' + vEsc(id) + ' now recorded as Gated In, confirmed by ' + vEsc(guard) + '.</div>';
-          }).catch(function(){ alert('Could not save — check your connection.'); confirmBtn.disabled=false; rejectBtn.disabled=false; });
+              ? '<div class="gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">✗ ' + vEsc(id) + vEsc(t('rejectedDone')) + vEsc(guard) + vEsc(t('rejectedDone2')) + '</div>'
+              : '<div class="gp-verify-result" style="background:rgba(79,203,158,.15);color:#c9f5e4">✓ ' + vEsc(id) + vEsc(t('gatedDone')) + vEsc(guard) + '.</div>';
+          }).catch(function(){ alert(t('connFail')); confirmBtn.disabled=false; rejectBtn.disabled=false; });
         });
       });
     }
@@ -359,21 +477,21 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
   /* ── Weigh In / Weigh Out (same logic as the desktop page) ───────── */
   function renderWeighAction(container, rec, stage){
     var id = rec[ID_FIELD];
-    var label = stage === 'in' ? 'Weigh In' : 'Weigh Out';
+    var label = stage === 'in' ? t('weighInLabel') : t('weighOutLabel');
     var box = document.createElement('div');
     box.className = 'gp-card';
-    box.innerHTML = '<div class="gp-sec-hd">' + label + '</div>'
-      + '<div class="gp-field"><label>Weight (kg)</label><input type="number" step="any" id="gpm-w-weight"></div>'
-      + '<div class="gp-field"><label>Weighed By</label><input type="text" id="gpm-w-by" value="'+vEsc(currentUserName())+'"></div>'
-      + '<div class="gp-field"><label>Photo of Slip / Screen (optional)</label><input type="file" id="gpm-w-photo" accept="image/*" capture="environment"></div>'
-      + '<button class="gp-btn gp-btn-add" id="gpm-w-save">Save ' + label + '</button>';
+    box.innerHTML = '<div class="gp-sec-hd">' + vEsc(label) + '</div>'
+      + '<div class="gp-field"><label>' + vEsc(t('weightLabel')) + '</label><input type="number" step="any" id="gpm-w-weight"></div>'
+      + '<div class="gp-field"><label>' + vEsc(t('weighedByLabel')) + '</label><input type="text" id="gpm-w-by" value="'+vEsc(currentUserName())+'"></div>'
+      + '<div class="gp-field"><label>' + vEsc(t('photoSlipLabel')) + '</label><input type="file" id="gpm-w-photo" accept="image/*" capture="environment"></div>'
+      + '<button class="gp-btn gp-btn-add" id="gpm-w-save">' + vEsc(t('saveWeighBtn')) + vEsc(label) + '</button>';
     container.appendChild(box);
     box.querySelector('#gpm-w-save').onclick = function(){
       var weight = box.querySelector('#gpm-w-weight').value;
       var by = box.querySelector('#gpm-w-by').value.trim();
-      if (!weight || !by){ alert('Weight and Weighed By are required.'); return; }
+      if (!weight || !by){ alert(t('weightReq')); return; }
       var file = box.querySelector('#gpm-w-photo').files[0];
-      var saveBtn = box.querySelector('#gpm-w-save'); saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
+      var saveBtn = box.querySelector('#gpm-w-save'); saveBtn.disabled = true; saveBtn.textContent = t('savingDots');
       readFileAsDataUrl(file, function(dataUrl){
         var values = {};
         if (stage === 'in'){
@@ -383,9 +501,9 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
           if (dataUrl) values['Weigh In Photo'] = dataUrl;
           values['Stage'] = 'Weighed In';
           postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, values).then(function(res){
-            if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); saveBtn.disabled=false; saveBtn.textContent='Save '+label; return; }
-            box.innerHTML = '<div class="gp-verify-result" style="background:rgba(79,203,158,.15);color:#c9f5e4">✓ Weigh In saved — ' + weight + ' kg.</div>';
-          }).catch(function(){ alert('Could not save — check your connection.'); saveBtn.disabled=false; saveBtn.textContent='Save '+label; });
+            if (res && res.status === 'error'){ alert(t('saveFailedP') + (res.message||'unknown error')); saveBtn.disabled=false; saveBtn.textContent=t('saveWeighBtn')+label; return; }
+            box.innerHTML = '<div class="gp-verify-result" style="background:rgba(79,203,158,.15);color:#c9f5e4">' + vEsc(t('weighInDone')) + weight + vEsc(t('kgSuffix')) + '</div>';
+          }).catch(function(){ alert(t('connFail')); saveBtn.disabled=false; saveBtn.textContent=t('saveWeighBtn')+label; });
         } else {
           var weightIn = parseFloat(rec['Weight In (kg)']);
           var weightOut = parseFloat(weight);
@@ -402,11 +520,11 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
           values['Weight Check Result'] = abnormal ? 'Abnormal' : 'OK';
           values['Stage'] = abnormal ? 'Hold - Abnormal Weight' : 'Weighed Out';
           postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, values).then(function(res){
-            if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); saveBtn.disabled=false; saveBtn.textContent='Save '+label; return; }
+            if (res && res.status === 'error'){ alert(t('saveFailedP') + (res.message||'unknown error')); saveBtn.disabled=false; saveBtn.textContent=t('saveWeighBtn')+label; return; }
             box.innerHTML = abnormal
-              ? '<div class="gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">⚠ Net weight ' + net.toFixed(1) + ' kg is outside the 3% tolerance vs. the declared ' + declared + ' kg. Pass is on HOLD at Gate-Out until the office records an override.</div>'
-              : '<div class="gp-verify-result" style="background:rgba(79,203,158,.15);color:#c9f5e4">✓ Weigh Out saved — net ' + net.toFixed(1) + ' kg, within tolerance.</div>';
-          }).catch(function(){ alert('Could not save — check your connection.'); saveBtn.disabled=false; saveBtn.textContent='Save '+label; });
+              ? '<div class="gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('abnormalMsg1')) + net.toFixed(1) + vEsc(t('abnormalMsg2')) + declared + vEsc(t('abnormalMsg3')) + '</div>'
+              : '<div class="gp-verify-result" style="background:rgba(79,203,158,.15);color:#c9f5e4">' + vEsc(t('weighOutOk1')) + net.toFixed(1) + vEsc(t('weighOutOk2')) + '</div>';
+          }).catch(function(){ alert(t('connFail')); saveBtn.disabled=false; saveBtn.textContent=t('saveWeighBtn')+label; });
         }
       });
     };
@@ -419,23 +537,23 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     var id = rec[ID_FIELD];
     var box = document.createElement('div');
     box.className = 'gp-card';
-    box.innerHTML = '<div class="gp-sec-hd">Gate-Out</div>'
-      + '<div class="gp-field"><label>Guard Name</label><input type="text" id="gpm-go-guard" value="'+vEsc(currentUserName())+'" readonly style="background:#f0f0f0;color:#555;cursor:not-allowed">'
-      + '<div class="gp-sig-hint">Locked to your signed-in account.</div></div>'
-      + '<div class="gp-field"><label>Cargo matches paperwork</label><select id="gpm-go-c1"><option value=""></option><option value="Yes">Yes</option><option value="No">No</option></select></div>'
-      + '<div class="gp-field"><label>Seals intact</label><select id="gpm-go-c2"><option value=""></option><option value="Yes">Yes</option><option value="No">No</option></select></div>'
-      + '<div class="gp-field"><label>No unauthorized items</label><select id="gpm-go-c3"><option value=""></option><option value="Yes">Yes</option><option value="No">No</option></select></div>'
+    box.innerHTML = '<div class="gp-sec-hd">' + vEsc(t('goSecHd')) + '</div>'
+      + '<div class="gp-field"><label>' + vEsc(t('guardName')) + '</label><input type="text" id="gpm-go-guard" value="'+vEsc(currentUserName())+'" readonly style="background:#f0f0f0;color:#555;cursor:not-allowed">'
+      + '<div class="gp-sig-hint">' + vEsc(t('lockedHint')) + '</div></div>'
+      + '<div class="gp-field"><label>' + vEsc(t('cargoLabel')) + '</label><select id="gpm-go-c1"><option value=""></option><option value="Yes">' + vEsc(t('yesOpt')) + '</option><option value="No">' + vEsc(t('noOpt')) + '</option></select></div>'
+      + '<div class="gp-field"><label>' + vEsc(t('sealsLabel')) + '</label><select id="gpm-go-c2"><option value=""></option><option value="Yes">' + vEsc(t('yesOpt')) + '</option><option value="No">' + vEsc(t('noOpt')) + '</option></select></div>'
+      + '<div class="gp-field"><label>' + vEsc(t('itemsLabel')) + '</label><select id="gpm-go-c3"><option value=""></option><option value="Yes">' + vEsc(t('yesOpt')) + '</option><option value="No">' + vEsc(t('noOpt')) + '</option></select></div>'
       + signaturePadHtml_()
-      + '<button class="gp-btn gp-btn-add" id="gpm-go-save">Confirm Gate-Out &amp; Close</button>';
+      + '<button class="gp-btn gp-btn-add" id="gpm-go-save">' + t('confirmCloseBtn') + '</button>';
     container.appendChild(box);
     wireSignaturePad_();
     box.querySelector('#gpm-go-save').onclick = function(){
       var guard = box.querySelector('#gpm-go-guard').value.trim();
       var c1 = box.querySelector('#gpm-go-c1').value, c2 = box.querySelector('#gpm-go-c2').value, c3 = box.querySelector('#gpm-go-c3').value;
-      if (!guard){ alert('You must be signed in with a name on file to confirm Gate-Out.'); return; }
-      if (!c1 || !c2 || !c3){ alert('All three security checks must be answered.'); return; }
-      if (c1 === 'No' || c2 === 'No' || c3 === 'No'){ alert('Gate-Out cannot be closed while a security check is No. Resolve the issue (e.g. raise a violation / escalate on the office page) before closing this pass.'); return; }
-      var saveBtn = box.querySelector('#gpm-go-save'); saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
+      if (!guard){ alert(t('goGuardReq')); return; }
+      if (!c1 || !c2 || !c3){ alert(t('checksReq')); return; }
+      if (c1 === 'No' || c2 === 'No' || c3 === 'No'){ alert(t('checksBlocked')); return; }
+      var saveBtn = box.querySelector('#gpm-go-save'); saveBtn.disabled = true; saveBtn.textContent = t('savingDots');
       uploadSignaturePng_(id, 'Gate Out Guard').then(function(sigLink){
         var patch = {
           'Gate Out Guard': guard, 'Gate Out At': nowIso(),
@@ -445,9 +563,9 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
         if (sigLink) patch['Gate Out Guard Signature'] = sigLink;
         return postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, patch);
       }).then(function(res){
-        if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); saveBtn.disabled=false; saveBtn.textContent='Confirm Gate-Out & Close'; return; }
-        box.innerHTML = '<div class="gp-verify-result" style="background:rgba(79,203,158,.15);color:#c9f5e4">✓ Gate-Out confirmed — ' + vEsc(id) + ' is now Closed.</div>';
-      }).catch(function(){ alert('Could not save — check your connection.'); saveBtn.disabled=false; saveBtn.textContent='Confirm Gate-Out & Close'; });
+        if (res && res.status === 'error'){ alert(t('saveFailedP') + (res.message||'unknown error')); saveBtn.disabled=false; saveBtn.textContent=t('confirmCloseBtn'); return; }
+        box.innerHTML = '<div class="gp-verify-result" style="background:rgba(79,203,158,.15);color:#c9f5e4">' + vEsc(t('goDone')) + vEsc(id) + vEsc(t('goDone2')) + '</div>';
+      }).catch(function(){ alert(t('connFail')); saveBtn.disabled=false; saveBtn.textContent=t('confirmCloseBtn'); });
     };
   }
 
@@ -466,14 +584,14 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       else mismatch = true;
     }
     if (mismatch){
-      resultEl.innerHTML = '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">✗ Code mismatch — this does not look like a Vehicle Gate Pass QR code.</div>';
+      resultEl.innerHTML = '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('codeMismatch')) + '</div>';
       return;
     }
-    resultEl.innerHTML = '<div class="gp-empty">⏳ Looking up…</div>';
+    resultEl.innerHTML = '<div class="gp-empty">' + vEsc(t('lookingUp')) + '</div>';
     loadData(function(){
       var rec = recOf(passId);
       if (!rec){
-        resultEl.innerHTML = '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">✗ Not found — no gate pass with that ID.</div>';
+        resultEl.innerHTML = '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('notFound')) + '</div>';
         return;
       }
       var status = effectiveStatusOfRec(rec);
@@ -482,17 +600,17 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       resultEl.appendChild((function(){ var d=document.createElement('div'); d.innerHTML = renderPassSummary(rec, status, expired); return d.firstChild; })());
 
       if (status === 'Rejected'){
-        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">✗ Rejected — this pass was not approved. Do not let this vehicle in.</div>');
+        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('rejectedMsg')) + '</div>');
         return;
       }
       if (status === 'Pending Approval'){
-        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(232,179,57,.15);color:#ffe9b8">⏳ Not yet approved — awaiting store manager / deputy sign-off. Do not let this vehicle in yet.</div>');
+        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(232,179,57,.15);color:#ffe9b8">' + vEsc(t('pendingMsg')) + '</div>');
         return;
       }
       var createdT = new Date(rec['Created At']).getTime();
       var stale = !isNaN(createdT) && String(rec['Stage']||'') === 'Created' && (Date.now()-createdT)/3600000 > 24;
       if ((stale || expired) && String(rec['Stage']||'') === 'Created'){
-        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(232,179,57,.15);color:#ffe9b8">⏳ Expired — this pass is past its validity window and was never gated in. Office must re-issue a new pass.</div>');
+        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(232,179,57,.15);color:#ffe9b8">' + vEsc(t('expiredMsg')) + '</div>');
         return;
       }
 
@@ -510,11 +628,11 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
         if (stage === 'Gated In' && load === 'Bulk / Loose Material') { /* handled above */ }
         else renderGateOutAction(resultEl, rec);
       } else if (stage === 'Hold - Abnormal Weight'){
-        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">⚠ On hold — abnormal weight. A manager/deputy must record an override on the office page before Gate-Out.</div>');
+        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('holdMsg')) + '</div>');
       } else if (stage === 'Rejected at Gate'){
-        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">✗ This pass was already rejected at the gate. See the office page for follow-up.</div>');
+        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('rejectedGateMsg')) + '</div>');
       } else if (stage === 'Closed'){
-        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(255,255,255,.08);color:var(--gp-text-muted)">This pass is already Closed — nothing further to do here.</div>');
+        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(255,255,255,.08);color:var(--gp-text-muted)">' + vEsc(t('closedMsg')) + '</div>');
       }
     });
   }
@@ -531,14 +649,14 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     var area = document.getElementById('gpm-scan-area');
     area.style.display = 'block';
     if (typeof jsQR === 'undefined'){
-      area.innerHTML = '<div class="gp-sub" style="color:var(--gp-red)">QR scanning library failed to load — enter the Pass ID manually below.</div>';
+      area.innerHTML = '<div class="gp-sub" style="color:var(--gp-red)">' + vEsc(t('scanLibFail')) + '</div>';
       return;
     }
     area.innerHTML = '<div class="gp-scan-video-wrap"><video id="gpm-scan-video" autoplay playsinline muted></video><div class="gp-scan-frame"></div></div>'
-      + '<div class="gp-scan-status" id="gpm-scan-status">Point the camera at the QR code</div>'
+      + '<div class="gp-scan-status" id="gpm-scan-status">' + vEsc(t('scanPoint')) + '</div>'
       + '<canvas style="display:none" id="gpm-scan-canvas"></canvas>';
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-      area.innerHTML = '<div class="gp-sub">No camera available on this device — enter the Pass ID manually below.</div>';
+      area.innerHTML = '<div class="gp-sub">' + vEsc(t('scanNoCam')) + '</div>';
       return;
     }
     navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment' } }).then(function(stream){
@@ -546,7 +664,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       var video = document.getElementById('gpm-scan-video');
       video.srcObject = stream; video.play();
       gpmTickScan();
-    }).catch(function(){ area.innerHTML = '<div class="gp-sub">Could not access the camera — check permissions, or enter the Pass ID manually below.</div>'; });
+    }).catch(function(){ area.innerHTML = '<div class="gp-sub">' + vEsc(t('scanNoAccess')) + '</div>'; });
   }
   function gpmTickScan(){
     var video = document.getElementById('gpm-scan-video'), canvas = document.getElementById('gpm-scan-canvas');
@@ -562,7 +680,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       var code = jsQR(imageData.data, imageData.width, imageData.height);
       if (code && code.data){
         var statusEl = document.getElementById('gpm-scan-status');
-        if (statusEl){ statusEl.textContent = 'QR code found'; statusEl.classList.add('found'); }
+        if (statusEl){ statusEl.textContent = t('scanFound'); statusEl.classList.add('found'); }
         gpmStopScan();
         document.getElementById('gpm-code').value = code.data;
         doVerify(code.data);
@@ -583,6 +701,8 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       + '<div style="font-size:12px;color:rgba(255,255,255,.6);margin-bottom:18px">This page requires a logged-in SAGCO IMS Portal account.</div>'
       + '<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div>';
   }
+  window.GPM = { toggleLang: function(){ setLang(_lang === 'ar' ? 'en' : 'ar'); } };
+  applyStaticLang();
   if (typeof IMS_AUTH === 'undefined'){ blockPage(); return; }
   IMS_AUTH.init({ onReady: function(session){
     if (!session || !IMS_AUTH.can('view')){ blockPage(); return; }

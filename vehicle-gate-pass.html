@@ -126,6 +126,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       <button class="gp-btn" id="gp-tb-approve" disabled onclick="GP.openApproval(GP.getSelected())">✓ Approve / Reject</button>
       <button class="gp-btn" id="gp-tb-override" disabled onclick="GP.openOverride(GP.getSelected())">⚠️ Override</button>
       <button class="gp-btn" id="gp-tb-qr" disabled onclick="GP.showQr(GP.getSelected())">🔳 QR / Print Pass</button>
+      <button class="gp-btn" id="gp-tb-driverlink" disabled onclick="GP.sendDriverLink(GP.getSelected())">📲 Send Driver Link</button>
       <button class="gp-btn gp-btn-add" id="gp-tb-escalate" disabled onclick="GP.escalateToAction(GP.getSelected())">⚡ Escalate to Action</button>
       <button class="gp-btn gp-btn-red" id="gp-tb-remove" disabled onclick="GP.remove(GP.getSelected())">🗑️ Remove</button>
     </div>
@@ -390,6 +391,13 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
        (including the guard) — since it only displays/reprints the QR
        that already exists, it doesn't issue or change anything. */
     document.getElementById('gp-tb-qr').disabled = !rec;
+    /* Rev (Issam, voice, 2026-12-25): the store manager often doesn't
+       know the driver's name, ID, plate or transport company yet when
+       he issues an incoming pass — only the driver (or his company)
+       does. This sends a one-time WhatsApp link so the driver fills
+       those in himself before he reaches the gate. Only makes sense
+       before Gate-In. */
+    document.getElementById('gp-tb-driverlink').disabled = !rec || stage !== 'Created' || String(rec['Direction']||'') !== 'In';
     var escBtn = document.getElementById('gp-tb-escalate');
     var existingRef = rec ? String(rec['Action Reference']||'').trim() : '';
     if (!rec){
@@ -435,8 +443,11 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
         + '<div class="gp-field" id="gpn-preapproved-wrap" style="display:none"><label>Pre-Approved (obtained in advance)</label><select id="gpn-preapproved"><option value="No">No</option><option value="Yes">Yes</option></select></div>'
         + '<div class="gp-field"><label>Valid Until (optional)</label><input type="datetime-local" id="gpn-validuntil"></div>'
         + '<div class="gp-sec-hd">Vehicle &amp; Driver</div>'
+        + '<div class="gp-field full" id="gpn-vd-hint" style="display:none;margin:-2px 0 10px;font-size:11px;color:var(--gp-text-muted)">'
+          + 'For an incoming delivery, leave these blank if you don\'t know them yet — use <b>Send Driver Link</b> after saving to have the supplier\'s driver fill them in himself, or the guard will fill them in at the gate.</div>'
         + '<div class="gp-field"><label>Truck Plate Number</label><input type="text" id="gpn-plate"></div>'
         + '<div class="gp-field"><label>Driver Name</label><input type="text" id="gpn-driver"></div>'
+        + '<div class="gp-field"><label>Driver ID Number</label><input type="text" id="gpn-driverid" placeholder="National ID / Iqama number"></div>'
         + '<div class="gp-field full"><label>Transport Company</label><input type="text" id="gpn-transco"></div>'
         + '<div class="gp-field full"><label>Remarks (optional)</label><textarea id="gpn-remarks"></textarea></div>'
         + '</div>'
@@ -457,7 +468,10 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
         function refreshPreApproved(){
           root.querySelector('#gpn-preapproved-wrap').style.display = approvalWouldBeRequired() ? '' : 'none';
         }
-        dirSel.onchange = refreshMovement; refreshMovement();
+        function refreshVdHint(){
+          root.querySelector('#gpn-vd-hint').style.display = (dirSel.value === 'In') ? '' : 'none';
+        }
+        dirSel.onchange = function(){ refreshMovement(); refreshVdHint(); }; refreshMovement(); refreshVdHint();
         loadSel.onchange = refreshSmartTracker; refreshSmartTracker();
         root.querySelector('#gpn-cancel').onclick = closeModal;
         root.querySelector('#gpn-save').onclick = function(){
@@ -465,7 +479,13 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           var qty = root.querySelector('#gpn-qty').value;
           var plate = root.querySelector('#gpn-plate').value.trim();
           var driver = root.querySelector('#gpn-driver').value.trim();
-          if (!plate || !driver){ alert('Truck Plate Number and Driver Name are required.'); return; }
+          /* Rev (Issam, voice, 2026-12-25): for an incoming delivery the
+             store manager usually doesn't know the supplier's driver,
+             plate or transport company in advance — only the driver
+             (via the WhatsApp link, "Send Driver Link") or the guard at
+             the gate does. Still required for an outgoing load, since
+             that's the company's own dispatch. */
+          if (direction === 'Out' && (!plate || !driver)){ alert('Truck Plate Number and Driver Name are required for an outgoing load.'); return; }
           if (loadType !== 'No Material / Visit' && !qty){ alert('Quantity is required for this load type.'); return; }
           var approvalRequired = approvalWouldBeRequired();
           var preApproved = approvalRequired && root.querySelector('#gpn-preapproved').value === 'Yes';
@@ -484,6 +504,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           values['Delivery Note / PO Number'] = root.querySelector('#gpn-ponum').value.trim();
           values['Truck Plate Number'] = plate;
           values['Driver Name'] = driver;
+          values['Driver ID Number'] = root.querySelector('#gpn-driverid').value.trim();
           values['Transport Company'] = root.querySelector('#gpn-transco').value.trim();
           values['Created By'] = currentUserName();
           values['Created At'] = nowIso();
@@ -511,6 +532,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       var html = '<div class="gp-modal-grid">'
         + '<div class="gp-field"><label>Truck Plate Number</label><input type="text" id="gpe-plate" value="'+vEsc(rec['Truck Plate Number'])+'"></div>'
         + '<div class="gp-field"><label>Driver Name</label><input type="text" id="gpe-driver" value="'+vEsc(rec['Driver Name'])+'"></div>'
+        + '<div class="gp-field"><label>Driver ID Number</label><input type="text" id="gpe-driverid" value="'+vEsc(rec['Driver ID Number'])+'" placeholder="National ID / Iqama number"></div>'
         + '<div class="gp-field"><label>Transport Company</label><input type="text" id="gpe-transco" value="'+vEsc(rec['Transport Company'])+'"></div>'
         + '<div class="gp-field"><label>Quantity</label><input type="number" step="any" id="gpe-qty" value="'+vEsc(rec['Quantity'])+'"></div>'
         + '<div class="gp-field"><label>Unit</label><input type="text" id="gpe-unit" value="'+vEsc(rec['Unit'])+'"></div>'
@@ -524,6 +546,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           var values = {
             'Truck Plate Number': root.querySelector('#gpe-plate').value.trim(),
             'Driver Name': root.querySelector('#gpe-driver').value.trim(),
+            'Driver ID Number': root.querySelector('#gpe-driverid').value.trim(),
             'Transport Company': root.querySelector('#gpe-transco').value.trim(),
             'Quantity': root.querySelector('#gpe-qty').value,
             'Unit': root.querySelector('#gpe-unit').value.trim(),
@@ -672,13 +695,65 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
             + '<div class="row"><b>Quantity</b>' + vEsc(rec['Quantity']||'') + ' ' + vEsc(rec['Unit']||'') + '</div>'
             + '<div class="row"><b>Plate</b>' + vEsc(rec['Truck Plate Number']||'') + '</div>'
             + '<div class="row"><b>Driver</b>' + vEsc(rec['Driver Name']||'') + '</div>'
+            + '<div class="row"><b>Driver ID</b>' + vEsc(rec['Driver ID Number']||'') + '</div>'
             + '<div class="row"><b>Transport Co.</b>' + vEsc(rec['Transport Company']||'') + '</div>'
+            + '<div class="row"><b>Delivery Note / PO</b>' + vEsc(rec['Delivery Note / PO Number']||'') + '</div>'
             + '</body></html>'
           );
           w.document.close();
           setTimeout(function(){ try{ w.focus(); w.print(); }catch(e){} }, 350);
         };
       });
+    },
+
+    /* Rev (Issam, voice, 2026-12-25): the store manager often doesn't
+       know the supplier's driver, his ID, the plate or the transport
+       company when he issues an incoming pass — only the driver does.
+       This sends him a one-time WhatsApp link (vehicle-gate-pass-driver.html)
+       where he fills those in himself, plus the quantity he's actually
+       bringing (his own claim — the weighbridge still confirms the real
+       figure). The link carries a random token saved alongside the pass;
+       the driver page blanks that token once he submits, so the link
+       can't be reused or edited again afterward. If a driver can't use
+       the link, the guard can still fill the same fields in himself at
+       Gate-In. */
+    sendDriverLink: function(id){
+      if (!id) return alert('Select a record first.');
+      var rec = recOf(id);
+      if (!rec) return alert('Record not found — try refreshing.');
+      var existingToken = String(rec['Driver Link Token']||'').trim();
+      function showLinkModal(token){
+        var url = new URL('vehicle-gate-pass-driver.html', window.location.href);
+        url.searchParams.set('id', id);
+        url.searchParams.set('token', token);
+        var link = url.href;
+        var waText = 'SAGCO Gate Pass ' + id + ' — please fill in your driver and vehicle details here: ' + link;
+        var waLink = 'https://wa.me/?text=' + encodeURIComponent(waText);
+        var html = '<div class="gp-field"><label>Link to send the driver</label>'
+            + '<input type="text" id="gpn-dl-url" readonly value="'+vEsc(link)+'" style="font-size:11px"></div>'
+          + '<div class="gp-sub" style="margin:-6px 0 14px">One-time link — it stops working once the driver submits it. Resending generates a fresh link.</div>'
+          + '<div class="gp-modal-actions">'
+            + '<a href="'+vEsc(waLink)+'" target="_blank" class="gp-btn gp-btn-add" style="text-decoration:none;display:flex;align-items:center;justify-content:center">💬 Send via WhatsApp</a>'
+            + '<button class="gp-btn" id="gpn-dl-copy">📋 Copy Link</button>'
+            + '<button class="gp-btn" id="gpn-dl-close">Close</button>'
+          + '</div>';
+        openModal('Send Driver Link — ' + id, html, function(root){
+          root.querySelector('#gpn-dl-close').onclick = closeModal;
+          root.querySelector('#gpn-dl-copy').onclick = function(){
+            var inp = root.querySelector('#gpn-dl-url'); inp.select();
+            try { document.execCommand('copy'); } catch(e){}
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).catch(function(){});
+            var btn = root.querySelector('#gpn-dl-copy'); var old = btn.textContent;
+            btn.textContent = '✓ Copied'; setTimeout(function(){ btn.textContent = old; }, 1500);
+          };
+        });
+      }
+      if (existingToken){ showLinkModal(existingToken); return; }
+      var token = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+      postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, { 'Driver Link Token': token, 'Driver Link Created At': nowIso() }).then(function(res){
+        if (res && res.status === 'error'){ alert('Could not create the link: ' + (res.message||'unknown error')); return; }
+        loadAll(); showLinkModal(token);
+      }).catch(function(){ alert('Could not reach the server — check your connection.'); });
     },
 
     /* Rev (Issam, voice, 2026-12-25): Scan / Verify, and the Gate-In it
