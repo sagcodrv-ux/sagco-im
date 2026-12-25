@@ -25,6 +25,7 @@ body{margin:0;overflow-x:hidden;background:var(--gp-bg);color:var(--gp-text);
 h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;align-items:center;gap:8px}
 .gp-sub{font-size:11.5px;color:var(--gp-text-muted);margin-bottom:16px}
 .gp-card{background:var(--gp-bg2);border:1px solid var(--gp-border-gold);border-radius:14px;padding:16px;margin-bottom:14px}
+.gp-sec-hd{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--gp-gold-lt);margin-bottom:10px}
 .gp-field{margin-bottom:12px}
 .gp-field label{display:block;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:var(--gp-text-dim);margin-bottom:5px}
 [dir="rtl"] .gp-field label{letter-spacing:0}
@@ -59,6 +60,9 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
 (function(){
   var TAB_KEY = "gate_pass";
   var ID_FIELD = "Pass ID";
+  var ID_PREFIX = "GP";
+  var ORDERS_TAB_KEY = "gate_pass_orders";
+  var ORDER_ID_FIELD = "Order ID";
 
   /* ── i18n: English / Arabic / Urdu ───────────────────────────────── */
   var STR = {
@@ -67,10 +71,16 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     loading:      { en:'Loading…', ar:'جارٍ التحميل…', ur:'لوڈ ہو رہا ہے…' },
     invalidTitle: { en:'Link not valid', ar:'الرابط غير صالح', ur:'لنک درست نہیں' },
     invalidBody:  { en:'This link has already been used, or is no longer valid. Please ask the office to send a new one.', ar:'تم استخدام هذا الرابط من قبل، أو لم يعد صالحًا. يرجى طلب رابط جديد من المكتب.', ur:'یہ لنک پہلے ہی استعمال ہو چکا ہے، یا اب درست نہیں ہے۔ براہ کرم دفتر سے نیا لنک طلب کریں۔' },
+    expiredTitle: { en:'Link expired', ar:'انتهت صلاحية الرابط', ur:'لنک کی میعاد ختم ہو گئی' },
+    expiredBody:  { en:'This delivery order\u2019s link is no longer active. Please ask the office to send a new one.', ar:'لم يعد رابط هذا الطلب نشطًا. يرجى طلب رابط جديد من المكتب.', ur:'اس آرڈر کا لنک اب فعال نہیں ہے۔ براہ کرم دفتر سے نیا لنک طلب کریں۔' },
+    cappedTitle:  { en:'Truck limit reached', ar:'تم الوصول للحد الأقصى من الشاحنات', ur:'ٹرک کی حد مکمل ہو گئی' },
+    cappedBody:   { en:'This delivery order already has its expected number of trucks recorded. Please contact the office if another truck is coming.', ar:'تم بالفعل تسجيل العدد المتوقع من الشاحنات لهذا الطلب. يرجى التواصل مع المكتب في حال وجود شاحنة إضافية.', ur:'اس آرڈر کے لیے متوقع تعداد میں ٹرک پہلے ہی ریکارڈ ہو چکے ہیں۔ اگر کوئی اور ٹرک آ رہا ہے تو براہ کرم دفتر سے رابطہ کریں۔' },
     passSummary:  { en:'This Delivery', ar:'هذا التوريد', ur:'یہ ڈلیوری' },
+    orderSummary: { en:'This Delivery Order', ar:'طلب التوريد هذا', ur:'یہ ڈلیوری آرڈر' },
     direction:    { en:'Direction', ar:'الاتجاه', ur:'سمت' },
     material:     { en:'Material', ar:'المادة', ur:'میٹیریل' },
     expectedQty:  { en:'Expected Quantity', ar:'الكمية المتوقعة', ur:'متوقع مقدار' },
+    totalPoQty:   { en:'Total PO Quantity', ar:'إجمالي كمية أمر الشراء', ur:'کل پی او مقدار' },
     poNumber:     { en:'Delivery Note / PO Number', ar:'رقم إذن التسليم / أمر الشراء', ur:'ڈلیوری نوٹ / پی او نمبر' },
     yourDetails:  { en:'Your Details', ar:'بياناتك', ur:'آپ کی تفصیلات' },
     driverName:   { en:'Driver Name', ar:'اسم السائق', ur:'ڈرائیور کا نام' },
@@ -104,6 +114,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
   function colIdx(headers, name){ var out=-1; (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out=i; }); return out; }
   function nowIso(){ return new Date().toISOString(); }
   var _headers = [], _rows = [];
+  var _orderHeaders = [], _orderRows = [];
   function recOf(id){
     var idx = colIdx(_headers, ID_FIELD);
     var row = _rows.find(function(r){ return String(r[idx]) === String(id); });
@@ -111,15 +122,41 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     var rec = {}; _headers.forEach(function(h,i){ rec[h] = row[i]; });
     return rec;
   }
+  function orderRecOf(orderId){
+    var idx = colIdx(_orderHeaders, ORDER_ID_FIELD);
+    var row = _orderRows.find(function(r){ return String(r[idx]) === String(orderId); });
+    if (!row) return null;
+    var rec = {}; _orderHeaders.forEach(function(h,i){ rec[h] = row[i]; });
+    return rec;
+  }
+  /* Rev (Issam, voice, 2026-12-25): same scheme as the office page's
+     own nextId(), ported here so a shared order link can mint a brand
+     new trip pass itself, without needing the office page open. */
+  function nextPassId(){
+    var idx = colIdx(_headers, ID_FIELD);
+    if (idx < 0) return ID_PREFIX + '-2026-0001';
+    var year = new Date().getFullYear();
+    var max = 0;
+    _rows.forEach(function(r){
+      var m = new RegExp('^' + ID_PREFIX + '-' + year + '-(\\d+)$').exec(String(r[idx]||''));
+      if (m) max = Math.max(max, parseInt(m[1],10));
+    });
+    return ID_PREFIX + '-' + year + '-' + String(max+1).padStart(4,'0');
+  }
+  function trucksOnOrder(orderId){
+    var oIdx = colIdx(_headers, ORDER_ID_FIELD);
+    if (oIdx < 0) return 0;
+    var n = 0;
+    _rows.forEach(function(r){ if (String(r[oIdx]||'') === String(orderId)) n++; });
+    return n;
+  }
   function postJSON(action, params, body){
     var qs = Object.keys(params).map(function(k){ return k+'='+encodeURIComponent(params[k]); }).join('&');
     return fetch(SHEETS_URL + '?action=' + action + '&' + qs, { method:'POST', body: JSON.stringify(body) }).then(function(r){ return r.json(); });
   }
-  function loadData(cb){
-    fetch(SHEETS_URL + '?tab=' + TAB_KEY + '&action=read').then(function(r){ return r.json(); }).then(function(data){
-      _headers = (data && data.headers) || [];
-      _rows = (data && data.rows) || [];
-      if (cb) cb();
+  function loadTab(tabKey, cb){
+    fetch(SHEETS_URL + '?tab=' + tabKey + '&action=read').then(function(r){ return r.json(); }).then(function(data){
+      cb(null, (data && data.headers) || [], (data && data.rows) || []);
     }).catch(function(){ cb(true); });
   }
 
@@ -128,31 +165,37 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     return m ? decodeURIComponent(m[1].replace(/\+/g,' ')) : '';
   }
 
-  function renderInvalid(){
+  function renderMessage(titleKey, bodyKey){
     document.getElementById('gpd-body').innerHTML =
       '<div class="gp-card gp-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">'
-      + '<div style="font-weight:800;margin-bottom:6px">' + vEsc(t('invalidTitle')) + '</div>' + vEsc(t('invalidBody')) + '</div>';
+      + '<div style="font-weight:800;margin-bottom:6px">' + vEsc(t(titleKey)) + '</div>' + vEsc(t(bodyKey)) + '</div>';
   }
 
+  /* ── Single-pass flow (?id=&token=) — unchanged from before ──────── */
   function renderForm(rec){
     var body = document.getElementById('gpd-body');
     body.innerHTML = '<div class="gp-card">'
-      + '<div class="gp-sec-hd" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--gp-gold-lt);margin-bottom:10px">' + vEsc(t('passSummary')) + '</div>'
+      + '<div class="gp-sec-hd">' + vEsc(t('passSummary')) + '</div>'
       + '<div class="gp-detail-row"><b>' + vEsc(t('direction')) + '</b><span>' + vEsc(rec['Direction']) + '</span></div>'
       + '<div class="gp-detail-row"><b>' + vEsc(t('material')) + '</b><span>' + vEsc(rec['Material Description']) + '</span></div>'
       + '<div class="gp-detail-row"><b>' + vEsc(t('expectedQty')) + '</b><span>' + vEsc(rec['Quantity']) + ' ' + vEsc(rec['Unit']) + '</span></div>'
       + '<div class="gp-detail-row" style="border-bottom:none"><b>' + vEsc(t('poNumber')) + '</b><span>' + vEsc(rec['Delivery Note / PO Number']) + '</span></div>'
       + '</div>'
-      + '<div class="gp-card">'
-      + '<div class="gp-sec-hd" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--gp-gold-lt);margin-bottom:10px">' + vEsc(t('yourDetails')) + '</div>'
-      + '<div class="gp-field"><label>' + vEsc(t('driverName')) + '</label><input type="text" id="gpd-name" value="'+vEsc(rec['Driver Name'])+'"></div>'
-      + '<div class="gp-field"><label>' + vEsc(t('driverId')) + '</label><input type="text" id="gpd-nid" value="'+vEsc(rec['Driver ID Number'])+'"></div>'
-      + '<div class="gp-field"><label>' + vEsc(t('plate')) + '</label><input type="text" id="gpd-plate" value="'+vEsc(rec['Truck Plate Number'])+'"></div>'
-      + '<div class="gp-field"><label>' + vEsc(t('transco')) + '</label><input type="text" id="gpd-transco" value="'+vEsc(rec['Transport Company'])+'"></div>'
-      + '<div class="gp-field"><label>' + vEsc(t('qtyBringing')) + '</label><input type="number" step="any" id="gpd-qty" value="'+vEsc(rec['Quantity'])+'"></div>'
+      + driverFieldsHtml(rec);
+    body.querySelector('#gpd-submit').onclick = function(){ submitSinglePass(rec); };
+  }
+
+  function driverFieldsHtml(prefill){
+    prefill = prefill || {};
+    return '<div class="gp-card">'
+      + '<div class="gp-sec-hd">' + vEsc(t('yourDetails')) + '</div>'
+      + '<div class="gp-field"><label>' + vEsc(t('driverName')) + '</label><input type="text" id="gpd-name" value="'+vEsc(prefill['Driver Name'])+'"></div>'
+      + '<div class="gp-field"><label>' + vEsc(t('driverId')) + '</label><input type="text" id="gpd-nid" value="'+vEsc(prefill['Driver ID Number'])+'"></div>'
+      + '<div class="gp-field"><label>' + vEsc(t('plate')) + '</label><input type="text" id="gpd-plate" value="'+vEsc(prefill['Truck Plate Number'])+'"></div>'
+      + '<div class="gp-field"><label>' + vEsc(t('transco')) + '</label><input type="text" id="gpd-transco" value="'+vEsc(prefill['Transport Company'])+'"></div>'
+      + '<div class="gp-field"><label>' + vEsc(t('qtyBringing')) + '</label><input type="number" step="any" id="gpd-qty" value="'+vEsc(prefill['Quantity'])+'"></div>'
       + '<button class="gp-btn gp-btn-add" id="gpd-submit">' + vEsc(t('submit')) + '</button>'
       + '</div>';
-    body.querySelector('#gpd-submit').onclick = function(){ submit(rec); };
   }
 
   function renderDone(id){
@@ -164,19 +207,24 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     if (typeof QRCode !== 'undefined') new QRCode(document.getElementById('gpd-qr-render'), { text: 'SAGCO-GP:' + id, width: 200, height: 200 });
   }
 
-  function submit(rec){
-    var id = rec[ID_FIELD];
+  function readDriverFields(){
     var name = document.getElementById('gpd-name').value.trim();
     var nid = document.getElementById('gpd-nid').value.trim();
     var plate = document.getElementById('gpd-plate').value.trim();
     var transco = document.getElementById('gpd-transco').value.trim();
     var qty = document.getElementById('gpd-qty').value;
-    if (!name || !nid || !plate){ alert(t('required')); return; }
+    return { name:name, nid:nid, plate:plate, transco:transco, qty:qty };
+  }
+
+  function submitSinglePass(rec){
+    var id = rec[ID_FIELD];
+    var f = readDriverFields();
+    if (!f.name || !f.nid || !f.plate){ alert(t('required')); return; }
     var btn = document.getElementById('gpd-submit');
     btn.disabled = true; btn.textContent = t('saving');
     var patch = {
-      'Driver Name': name, 'Driver ID Number': nid, 'Truck Plate Number': plate,
-      'Transport Company': transco, 'Quantity': qty,
+      'Driver Name': f.name, 'Driver ID Number': f.nid, 'Truck Plate Number': f.plate,
+      'Transport Company': f.transco, 'Quantity': f.qty,
       'Driver Submitted At': nowIso(),
       'Driver Link Token': '' /* one-time: blank it so the link can't be reused */
     };
@@ -186,15 +234,92 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     }).catch(function(){ alert(t('saveFailed')); btn.disabled = false; btn.textContent = t('submit'); });
   }
 
-  function init(){
-    var id = qs_('id'), token = qs_('token');
-    if (!id || !token){ renderInvalid(); return; }
-    loadData(function(failed){
+  /* ── Shared order-link flow (?order=&token=) ─────────────────────── 
+     Rev (Issam, voice, 2026-12-25): for a supplier sending many trucks
+     against one PO. One link, no QR on it — each driver who opens it
+     fills in his own details and creates HIS OWN trip pass (own Pass
+     ID, own QR), tagged back to the order via "Order ID". The order's
+     own link never shows a QR; only a trip created from it does. */
+  function renderOrderForm(orderRec){
+    var body = document.getElementById('gpd-body');
+    var totalQty = orderRec['Total PO Quantity'];
+    body.innerHTML = '<div class="gp-card">'
+      + '<div class="gp-sec-hd">' + vEsc(t('orderSummary')) + '</div>'
+      + '<div class="gp-detail-row"><b>' + vEsc(t('material')) + '</b><span>' + vEsc(orderRec['Material Description']) + '</span></div>'
+      + (totalQty ? ('<div class="gp-detail-row"><b>' + vEsc(t('totalPoQty')) + '</b><span>' + vEsc(totalQty) + ' ' + vEsc(orderRec['Unit']) + '</span></div>') : '')
+      + '<div class="gp-detail-row" style="border-bottom:none"><b>' + vEsc(t('poNumber')) + '</b><span>' + vEsc(orderRec['Delivery Note / PO Number']) + '</span></div>'
+      + '</div>'
+      + driverFieldsHtml({ 'Transport Company': orderRec['Transport Company'], 'Quantity': '' });
+    body.querySelector('#gpd-submit').onclick = function(){ submitOrderTrip(orderRec); };
+  }
+
+  function submitOrderTrip(orderRec){
+    var f = readDriverFields();
+    if (!f.name || !f.nid || !f.plate){ alert(t('required')); return; }
+    var btn = document.getElementById('gpd-submit');
+    btn.disabled = true; btn.textContent = t('saving');
+    var newId = nextPassId();
+    var values = {};
+    values[ID_FIELD] = newId;
+    values['Direction'] = 'In';
+    values['Movement Type'] = 'Raw Material Delivery';
+    values['Load Type'] = 'Bulk / Loose Material';
+    values['Material Description'] = orderRec['Material Description'] || '';
+    values['Quantity'] = f.qty;
+    values['Unit'] = orderRec['Unit'] || '';
+    values['Delivery Note / PO Number'] = orderRec['Delivery Note / PO Number'] || '';
+    values['Truck Plate Number'] = f.plate;
+    values['Driver Name'] = f.name;
+    values['Driver ID Number'] = f.nid;
+    values['Transport Company'] = f.transco || orderRec['Transport Company'] || '';
+    values[ORDER_ID_FIELD] = orderRec[ORDER_ID_FIELD];
+    values['Created By'] = 'Driver Link (' + f.name + ')';
+    values['Created At'] = nowIso();
+    values['Driver Submitted At'] = nowIso();
+    values['Approval Required'] = 'No';
+    values['Approval Status'] = 'N/A';
+    values['Stage'] = 'Created';
+    values['QR Token'] = 'SAGCO-GP:' + newId;
+    values['Record Status'] = 'Active';
+    postJSON('write', {tab: TAB_KEY}, [values]).then(function(res){
+      if (res && res.status === 'error'){ alert(t('saveFailed')); btn.disabled = false; btn.textContent = t('submit'); return; }
+      renderDone(newId);
+    }).catch(function(){ alert(t('saveFailed')); btn.disabled = false; btn.textContent = t('submit'); });
+  }
+
+  function initOrderFlow(orderId, token){
+    loadTab(TAB_KEY, function(failed1, headers1, rows1){
+      if (failed1){ document.getElementById('gpd-body').innerHTML = '<div class="gp-card gp-empty">Connection unavailable — could not reach the server.</div>'; return; }
+      _headers = headers1; _rows = rows1;
+      loadTab(ORDERS_TAB_KEY, function(failed2, headers2, rows2){
+        if (failed2){ document.getElementById('gpd-body').innerHTML = '<div class="gp-card gp-empty">Connection unavailable — could not reach the server.</div>'; return; }
+        _orderHeaders = headers2; _orderRows = rows2;
+        var orderRec = orderRecOf(orderId);
+        if (!orderRec || String(orderRec['Order Link Token']||'') !== String(token)){ renderMessage('invalidTitle','invalidBody'); return; }
+        var expires = orderRec['Order Link Expires At'];
+        if (expires && new Date(expires).getTime() < Date.now()){ renderMessage('expiredTitle','expiredBody'); return; }
+        var maxTrucks = orderRec['Max Trucks'] ? parseInt(orderRec['Max Trucks'],10) : null;
+        if (maxTrucks != null && trucksOnOrder(orderId) >= maxTrucks){ renderMessage('cappedTitle','cappedBody'); return; }
+        renderOrderForm(orderRec);
+      });
+    });
+  }
+
+  function initSinglePassFlow(id, token){
+    loadTab(TAB_KEY, function(failed, headers, rows){
       if (failed){ document.getElementById('gpd-body').innerHTML = '<div class="gp-card gp-empty">Connection unavailable — could not reach the server.</div>'; return; }
+      _headers = headers; _rows = rows;
       var rec = recOf(id);
-      if (!rec || String(rec['Driver Link Token']||'') !== String(token)){ renderInvalid(); return; }
+      if (!rec || String(rec['Driver Link Token']||'') !== String(token)){ renderMessage('invalidTitle','invalidBody'); return; }
       renderForm(rec);
     });
+  }
+
+  function init(){
+    var id = qs_('id'), order = qs_('order'), token = qs_('token');
+    if (order && token){ initOrderFlow(order, token); return; }
+    if (id && token){ initSinglePassFlow(id, token); return; }
+    renderMessage('invalidTitle','invalidBody');
   }
 
   window.GPD = {

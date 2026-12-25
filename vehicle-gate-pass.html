@@ -127,6 +127,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       <button class="gp-btn" id="gp-tb-override" disabled onclick="GP.openOverride(GP.getSelected())">⚠️ Override</button>
       <button class="gp-btn" id="gp-tb-qr" disabled onclick="GP.showQr(GP.getSelected())">🔳 QR / Print Pass</button>
       <button class="gp-btn" id="gp-tb-driverlink" disabled onclick="GP.sendDriverLink(GP.getSelected())">📲 Send Driver Link</button>
+      <button class="gp-btn" id="gp-tb-orders" onclick="GP.openOrders()">📦 Delivery Orders</button>
       <button class="gp-btn gp-btn-add" id="gp-tb-escalate" disabled onclick="GP.escalateToAction(GP.getSelected())">⚡ Escalate to Action</button>
       <button class="gp-btn gp-btn-red" id="gp-tb-remove" disabled onclick="GP.remove(GP.getSelected())">🗑️ Remove</button>
     </div>
@@ -177,6 +178,18 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     'Out': ['Finished Goods Delivery','Sale / Scrap / Transfer','Return to Supplier','Equipment Removal (Temporary)','Equipment Removal (Permanent)','Visitor / No Material']
   };
   var LOAD_TYPES = ['Bulk / Loose Material','Palletized Finished Goods','No Material / Visit'];
+
+  /* Rev (Issam, voice, 2026-12-25): a Delivery Order is for a supplier
+     sending many trucks against one PO (e.g. 30 trucks of silica sand).
+     One shared link goes out instead of one pass at a time — each
+     driver who opens it creates his own trip (its own Pass ID, its own
+     QR), tagged back to this order via "Order ID" on the gate_pass row.
+     Lives in its own tab so an order's own lifecycle (link token,
+     expiry, truck cap) doesn't crowd the gate_pass row shape. */
+  var ORDERS_TAB_KEY = "gate_pass_orders";
+  var ORDER_ID_FIELD = "Order ID";
+  var ORDER_ID_PREFIX = "ORD";
+  var _orderHeaders = [], _orderRows = [];
 
   function can(perm){ return (typeof IMS_AUTH !== 'undefined') && IMS_AUTH.can(perm); }
   /* Rev (Issam, voice, 2026-12-25): "office-tier" = contributor role or
@@ -275,6 +288,53 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     }).catch(function(){
       document.getElementById('gp-tbody').innerHTML = '<tr><td colspan="8" class="gp-empty">Connection unavailable — could not reach Google Sheets. (If this is the first time this page has run, the \'Vehicle Gate Pass\' sheet tab may not exist yet — see the deployment note below the page.)</td></tr>';
     });
+  }
+
+  function loadOrders(cb){
+    fetch(SHEETS_URL + '?tab=' + ORDERS_TAB_KEY + '&action=read').then(function(r){ return r.json(); }).then(function(data){
+      _orderHeaders = (data && data.headers) || [];
+      _orderRows = (data && data.rows) || [];
+      if (cb) cb(null);
+    }).catch(function(){ if (cb) cb(true); });
+  }
+  function orderRecOf(orderId){
+    var idx = colIdx(_orderHeaders, ORDER_ID_FIELD);
+    var row = _orderRows.find(function(r){ return String(r[idx]) === String(orderId); });
+    if (!row) return null;
+    var rec = {}; _orderHeaders.forEach(function(h,i){ rec[h] = row[i]; });
+    return rec;
+  }
+  function ordersNextId(){
+    var idx = colIdx(_orderHeaders, ORDER_ID_FIELD);
+    if (idx < 0) return ORDER_ID_PREFIX + '-2026-0001';
+    var year = new Date().getFullYear();
+    var max = 0;
+    _orderRows.forEach(function(r){
+      var m = new RegExp('^' + ORDER_ID_PREFIX + '-' + year + '-(\\d+)$').exec(String(r[idx]||''));
+      if (m) max = Math.max(max, parseInt(m[1],10));
+    });
+    return ORDER_ID_PREFIX + '-' + year + '-' + String(max+1).padStart(4,'0');
+  }
+  /* Running total for an order: trucks already created against it and
+     what they've actually weighed — the weighed figure is the real
+     proof, not what a driver typed in on the link. Reads from the
+     gate_pass rows already loaded for the main table (_rows), so no
+     extra fetch is needed. */
+  function orderTotals(orderId){
+    var oIdx = colIdx(_headers, ORDER_ID_FIELD);
+    var woIdx = colIdx(_headers, 'Weight Out (kg)');
+    var qtyIdx = colIdx(_headers, 'Quantity');
+    var statIdx = colIdx(_headers, STATUS_COL);
+    if (oIdx < 0) return { trucks: 0, received: 0, claimed: 0 };
+    var trucks = 0, received = 0, claimed = 0;
+    _rows.forEach(function(r){
+      if (String(r[statIdx]) === 'Removed') return;
+      if (String(r[oIdx]||'') !== String(orderId)) return;
+      trucks++;
+      var wo = parseFloat(r[woIdx]); if (!isNaN(wo)) received += wo;
+      var q = parseFloat(r[qtyIdx]); if (!isNaN(q)) claimed += q;
+    });
+    return { trucks: trucks, received: received, claimed: claimed };
   }
 
   function visibleRows(){
@@ -709,16 +769,19 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     /* Rev (Issam, voice, 2026-12-25): the store manager often doesn't
        know the supplier's driver, his ID, the plate or the transport
        company when he issues an incoming pass — only the driver does.
-       This sends him a one-time WhatsApp link (vehicle-gate-pass-driver.html)
-       where he fills those in himself, plus the quantity he's actually
+       This sends him a one-time link (vehicle-gate-pass-driver.html,
+       via WhatsApp, email, or copy/paste — whatever reaches him) where
+       he fills those in himself, plus the quantity he's actually
        bringing (his own claim — the weighbridge still confirms the real
        figure). The link carries a random token saved alongside the pass;
        the driver page blanks that token once he submits, so the link
-       can't be reused or edited again afterward. If a driver can't use
+       can't be reused or edited again afterward. No QR is shown at this
+       step — the driver's own page generates the QR, only after he
+       submits, for the guard to scan at the gate. If a driver can't use
        the link, the guard can still fill the same fields in himself at
        Gate-In. */
     sendDriverLink: function(id){
-      if (!id) return alert('Select a record first.');
+      if (!isOffice() || !id) return;
       var rec = recOf(id);
       if (!rec) return alert('Record not found — try refreshing.');
       var existingToken = String(rec['Driver Link Token']||'').trim();
@@ -729,11 +792,15 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
         var link = url.href;
         var waText = 'SAGCO Gate Pass ' + id + ' — please fill in your driver and vehicle details here: ' + link;
         var waLink = 'https://wa.me/?text=' + encodeURIComponent(waText);
+        var mailSubject = 'SAGCO Gate Pass ' + id + ' — driver details needed';
+        var mailBody = 'Please fill in your driver and vehicle details before you reach the gate:\n\n' + link;
+        var mailLink = 'mailto:?subject=' + encodeURIComponent(mailSubject) + '&body=' + encodeURIComponent(mailBody);
         var html = '<div class="gp-field"><label>Link to send the driver</label>'
             + '<input type="text" id="gpn-dl-url" readonly value="'+vEsc(link)+'" style="font-size:11px"></div>'
-          + '<div class="gp-sub" style="margin:-6px 0 14px">One-time link — it stops working once the driver submits it. Resending generates a fresh link.</div>'
+          + '<div class="gp-sub" style="margin:-6px 0 14px">One-time link — it stops working once the driver submits it. Resending generates a fresh link. Send it however reaches him — WhatsApp, email, or copy it into any other message.</div>'
           + '<div class="gp-modal-actions">'
             + '<a href="'+vEsc(waLink)+'" target="_blank" class="gp-btn gp-btn-add" style="text-decoration:none;display:flex;align-items:center;justify-content:center">💬 Send via WhatsApp</a>'
+            + '<a href="'+vEsc(mailLink)+'" class="gp-btn" style="text-decoration:none;display:flex;align-items:center;justify-content:center">📧 Send via Email</a>'
             + '<button class="gp-btn" id="gpn-dl-copy">📋 Copy Link</button>'
             + '<button class="gp-btn" id="gpn-dl-close">Close</button>'
           + '</div>';
@@ -760,6 +827,141 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
        used to offer right after a successful scan, moved to
        vehicle-gate-pass-mobile.html along with Gate-In, Weigh In/Out
        and Gate-Out — see the note above Override. */
+
+    /* Rev (Issam, voice, 2026-12-25): a Delivery Order (see the note
+       above ORDERS_TAB_KEY) is for a supplier sending many trucks
+       against one PO — one shared link instead of one pass at a time.
+       Lives in the gate_pass_orders tab. This lists existing orders
+       with a running total (trucks created, weighed so far vs. the PO
+       baseline) and lets the office create a new one or re-share an
+       existing link. */
+    openOrders: function(){
+      if (!isOffice()) return;
+      openModal('📦 Delivery Orders', '<div id="gp-orders-body"><div class="gp-empty">⏳ Loading…</div></div>', function(){});
+      function renderList(){
+        var body = document.getElementById('gp-orders-body');
+        if (!body) return;
+        var idIdx = colIdx(_orderHeaders, ORDER_ID_FIELD);
+        var statIdx = colIdx(_orderHeaders, STATUS_COL);
+        var active = _orderRows.filter(function(r){ return statIdx < 0 || String(r[statIdx]) !== 'Removed'; });
+        var rowsHtml = active.length ? active.map(function(r){
+          var rec = {}; _orderHeaders.forEach(function(h,i){ rec[h] = r[i]; });
+          var orderId = rec[ORDER_ID_FIELD];
+          var totals = orderTotals(orderId);
+          var totalQty = parseFloat(rec['Total PO Quantity']);
+          var unit = rec['Unit'] || '';
+          var maxTrucks = rec['Max Trucks'] ? parseInt(rec['Max Trucks'],10) : null;
+          var expires = rec['Order Link Expires At'];
+          var expired = expires && (new Date(expires).getTime() < Date.now());
+          var capped = maxTrucks != null && totals.trucks >= maxTrucks;
+          var progress = !isNaN(totalQty) && totalQty > 0
+            ? (totals.received.toFixed(1) + ' / ' + totalQty + ' ' + unit + ' weighed')
+            : (totals.received.toFixed(1) + ' ' + unit + ' weighed so far (no PO total set)');
+          return '<div class="gp-card" style="margin-bottom:10px">'
+            + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
+              + '<div><b>' + vEsc(orderId) + '</b> — ' + vEsc(rec['Material Description']||'') + '</div>'
+              + (expired ? '<span class="gp-badge red">Link Expired</span>' : capped ? '<span class="gp-badge amb">Truck Cap Reached</span>' : '<span class="gp-badge grn">Active</span>')
+            + '</div>'
+            + '<div style="font-size:12px;color:#555;margin-top:4px">PO: ' + vEsc(rec['Delivery Note / PO Number']||'—') + ' · ' + vEsc(rec['Transport Company']||'Any transport company') + '</div>'
+            + '<div style="font-size:12px;margin-top:4px">' + vEsc(progress) + '</div>'
+            + '<div style="font-size:12px;color:#555">Trucks created: ' + totals.trucks + (maxTrucks != null ? (' / ' + maxTrucks) : '') + '</div>'
+            + '<div class="gp-modal-actions" style="margin-top:8px"><button class="gp-btn" onclick="GP.shareOrderLink(\''+vEsc(orderId)+'\')">📲 Share Link</button></div>'
+            + '</div>';
+        }).join('') : '<div class="gp-empty">No delivery orders yet.</div>';
+        body.innerHTML = '<div class="gp-req" style="margin-top:0">For a supplier sending many trucks against one PO (e.g. 30 trucks of silica sand) — one link goes to the supplier, and each driver who opens it creates his own trip, with his own QR. For a single truck, use Send Driver Link on an ordinary pass instead.</div>'
+          + '<button class="gp-btn gp-btn-add" id="gp-orders-new" style="margin-bottom:12px">+ New Delivery Order</button>'
+          + rowsHtml
+          + '<div class="gp-modal-actions"><button class="gp-btn" id="gp-orders-close">Close</button></div>';
+        document.getElementById('gp-orders-close').onclick = closeModal;
+        document.getElementById('gp-orders-new').onclick = function(){ GP.newOrderForm(renderList); };
+      }
+      loadOrders(function(failed){
+        if (failed){ document.getElementById('gp-orders-body').innerHTML = '<div class="gp-empty">Connection unavailable — could not reach Google Sheets. (If this is the first time, the \'gate_pass_orders\' sheet tab may not exist yet.)</div>'; return; }
+        renderList();
+      });
+    },
+
+    newOrderForm: function(onDone){
+      var defaultExpiry = new Date(Date.now() + 7*24*3600*1000).toISOString().slice(0,16);
+      var html = '<div class="gp-modal-grid">'
+        + '<div class="gp-field full"><label>Material Description</label><input type="text" id="gpord-material"></div>'
+        + '<div class="gp-field full"><label>Delivery Note / PO Number</label><input type="text" id="gpord-ponum"></div>'
+        + '<div class="gp-field"><label>Total PO Quantity <span style="font-weight:400;opacity:.7">(optional baseline)</span></label><input type="number" step="any" id="gpord-totalqty"></div>'
+        + '<div class="gp-field"><label>Unit</label><input type="text" id="gpord-unit" placeholder="MT / kg / pcs"></div>'
+        + '<div class="gp-field"><label>Transport Company <span style="font-weight:400;opacity:.7">(optional)</span></label><input type="text" id="gpord-transco"></div>'
+        + '<div class="gp-field"><label>Max Trucks <span style="font-weight:400;opacity:.7">(optional cap)</span></label><input type="number" id="gpord-maxtrucks"></div>'
+        + '<div class="gp-field full"><label>Link Expires</label><input type="datetime-local" id="gpord-expiry" value="'+defaultExpiry+'"></div>'
+        + '</div>'
+        + '<div class="gp-modal-actions"><button class="gp-btn" id="gpord-cancel">Cancel</button><button class="gp-btn gp-btn-add" id="gpord-save">Create Order</button></div>';
+      openModal('New Delivery Order', html, function(root){
+        root.querySelector('#gpord-cancel').onclick = function(){ closeModal(); GP.openOrders(); };
+        root.querySelector('#gpord-save').onclick = function(){
+          var material = root.querySelector('#gpord-material').value.trim();
+          var ponum = root.querySelector('#gpord-ponum').value.trim();
+          if (!material || !ponum){ alert('Material Description and Delivery Note / PO Number are required.'); return; }
+          var orderId = ordersNextId();
+          var token = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+          var expiryLocal = root.querySelector('#gpord-expiry').value;
+          var values = {};
+          values[ORDER_ID_FIELD] = orderId;
+          values['Material Description'] = material;
+          values['Delivery Note / PO Number'] = ponum;
+          values['Total PO Quantity'] = root.querySelector('#gpord-totalqty').value;
+          values['Unit'] = root.querySelector('#gpord-unit').value.trim();
+          values['Transport Company'] = root.querySelector('#gpord-transco').value.trim();
+          values['Max Trucks'] = root.querySelector('#gpord-maxtrucks').value;
+          values['Order Link Token'] = token;
+          values['Order Link Expires At'] = expiryLocal ? new Date(expiryLocal).toISOString() : '';
+          values['Created By'] = currentUserName();
+          values['Created At'] = nowIso();
+          values[STATUS_COL] = 'Active';
+          postJSON('write', {tab: ORDERS_TAB_KEY}, [values]).then(function(res){
+            if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error') + ' (if this is the first time, create the \'gate_pass_orders\' sheet tab with its header row first)'); return; }
+            closeModal();
+            loadOrders(function(){ GP.shareOrderLink(orderId); if (onDone) onDone(); });
+          }).catch(function(){ alert('Could not reach the server — check your connection.'); });
+        };
+      });
+    },
+
+    shareOrderLink: function(orderId){
+      loadOrders(function(failed){
+        if (failed) return alert('Could not reach the server — check your connection.');
+        var rec = orderRecOf(orderId);
+        if (!rec) return alert('Order not found — try refreshing.');
+        var token = rec['Order Link Token'];
+        var url = new URL('vehicle-gate-pass-driver.html', window.location.href);
+        url.searchParams.set('order', orderId);
+        url.searchParams.set('token', token);
+        var link = url.href;
+        var waText = 'SAGCO Delivery Order ' + orderId + ' (' + rec['Material Description'] + ') — each driver, please fill in your own details here: ' + link;
+        var waLink = 'https://wa.me/?text=' + encodeURIComponent(waText);
+        var mailSubject = 'SAGCO Delivery Order ' + orderId + ' — driver details needed';
+        var mailBody = 'Please have each driver fill in his own details before reaching the gate, using this link:\n\n' + link;
+        var mailLink = 'mailto:?subject=' + encodeURIComponent(mailSubject) + '&body=' + encodeURIComponent(mailBody);
+        var html = '<div class="gp-field"><label>Shared link — one per driver fills it in separately</label>'
+            + '<input type="text" id="gpord-dl-url" readonly value="'+vEsc(link)+'" style="font-size:11px"></div>'
+          + '<div class="gp-sub" style="margin:-6px 0 14px">Forward this to the supplier so each of their drivers can use it. Each submission creates its own trip pass and its own QR — this link itself never shows a QR.'
+            + (rec['Max Trucks'] ? (' Stops working after ' + rec['Max Trucks'] + ' trucks.') : '')
+            + (rec['Order Link Expires At'] ? (' Expires ' + fmtDt(rec['Order Link Expires At']) + '.') : '') + '</div>'
+          + '<div class="gp-modal-actions">'
+            + '<a href="'+vEsc(waLink)+'" target="_blank" class="gp-btn gp-btn-add" style="text-decoration:none;display:flex;align-items:center;justify-content:center">💬 Send via WhatsApp</a>'
+            + '<a href="'+vEsc(mailLink)+'" class="gp-btn" style="text-decoration:none;display:flex;align-items:center;justify-content:center">📧 Send via Email</a>'
+            + '<button class="gp-btn" id="gpord-dl-copy">📋 Copy Link</button>'
+            + '<button class="gp-btn" id="gpord-dl-close">Close</button>'
+          + '</div>';
+        openModal('Share Order Link — ' + orderId, html, function(root){
+          root.querySelector('#gpord-dl-close').onclick = function(){ closeModal(); GP.openOrders(); };
+          root.querySelector('#gpord-dl-copy').onclick = function(){
+            var inp = root.querySelector('#gpord-dl-url'); inp.select();
+            try { document.execCommand('copy'); } catch(e){}
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).catch(function(){});
+            var btn = root.querySelector('#gpord-dl-copy'); var old = btn.textContent;
+            btn.textContent = '✓ Copied'; setTimeout(function(){ btn.textContent = old; }, 1500);
+          };
+        });
+      });
+    }
   };
 
   document.addEventListener('DOMContentLoaded', function(){ setTimeout(function(){ loadAll(); }, 100); });
@@ -794,7 +996,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
        block runs standalone, after login, before the table's first
        render. */
     var office = (typeof IMS_AUTH !== 'undefined') && IMS_AUTH.can('add');
-    ['gp-tb-new','gp-tb-edit','gp-tb-approve','gp-tb-override','gp-tb-remove'].forEach(function(id){
+    ['gp-tb-new','gp-tb-edit','gp-tb-approve','gp-tb-override','gp-tb-remove','gp-tb-driverlink','gp-tb-orders'].forEach(function(id){
       var el = document.getElementById(id);
       if (el) el.style.display = office ? '' : 'none';
     });
