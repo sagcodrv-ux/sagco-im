@@ -149,6 +149,29 @@
   .im-slip-bodymap svg .ibm-part.ibm-sel{fill:#F0685C; stroke:#B71C1C}
   .im-slip-bodymap .lbl{font-size:10px; color:#555; text-align:center; margin-top:4px}
   .im-slip-note{font-size:11px; color:var(--im-text-muted); margin:12px 0 2px; line-height:1.5}
+  .im-slip-actions{display:flex; gap:8px; margin-bottom:12px}
+  .im-slip-print-btn, .im-slip-close-btn{flex:1; padding:10px; border-radius:8px; font-size:12.5px; font-weight:700; font-family:inherit; cursor:pointer; border:1px solid var(--im-border-gold) !important}
+  .im-slip-print-btn{background:var(--im-gold-lt); color:#1a1200}
+  .im-slip-close-btn{background:var(--im-bg3); color:var(--im-text)}
+  /* Rev.201 (Issam, voice, 2026-12-25) — "once we click view slip, we
+     should have the ability to print... the same format as the Word
+     document" — same two Chrome print-engine bugs the desktop register
+     hit and documented at length (see incident-register.html's own
+     @media print comment): a position:fixed ancestor (.im-modal-bg)
+     keeps pagination anchored to page 1 even once computed style says
+     static, and .im-modal's max-height/overflow-y is a scroll box that
+     silently clips anything past ~88% of one viewport height. Fixed
+     the same way there: openViewSlip flips both to real inline styles
+     on beforeprint, undoes them on afterprint — see openViewSlip. */
+  @media print{
+    html, body{background:#fff !important}
+    #im-root{display:none !important}
+    body *{visibility:hidden}
+    .im-slip, .im-slip *{visibility:visible}
+    .im-slip{position:static; width:100%; border:none; margin:0; padding:0}
+    .im-slip-bodymap{page-break-inside:avoid}
+    .no-print{display:none !important}
+  }
   .im-severity-box{padding:11px 12px; border-radius:8px; font-size:13.5px; font-weight:700;
     background:var(--im-bg3); border:1px solid var(--im-border); color:var(--im-text-muted)}
   .im-severity-box.im-sev-low{background:rgba(79,203,158,.18); color:var(--im-grn); border-color:rgba(79,203,158,.35)}
@@ -629,13 +652,54 @@
     if (!rec) return;
     var modalRoot = document.getElementById('im-modal-root');
     var html = '<div class="im-modal-bg" id="im-slip-bg"><div class="im-modal im-modal-slip">'
-      + '<h3>Incident Slip</h3><div class="im-modal-sub">Part I as currently on file for ' + esc(idVal) + '.</div>'
+      + '<div class="im-slip-actions no-print">'
+        + '<button class="im-slip-print-btn" id="im-slip-print">\ud83d\udda8 Print / Save as PDF</button>'
+        + '<button class="im-slip-close-btn" id="im-slip-close">Close</button>'
+      + '</div>'
+      + '<h3 class="no-print">Incident Slip</h3><div class="im-modal-sub no-print">Full report \u2014 Part I + Part II, as currently on file for ' + esc(idVal) + '.</div>'
       + buildReviewSlipHtml_(rec, idVal)
-      + '<div class="im-modal-nav"><button class="im-modal-cancel" id="im-slip-close" style="flex:1">Close</button></div>'
       + '</div></div>';
     modalRoot.innerHTML = html;
     document.getElementById('im-slip-close').onclick = function(){ modalRoot.innerHTML = ''; };
+    document.getElementById('im-slip-print').onclick = function(){ window.print(); };
     modalRoot.firstChild.onclick = function(e){ if (e.target.id === 'im-slip-bg') modalRoot.innerHTML = ''; };
+    // Rev.201 — same beforeprint/afterprint inline-style flip the
+    // desktop register's printSlip() uses, and for the same two
+    // reasons (see the @media print comment above .im-slip-actions):
+    // .im-modal-bg's position:fixed survives print pagination even
+    // once a stylesheet override says static, and .im-modal's
+    // max-height/overflow-y clips anything past ~88% of one screen's
+    // height. Both are only ever flipped via real inline styles, right
+    // before print, and put back right after.
+    var bgEl = document.getElementById('im-slip-bg');
+    var slipModalEl = bgEl.querySelector('.im-modal-slip');
+    function onSlipBeforePrint(){
+      bgEl.style.position = 'static';
+      bgEl.style.display = 'block';
+      bgEl.style.background = '#fff';
+      bgEl.style.height = 'auto';
+      bgEl.style.margin = '0';
+      bgEl.style.padding = '0';
+      if (slipModalEl){
+        slipModalEl.style.position = 'static';
+        slipModalEl.style.width = '100%';
+        slipModalEl.style.maxWidth = '100%';
+        slipModalEl.style.margin = '0';
+        slipModalEl.style.padding = '0';
+        slipModalEl.style.boxShadow = 'none';
+        slipModalEl.style.background = '#fff';
+        slipModalEl.style.maxHeight = 'none';
+        slipModalEl.style.overflowY = 'visible';
+      }
+    }
+    function onSlipAfterPrint(){
+      bgEl.style.cssText = '';
+      if (slipModalEl) slipModalEl.style.cssText = '';
+      window.removeEventListener('beforeprint', onSlipBeforePrint);
+      window.removeEventListener('afterprint', onSlipAfterPrint);
+    }
+    window.addEventListener('beforeprint', onSlipBeforePrint);
+    window.addEventListener('afterprint', onSlipAfterPrint);
   }
 
   // ---------- New Incident (Nurse, Part I) ----------
@@ -912,22 +976,55 @@
     modalRoot.firstChild.onclick = function(e){ if (e.target.id === 'im-slip-bg') modalRoot.innerHTML = ''; };
     document.getElementById('im-slip-confirm').onclick = function(){ confirmSubmitIncident_(values, idPreview); };
   }
+  // Rev.202 (Issam, voice, 2026-12-25) — "the card still says step 1,
+  // but the slip shows the SUI's investigation already filled in" — the
+  // most likely cause is two rows sharing one Incident ID: nextSequentialId()
+  // in openReviewSlip() is computed from whatever this page's own
+  // _reg cache held at that moment, and that cache only ever refreshes
+  // on this page's own reload()/loadAll() calls. If a report was
+  // submitted from a stale tab (one left open since before an earlier
+  // submission elsewhere — this page, the desktop register, or another
+  // phone), both would compute the same "next" ID and the sheet ends
+  // up with two different rows both labeled e.g. INC-2026-101: one
+  // frozen at whatever stage its submitter left it at, the other
+  // carrying whichever stage advanced further. Every view of "the
+  // record" (the card's badge, View Slip, openStageSheet) reads
+  // whichever one of those rows injuryRecords_().find()/filter happens
+  // to hit, so the badge and the slip can show two different rows
+  // under the same ID without anything here being internally wrong —
+  // the inconsistency is a sheet-data problem, not a rendering one, and
+  // the Google Sheet's own `incidents` tab (filter/search the Incident
+  // ID column) is the only way to confirm and fix it, by renumbering
+  // or deleting the stale duplicate row by hand.
+  // This refetches the tab immediately before writing a NEW record
+  // (not an update to an existing one) and recomputes the ID from that
+  // fresh data, shrinking the race window from "however long this tab
+  // has been open" down to just this one round trip — it does not
+  // retroactively fix a duplicate already on the sheet.
   function confirmSubmitIncident_(values, idPreview){
     var btn = document.getElementById('im-slip-confirm');
     var editBtn = document.getElementById('im-slip-edit');
     var slipErrEl = document.getElementById('im-slip-err');
     btn.disabled = true; btn.textContent = 'Submitting\u2026';
     if (editBtn) editBtn.disabled = true;
-    values[REG_ID] = idPreview;
-    values['Notified By'] = values['Male Nurse Name'];
-    values['Notified By Date'] = todayISO();
-    values['Status'] = 'OPEN';
-    values['Record Status'] = 'Active';
-    // Starts the same sign-off chain the desktop register drives
-    // (WORKFLOW_STAGES_/recNeedsWorkflow_ there) — a report begun here
-    // is immediately visible and actionable on the desktop too.
-    values['Workflow Stage'] = 'Awaiting SUI Acknowledgment';
-    postJSON('write', {tab: REG_TAB}, [values]).then(function(res){
+    fetchTab().then(function(freshData){
+      _reg = freshData;
+      var freshId = nextSequentialId();
+      if (freshId !== idPreview){
+        var idBoxEl = document.querySelector('#im-modal-root .im-slip-head .idbox b');
+        if (idBoxEl) idBoxEl.textContent = freshId;
+      }
+      values[REG_ID] = freshId;
+      values['Notified By'] = values['Male Nurse Name'];
+      values['Notified By Date'] = todayISO();
+      values['Status'] = 'OPEN';
+      values['Record Status'] = 'Active';
+      // Starts the same sign-off chain the desktop register drives
+      // (WORKFLOW_STAGES_/recNeedsWorkflow_ there) — a report begun
+      // here is immediately visible and actionable on the desktop too.
+      values['Workflow Stage'] = 'Awaiting SUI Acknowledgment';
+      return postJSON('write', {tab: REG_TAB}, [values]);
+    }).then(function(res){
       if (res && res.status === 'error'){
         if (slipErrEl){ slipErrEl.textContent = 'Could not save \u2014 ' + (res.error || 'unknown error'); slipErrEl.style.display = 'block'; }
         btn.disabled = false; btn.textContent = 'Confirm & Submit';
