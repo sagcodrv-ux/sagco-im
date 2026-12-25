@@ -101,6 +101,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   padding:20px;width:440px;max-width:92vw;max-height:86vh;overflow-y:auto;box-shadow:0 12px 40px rgba(0,0,0,.5);color:var(--idw-text)}
 .inc-dark-wrap .inc-modal.inc-modal-wide{width:620px}
 .inc-dark-wrap .inc-modal h3{margin:0 0 12px;font-size:14px;color:var(--idw-gold-lt)}
+/* Rev.206 (Issam, voice, 2026-12-25) — "the other incident, aside from
+   injury... that mobile web page is covering the point" — a small
+   informational banner for the plain Add Incident modal, steering new
+   injury reports to injury-mobile.html rather than offering a second,
+   lighter-weight injury path here. Only shown when showModal is passed
+   opts.noteHtml (see effectiveFields/openAdd below). */
+.inc-dark-wrap .inc-modal-note{background:rgba(91,155,213,.12);border:1px solid rgba(91,155,213,.35);
+  border-radius:8px;padding:10px 12px;font-size:11.5px;line-height:1.5;color:var(--idw-text);margin-bottom:14px}
+.inc-dark-wrap .inc-modal-note a{color:var(--idw-gold-lt);font-weight:700}
 /* Point (Issam, voice, 2026-12-22) — "it will be better if it follows
    the same concept as the Action form": grouped sections instead of
    one long column of fields. Scoped to the Incident Register's own
@@ -1249,6 +1258,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // sets), without needing to proxy the image through our own server.
     return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(fileId) + '&sz=w400';
   }
+  // Rev.207 (Issam, voice, 2026-12-25) — "whatever signature you put on
+  // the mobile page should be showed on the injury incident report."
+  // injury-mobile.html's signature pad stores a full Drive webViewLink
+  // ('.../file/d/ID/view'), not a bare fileId, in each stage's
+  // "<Name Field> Signature" column — this pulls the ID back out so the
+  // same photoThumbUrl() endpoint above can render it inline here too.
+  function driveFileIdFromLink_(link){
+    if (!link) return '';
+    var m = String(link).match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+    if (m) return m[1];
+    m = String(link).match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+    return m ? m[1] : '';
+  }
 
   function loadAndRenderPhotoGrid(idVal){
     var gridEl = document.getElementById('inc-photo-grid');
@@ -1941,6 +1963,20 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var row = function(q, a, cls){
       return '<div class="inc-slip-row"><span class="q">'+esc(q)+'</span><span class="a'+(cls?' '+cls:'')+'">'+ (esc(a)||'—') +'</span></div>';
     };
+    // Rev.207 — same row, but shows the drawn signature image (from
+    // injury-mobile.html's signature pad) next to the name, when that
+    // stage's "<Name Field> Signature" column has a link on file.
+    var rowSigned_ = function(q, nameVal, sigLink){
+      var a = esc(nameVal) || '—';
+      if (sigLink){
+        var fileId = driveFileIdFromLink_(sigLink);
+        a += '<div style="margin-top:4px"><a href="' + esc(sigLink).replace(/"/g,'&quot;') + '" target="_blank" rel="noopener">' +
+          (fileId ? '<img src="' + esc(photoThumbUrl(fileId)).replace(/"/g,'&quot;') + '" alt="Signature" style="max-width:150px;max-height:46px;border:1px solid #ccc;border-radius:4px;background:#fff;display:inline-block">'
+                  : '<span style="color:#1a7a44;font-weight:700">\u2713 Signed</span>') +
+          '</a></div>';
+      }
+      return '<div class="inc-slip-row"><span class="q">'+esc(q)+'</span><span class="a">'+ a +'</span></div>';
+    };
     var head = function(){
       return '<div class="inc-slip-head"><div><div class="co">SAUDI ARABIAN GLASS CO. (SAGCO)</div><div class="sub">Incident Notification</div></div>'
         + '<div class="idbox"><b>'+esc(r['Incident ID']||'')+'</b>'+esc(r['Date']||'')+'</div></div>';
@@ -2001,7 +2037,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         + row('Notified By', r['Notified By'])
         + row('Notified By Date', r['Notified By Date'])
         + row('Notified By Comment', r['Notified By Comment'])
-        + row('Acknowledged By SUI', r['Acknowledged By SUI'])
+        + rowSigned_('Acknowledged By SUI', r['Acknowledged By SUI'], r['Acknowledged By SUI Signature'])
         + row('Acknowledged By SUI Date', r['Acknowledged By SUI Date'])
         + row('Acknowledged By SUI Comment', r['Acknowledged By SUI Comment'])
         + '</div>';
@@ -2030,12 +2066,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     // nurse-specific fields above, these three generic investigation
     // roles now print for every incident, not just an injury — see the
     // matching change to injuryDetailFields above.
-    part2 += row('Investigated By', r['Investigated By'])
+    part2 += rowSigned_('Investigated By', r['Investigated By'], r['Investigated By Signature'])
       + row('Investigator Mobile', r['Investigator Mobile'])
-      + row('Verified By', r['Verified By'])
+      + rowSigned_('Verified By', r['Verified By'], r['Verified By Signature'])
       + row('Verified By Date', r['Verified By Date'])
       + row('Verified By Mobile', r['Verified By Mobile'])
-      + row('Reviewed By', r['Reviewed By'])
+      + rowSigned_('Reviewed By', r['Reviewed By'], r['Reviewed By Signature'])
       + row('Reviewed By Date', r['Reviewed By Date'])
       + row('Reviewed By Mobile', r['Reviewed By Mobile']);
     part2 += '</div>'
@@ -2400,8 +2436,9 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         '<div id="inc-modal-photo-preview" class="inc-photo-stage"></div>' +
       '</div>' : '';
 
+    var noteHtml = (opts && opts.noteHtml) ? '<div class="inc-modal-note">' + opts.noteHtml + '</div>' : '';
     root.innerHTML = '<div class="inc-modal-bg" id="inc-modal-bg"><div class="inc-modal' + (tKeyName === 'register' ? ' inc-modal-wide' : '') + '">' +
-      '<h3>'+title+'</h3>' + fieldsHtml + photoFieldHtml +
+      '<h3>'+title+'</h3>' + noteHtml + fieldsHtml + photoFieldHtml +
       '<div id="inc-modal-save-status" style="font-size:10px;min-height:14px;margin-top:2px"></div>' +
       '<div class="inc-modal-actions"><button class="inc-btn inc-btn-cancel" id="inc-modal-cancel">Cancel</button>' +
       '<button class="inc-btn inc-btn-add" id="inc-modal-save">Save</button></div></div></div>';
@@ -2952,13 +2989,40 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       var suggestedId = nextSequentialId(tKeyName);
       if (suggestedId) initial[cfg.idCol] = suggestedId;
       initial['Status'] = 'OPEN';
-      showModal(tKeyName, 'Add ' + cfg.label, effectiveFields(tKeyName), initial, function(values, close){
+      // Rev.206 (Issam, voice, 2026-12-25) — "the injury incident report
+      // goes through many stages... not logical to apply the same thing
+      // to other incidents, which only need a safety user to fill them
+      // in... just add the other incidents here aside from injury,
+      // because injury mobile is covering that point." The multi-stage
+      // nurse → SUI → Unit Manager → HSE sign-off chain, with its
+      // signature pads and notifications, only exists in
+      // injury-mobile.html — a plain Add here never offered that chain
+      // anyway (recNeedsWorkflow_ below only fires it as a side effect
+      // of Injury?='Yes'), so this form now goes straight to Damage-
+      // Only/Near-Miss/Environmental/Glass Leak and leaves injury
+      // reporting to its dedicated door. Existing injury records (filed
+      // through the mobile page, or older ones predating this change)
+      // are untouched and still fully visible/editable via Edit — only
+      // the plain Add modal drops the toggle.
+      var registerAddOpts = (tKeyName === 'register')
+        ? { hideInjury: true, noteHtml: 'This form covers Damage-Only, Near Miss, Environmental and Glass Leak incidents. '
+            + 'For an injury or first aid case, use <a href="injury-mobile.html" target="_blank" rel="noopener">Injury Mobile</a> instead \u2014 '
+            + 'it carries the full nurse \u2192 SUI \u2192 Unit Manager \u2192 HSE sign-off chain this form doesn\u2019t.' }
+        : null;
+      if (tKeyName === 'register') initial['Injury?'] = 'No';
+      showModal(tKeyName, 'Add ' + cfg.label, effectiveFields(tKeyName, registerAddOpts), initial, function(values, close){
         values[STATUS_COL] = 'Active';
+        if (tKeyName === 'register' && !String(values['Injury?']||'').trim()) values['Injury?'] = 'No';
         // Rev.188 — a brand-new Injury incident starts the sign-off
         // chain at "Awaiting SUI Acknowledgment" (the nurse's own Part I
         // fields are filled in this same Add, same as always — the
         // chain picks up from there). Never overwrites a value already
         // set (e.g. typed by hand while backfilling an older record).
+        // In practice this no longer fires from this particular Add
+        // (Injury? is hidden/forced to 'No' here, see above) — kept as
+        // a safety net for any caller of openAdd('register') that isn't
+        // this plain button, and for old data-flows that still set
+        // Injury?='Yes' directly in `values`.
         if (tKeyName === 'register' && recNeedsWorkflow_(values) && !String(values['Workflow Stage']||'').trim()){
           values['Workflow Stage'] = 'Awaiting SUI Acknowledgment';
         }

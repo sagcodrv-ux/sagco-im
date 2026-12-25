@@ -149,6 +149,11 @@
   .im-slip-bodymap svg .ibm-part.ibm-sel{fill:#F0685C; stroke:#B71C1C}
   .im-slip-bodymap .lbl{font-size:10px; color:#555; text-align:center; margin-top:4px}
   .im-slip-note{font-size:11px; color:var(--im-text-muted); margin:12px 0 2px; line-height:1.5}
+  /* Rev.207 (Issam, voice, 2026-12-25) — "whatever signature you put on
+     the mobile page should be showed on the injury incident report" —
+     the drawn signature image itself, not just a "Signed" tag. */
+  .im-slip-sig-box{margin-top:4px; display:flex; justify-content:flex-end}
+  .im-slip-sig-img{max-width:150px; max-height:46px; border:1px solid #ccc; border-radius:4px; background:#fff; display:block}
   .im-slip-actions{display:flex; gap:8px; margin-bottom:12px}
   .im-slip-print-btn, .im-slip-close-btn{flex:1; padding:10px; border-radius:8px; font-size:12.5px; font-weight:700; font-family:inherit; cursor:pointer; border:1px solid var(--im-border-gold) !important}
   .im-slip-print-btn{background:var(--im-gold-lt); color:#1a1200}
@@ -487,6 +492,60 @@
   function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
   function escAttr(v){ return esc(v).replace(/"/g,'&quot;'); }
   function rowToObj_(headers, row){ var o={}; headers.forEach(function(h,i){ o[h]=row[i]; }); return o; }
+  // Rev.203 (Issam, voice, 2026-12-25) — "it should not be optional...
+  // list of users... sorted as area manager or safety controller...
+  // make sure all concerned persons will be notified" — every
+  // email-capture field in the chain (SUI Email on the nurse's form,
+  // Unit Manager Email, HSE Email) was a free, optional, typeable email
+  // box. Replaced everywhere with a REQUIRED dropdown built from the
+  // live User Register (tab 'users', generic read action — no backend
+  // change), grouped by each person's own Role column so it reads as a
+  // sorted list of Area Managers / Safety Controllers / etc., picking
+  // the email automatically rather than relying on it being typed
+  // correctly (or at all).
+  var _users = [];
+  function loadUsers_(){
+    return fetch(SHEETS_URL + '?tab=users&action=read').then(function(r){ return r.json(); })
+      .then(function(d){
+        var headers = (d && d.headers) || [];
+        var rows = (d && d.rows) || [];
+        _users = rows.map(function(r){ return rowToObj_(headers, r); }).filter(function(u){
+          var st = String(u['Account Status']||'').trim().toLowerCase();
+          if (st && st !== 'active') return false;
+          return !!String(u['Email']||'').trim();
+        });
+      }).catch(function(){ _users = []; });
+  }
+  // If the directory hasn't loaded yet (or is empty), falls back to a
+  // plain required email box rather than blocking the sign-off chain
+  // on a directory fetch.
+  function userPickerHtml_(fieldId, label, selectedEmail){
+    if (!_users.length){
+      return '<div class="im-field"><label>' + esc(label) + ' <span style="font-weight:400;opacity:.7">(required \u2014 directory unavailable, type the email)</span></label>' +
+        '<input type="email" id="' + fieldId + '" value="' + escAttr(selectedEmail||'') + '" placeholder="name@sagco.com"></div>';
+    }
+    var byRole = {};
+    _users.forEach(function(u){
+      var role = String(u['Role']||'').trim() || 'Other';
+      (byRole[role] = byRole[role] || []).push(u);
+    });
+    var roles = Object.keys(byRole).sort();
+    var optsHtml = '<option value="">\u2014 Select ' + esc(label) + ' \u2014</option>';
+    roles.forEach(function(role){
+      var us = byRole[role].slice().sort(function(a,b){ return String(a['Full Name']||'').localeCompare(String(b['Full Name']||'')); });
+      optsHtml += '<optgroup label="' + escAttr(role) + '">';
+      us.forEach(function(u){
+        var email = String(u['Email']||'').trim();
+        if (!email) return;
+        var name = String(u['Full Name']||u['Username']||email);
+        var sel = (selectedEmail && String(selectedEmail).trim().toLowerCase() === email.toLowerCase()) ? ' selected' : '';
+        optsHtml += '<option value="' + escAttr(email) + '"' + sel + '>' + esc(name) + '</option>';
+      });
+      optsHtml += '</optgroup>';
+    });
+    return '<div class="im-field"><label>' + esc(label) + ' <span style="font-weight:400;opacity:.7">(required \u2014 pick from the user directory)</span></label>' +
+      '<select id="' + fieldId + '">' + optsHtml + '</select></div>';
+  }
   function todayISO(){
     var d = new Date();
     function pad(n){ return String(n).padStart(2,'0'); }
@@ -520,10 +579,22 @@
   // notifyIncidentStage_ — the sheet update has already succeeded by
   // the time this is called, so a failed/slow email never blocks or
   // rolls back the actual sign-off.
+  // Rev.204 (Issam, voice, 2026-12-25) — "please always put on CC the HSE
+  // manager" — every sign-off notification email now CCs whoever in the
+  // live User Register holds the HSE Manager role, so that person sees
+  // every stage pass without being the primary recipient. Looked up by
+  // role, not hardcoded, so it stays correct if that person changes.
+  function hseManagerEmail_(){
+    var hit = _users.find(function(u){ return /hse\s*manager/i.test(String(u['Role']||'')); });
+    if (!hit) hit = _users.find(function(u){ return /\bhse\b/i.test(String(u['Role']||'')); });
+    return hit ? String(hit['Email']||'').trim() : '';
+  }
   function notifyIncidentStage_(incidentId, stageKey, toEmail, toName, rec){
     if (!toEmail) return;
+    var ccEmail = hseManagerEmail_();
+    if (ccEmail && ccEmail.toLowerCase() === String(toEmail).trim().toLowerCase()) ccEmail = ''; // don't cc the same person twice
     var payload = {
-      incidentId: incidentId, stage: stageKey, toEmail: toEmail, toName: toName,
+      incidentId: incidentId, stage: stageKey, toEmail: toEmail, toName: toName, ccEmail: ccEmail,
       location: (rec && rec['Location']) || '', date: (rec && rec['Date']) || '',
       injuredPerson: (rec && rec['Injured Person']) || '', natureOfInjury: (rec && rec['Nature of Injury']) || ''
     };
@@ -767,7 +838,7 @@
     // Rev.191 (Issam, voice, 2026-12-24) — "for each step, please send
     // an email... I need to send emails." Optional: if left blank, the
     // SUI just sees it on their own list, same as before.
-    html += field_('SUI Email','email','', 'Optional — emails the SUI now');
+    html += userPickerHtml_('im-f-SUIEmail', 'SUI Email', '');
 
     html += '<div class="im-err" id="im-new-err"></div>';
     html += '<div class="im-modal-nav"><button class="im-modal-confirm" id="im-new-submit" style="flex:none;width:100%">Review &amp; Submit</button></div>';
@@ -832,14 +903,36 @@
   function slipRow_(q, a){
     return '<div class="im-slip-row"><span class="q">'+esc(q)+'</span><span class="a">'+ (esc(a)||'\u2014') +'</span></div>';
   }
+  // Rev.207 — extracts the bare Drive file ID from whatever link shape
+  // was stored (uploadFilePicker's webViewLink is '.../file/d/ID/view';
+  // older/alternate links can carry '...?id=ID'), so the signature can
+  // be rendered as an actual inline image via Drive's documented
+  // thumbnail endpoint, the same technique incident-register.html's own
+  // photo grid already relies on for uploaded photos.
+  function driveFileIdFromLink_(link){
+    if (!link) return '';
+    var m = String(link).match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+    if (m) return m[1];
+    m = String(link).match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+    return m ? m[1] : '';
+  }
+  function driveThumbUrl_(link){
+    var id = driveFileIdFromLink_(link);
+    return id ? ('https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w300') : '';
+  }
   // Same row, but for a name field that can carry a signature-pad image
   // (Acknowledged By SUI / Investigated By / Verified By / Reviewed By)
-  // — appends a small, tappable "\u2713 Signed" link when that stage's
-  // "<Name Field> Signature" column has a link on file.
+  // — shows the drawn signature itself (not just a "Signed" tag) when
+  // that stage's "<Name Field> Signature" column has a link on file;
+  // tapping/clicking it still opens the original full-size file.
   function slipSignedRow_(q, nameVal, sigLink){
     var a = esc(nameVal) || '\u2014';
     if (sigLink){
-      a += ' <a href="' + escAttr(sigLink) + '" target="_blank" rel="noopener" style="color:#1a7a44;text-decoration:none;font-weight:700;white-space:nowrap">\u2713 Signed</a>';
+      var thumb = driveThumbUrl_(sigLink);
+      a += '<div class="im-slip-sig-box"><a href="' + escAttr(sigLink) + '" target="_blank" rel="noopener">' +
+        (thumb ? '<img src="' + escAttr(thumb) + '" alt="Signature" class="im-slip-sig-img">'
+               : '<span style="color:#1a7a44;font-weight:700">\u2713 Signed</span>') +
+        '</a></div>';
     }
     return '<div class="im-slip-row"><span class="q">'+esc(q)+'</span><span class="a">'+ a +'</span></div>';
   }
@@ -918,8 +1011,16 @@
     var injuredPerson = fieldVal_('Injured Person');
     var location = fieldVal_('Location');
     var nurseName = fieldVal_('Male Nurse Name');
+    var suiEmail = fieldVal_('SUI Email');
     if (!injuredPerson || !location || !nurseName){
       errEl.textContent = 'Injured Person, Location and Male Nurse Name are required.';
+      errEl.style.display = 'block';
+      return;
+    }
+    // Rev.203 — SUI Email is no longer optional: picking who to notify
+    // is now how the chain starts, not an afterthought.
+    if (!suiEmail){
+      errEl.textContent = 'Select the SUI to notify before continuing.';
       errEl.style.display = 'block';
       return;
     }
@@ -1095,8 +1196,7 @@
       html += field_('Comment', 'text', rec[info.commentField]||'').replace('im-f-Comment','im-sheet-comment');
     }
     if (info.captureEmailField){
-      html += field_(info.emailRecipientLabel + ' Email', 'email', rec[info.captureEmailField]||'', 'Optional — emails them now')
-        .replace('im-f-' + (info.emailRecipientLabel + ' Email').replace(/[^a-zA-Z0-9]/g,''), 'im-sheet-email');
+      html += userPickerHtml_('im-sheet-email', info.emailRecipientLabel + ' Email', rec[info.captureEmailField]||'');
     }
     html += '<div class="im-err" id="im-sheet-err"></div>';
     html += '<div class="im-modal-nav"><button class="im-modal-cancel" id="im-sheet-cancel">Cancel</button>' +
@@ -1177,6 +1277,13 @@
       if (info.captureEmailField){
         var emailEl = document.getElementById('im-sheet-email');
         emailToSend = emailEl ? emailEl.value.trim() : '';
+        // Rev.203 — no longer optional: the whole point of this field
+        // is making sure the next concerned person is actually notified.
+        if (!emailToSend){
+          errEl.textContent = 'Select the ' + info.emailRecipientLabel + ' to notify before confirming.';
+          errEl.style.display = 'block';
+          return;
+        }
         patch[info.captureEmailField] = emailToSend;
       }
       var btn = document.getElementById('im-sheet-confirm');
@@ -1214,6 +1321,8 @@
   else {
     IMS_AUTH.init({ onReady: function(session){
       _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
+      loadUsers_(); // Rev.203 — kicks off in parallel with loadAll below, so the
+      // user-directory dropdowns are ready by the time any form needing them opens.
       var params = new URLSearchParams(window.location.search);
       if (params.get('fromClinic') === '1'){
         var ctx = null;
