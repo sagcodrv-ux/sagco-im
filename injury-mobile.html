@@ -834,6 +834,15 @@
     html += '<div class="im-field"><label>LTI? (Lost Time Injury)</label><select id="im-f-lti"><option value="No">No</option><option value="Yes">Yes</option></select></div>';
     html += '<div class="im-field" id="im-lwd-wrap" style="display:none"><label>LWD (Lost Work Days)</label><input type="number" id="im-f-lwd" min="0"></div>';
     html += field_('Male Nurse Name','text', prefill.nurseName || '');
+    // Rev.208 (Issam, voice, 2026-12-25) — "there is no signature from
+    // the nurse by itself" — every later sign-off stage (SUI, Unit
+    // Manager, HSE) got a signature pad, but the nurse's own report
+    // (the "Notified By" line, auto-set to this same name at submit —
+    // see confirmSubmitIncident_) never did. Same pad, same upload
+    // helper, saved as "Notified By Signature" once the report is
+    // actually submitted (not on Review, which can still be backed out
+    // of).
+    html += signaturePadHtml_();
     html += fieldTextarea_('Remarks','', 'Optional');
     // Rev.191 (Issam, voice, 2026-12-24) — "for each step, please send
     // an email... I need to send emails." Optional: if left blank, the
@@ -852,6 +861,7 @@
     if (ltiSel && lwdWrap){
       ltiSel.onchange = function(){ lwdWrap.style.display = (ltiSel.value === 'Yes') ? 'block' : 'none'; };
     }
+    wireSignaturePad_();
     document.getElementById('im-new-submit').onclick = openReviewSlip;
   }
   function field_(label, type, defVal, placeholder){
@@ -975,7 +985,7 @@
       + slipRow_('LTI?', values['LTI?'])
       + (values['LTI?'] === 'Yes' ? slipRow_('LWD', values['LWD']) : '')
       + slipRow_('Remarks/Comments', values['Remarks'])
-      + slipRow_('Notified By', values['Notified By'])
+      + slipSignedRow_('Notified By', values['Notified By'], values['Notified By Signature'])
       + slipRow_('Notified By Date', values['Notified By Date'])
       + slipSignedRow_('Acknowledged By SUI', values['Acknowledged By SUI'], values['Acknowledged By SUI Signature'])
       + slipRow_('Acknowledged By SUI Date', values['Acknowledged By SUI Date'])
@@ -1108,7 +1118,14 @@
     var slipErrEl = document.getElementById('im-slip-err');
     btn.disabled = true; btn.textContent = 'Submitting\u2026';
     if (editBtn) editBtn.disabled = true;
-    fetchTab().then(function(freshData){
+    // Rev.208 (Issam, voice, 2026-12-25) — "there is no signature from
+    // the nurse by itself" — uploads the nurse's own signature (if
+    // drawn on the New Incident form) in parallel with the ID-recheck
+    // fetch. The canvas lives in the underlying #im-root form, which
+    // this modal never touches, so it's still there to read.
+    var sigPromise = uploadSignaturePng_(idPreview, 'Notified By');
+    Promise.all([fetchTab(), sigPromise]).then(function(results){
+      var freshData = results[0], sigLink = results[1];
       _reg = freshData;
       var freshId = nextSequentialId();
       if (freshId !== idPreview){
@@ -1118,6 +1135,7 @@
       values[REG_ID] = freshId;
       values['Notified By'] = values['Male Nurse Name'];
       values['Notified By Date'] = todayISO();
+      if (sigLink) values['Notified By Signature'] = sigLink;
       values['Status'] = 'OPEN';
       values['Record Status'] = 'Active';
       // Starts the same sign-off chain the desktop register drives
