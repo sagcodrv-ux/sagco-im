@@ -1541,34 +1541,30 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       sourceObservationCaseId: sourceObsIdxHandoff>=0 ? row[sourceObsIdxHandoff] : ''
     };
 
-    var decisionLabel = lane === 'CAPA' ? 'CAPA Raised' : 'Action Raised';
-    /* Point 1 (Issam, 2026-10-08) — Status is deliberately NOT set to
-       CLOSED here anymore. Raising a CAPA/Action is a DECISION, not
-       completion of the work — the incident stays open (Decision
-       already distinguishes "raised" from "not yet decided" for the
-       Awaiting CAPA/Action Decision KPI/filter, which reads Decision,
-       not Status). The incident only becomes genuinely CLOSED once
-       the resulting CAPA/Action itself reaches Closed — see
-       capa-wizard.js's notifyIncidentActionCompleted() (ACT lane) and
-       submitVerification() (full CAPA lane), which now write that
-       back here at the correct moment instead. */
-    var patch = {
-      'Decision': decisionLabel,
-      'Decision By': currentUserName(),
-      'Decision Date': todayISO()
-    };
-    postJSON('update', {tab: TABLES[tKeyName].tabKey, idCol: TABLES[tKeyName].idCol, id: idVal}, patch).then(function(res){
-      if (res && res.status === 'error'){
-        alert('Could not record the decision — ' + (res.error || 'unknown error') + '\nThe CAPA/Action register will still open, but please retry recording the decision on this incident.');
-      }
-      var root = document.getElementById('inc-modal-root');
-      root.innerHTML = '';
-      try { sessionStorage.setItem('incomingCapaContext', JSON.stringify(payload)); } catch(e){}
-      window.open('action-register.html?fromIncident=' + encodeURIComponent(idVal) + '&lane=' + lane, '_blank');
-      reloadTabAndDashboard(tKeyName);
-    }).catch(function(){
-      alert('Could not reach the server to record the decision — check your connection.');
-    });
+    // Rev.213 (Issam, voice, 2026-12-25) — "the incident record showed
+    // as decided" with NO matching Action ever found in the Action
+    // Register. Root cause: this function used to patch the incident's
+    // own Decision/Decision By/Decision Date fields RIGHT HERE, before
+    // the CAPA/Action wizard tab had even opened, let alone before the
+    // user filled anything in or clicked Save there. Closing that tab,
+    // abandoning the form, or it failing validation (e.g. the earlier
+    // empty-Risk-Rating bug) all left the incident permanently marked
+    // "Decision: Action Raised" with no Action row ever created to back
+    // it up — exactly what Issam found on INC-2026-104. Decision is now
+    // recorded ONLY after the Action/CAPA is actually saved — see
+    // capa-wizard.js's notifySourceIncident(), which already runs
+    // right after a successful first save and now carries this patch
+    // too. This function's only job now is to hand the payload off and
+    // open the wizard; it no longer touches the incident's own Decision
+    // fields at all. (Status still isn't touched here either way — see
+    // the long-standing note this replaced: raising a CAPA/Action is a
+    // decision, not completion, and the incident only becomes CLOSED
+    // once the resulting CAPA/Action itself reaches Closed.)
+    var root = document.getElementById('inc-modal-root');
+    root.innerHTML = '';
+    try { sessionStorage.setItem('incomingCapaContext', JSON.stringify(payload)); } catch(e){}
+    window.open('action-register.html?fromIncident=' + encodeURIComponent(idVal) + '&lane=' + lane, '_blank');
+    reloadTabAndDashboard(tKeyName);
   }
 
   function decideCloseNoEscalation(tKeyName, idVal){

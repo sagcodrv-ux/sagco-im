@@ -1963,13 +1963,29 @@
   /* After a first-save success on either lane, if this record came
      from the Incident Register, write the new CAPA/ACT ID back onto
      that incident row — fire-and-forget, since the CAPA/Action record
-     itself is already safely saved either way. */
+     itself is already safely saved either way.
+
+     Rev.213 (Issam, voice, 2026-12-25) — this call now ALSO marks the
+     incident's own Decision/Decision By/Decision Date, moved here from
+     incident-register.html's decideRaise(). That function used to
+     write Decision the moment "Raise Action"/"Raise CAPA" was clicked,
+     before this wizard tab had even opened — so an abandoned tab, a
+     closed window, or a failed save (e.g. the earlier empty-Risk-
+     Rating bug) left the incident permanently marked "Decision: Action
+     Raised" with no Action row to back it up. Decision is recorded
+     here instead, only once this first save has actually succeeded —
+     same moment the CAPA/ACT Reference write below already fires at. */
   function notifySourceIncident() {
     if (!state.sourceIncidentId) return;
     fetch(SHEETS_URL + '?action=update&tab=incidents&idCol=' + encodeURIComponent('Incident ID') + '&id=' + encodeURIComponent(state.sourceIncidentId), {
       method: 'POST',
-      body: JSON.stringify({ 'CAPA/ACT Reference': state.capaId }),
-    }).catch(function () { /* silent — the incident's own Decision field already records that this was raised; a missed reference-write isn't worth blocking or alarming over */ });
+      body: JSON.stringify({
+        'CAPA/ACT Reference': state.capaId,
+        'Decision': state.lane === 'CAPA' ? 'CAPA Raised' : 'Action Raised',
+        'Decision By': currentUserName(),
+        'Decision Date': new Date().toISOString().slice(0, 10)
+      }),
+    }).catch(function () { /* silent — the incident's own Decision field recording is best-effort here; the CAPA/Action record itself is already safely saved either way */ });
   }
 
   /* Rev.121 (Issam, voice+text, 2026-12-04/05) — a plain-English label
