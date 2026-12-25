@@ -2,18 +2,27 @@
 <html lang="en">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SAGCO IMS — Vehicle Gate Pass (Guard)</title>
-<script src="auth.js"></script><script src="data.js"></script>
+<script src="auth.js"></script><script src="data.js"></script><script src="jsQR.js"></script>
 <style>
-body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
-.gp-wrap{
+:root{
   --gp-bg:#0D1B35; --gp-bg2:#142140; --gp-bg3:#1a2a50;
   --gp-gold:#C9A84C; --gp-gold-lt:#E8C97A;
   --gp-text:rgba(255,255,255,.92); --gp-text-muted:rgba(255,255,255,.55);
   --gp-text-dim:rgba(255,255,255,.35); --gp-border:rgba(255,255,255,.08);
   --gp-border-gold:rgba(201,168,76,.35);
   --gp-grn:#4FCB9E; --gp-amb:#E8B339; --gp-red:#F0685C; --gp-blue:#5B9BD5;
-  background:var(--gp-bg); color:var(--gp-text); margin:0; padding:18px 14px 40px; min-height:100vh;
+}
+/* Rev (Issam, voice, 2026-12-25): the dark background used to live only
+   on .gp-wrap, which is capped at 480px — on any screen wider than
+   that (a laptop browser, not a phone) the page showed plain white
+   margins left and right, unlike every other shop floor page, which
+   puts the background on body and just centers the content column. */
+body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;
+  background:var(--gp-bg); color:var(--gp-text);
   font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif; font-size:15px; line-height:1.5;
+}
+.gp-wrap{
+  padding:18px 14px 40px; min-height:100vh;
   max-width:480px; margin-left:auto; margin-right:auto;
 }
 .gp-wrap *{box-sizing:border-box}
@@ -46,6 +55,12 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
 .gp-detail-row{font-size:12.5px;padding:5px 0;border-bottom:1px solid var(--gp-border);display:flex;justify-content:space-between;gap:10px}
 .gp-detail-row b{color:var(--gp-text-muted);font-weight:600}
 .gp-verify-result{margin-top:4px;padding:14px;border-radius:10px;font-size:13px;line-height:1.7}
+.gp-scan-video-wrap{position:relative; display:inline-block; max-width:320px; width:100%}
+.gp-scan-video-wrap video{width:100%; border-radius:8px; display:block}
+.gp-scan-frame{position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+  width:62%; aspect-ratio:1/1; border:3px solid var(--gp-gold); border-radius:12px; pointer-events:none}
+.gp-scan-status{margin-top:10px; font-size:12px; color:var(--gp-text-muted)}
+.gp-scan-status.found{color:var(--gp-grn); font-weight:700}
 .gp-sig-wrap{background:#fff;border:1px solid var(--gp-border-gold);border-radius:8px;overflow:hidden}
 .gp-sig-canvas{display:block;width:100%;height:120px;touch-action:none;cursor:crosshair}
 .gp-sig-clear{margin-top:6px;padding:8px 12px;border-radius:7px;border:1px solid var(--gp-border-gold);background:var(--gp-bg3);color:var(--gp-text);font-size:12px;cursor:pointer;width:auto}
@@ -68,11 +83,13 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
   <div class="gp-sub">Scan or enter a Pass ID to verify it, then Gate-In, Weigh, or Gate-Out that vehicle. Issuing, approving, and overriding a hold are done by the office on the full Vehicle Gate Pass page, not here.</div>
 
   <div class="gp-card">
-    <div class="gp-field">
-      <label>Pass ID or scanned QR text</label>
-      <input type="text" id="gpm-code" placeholder="GP-2026-0001 or SAGCO-GP:GP-2026-0001" autofocus>
+    <button class="gp-btn gp-btn-add" id="gpm-scan-btn">📷 Scan with Camera</button>
+    <div id="gpm-scan-area" style="display:none;text-align:center;margin:12px 0"></div>
+    <div class="gp-field" style="margin-top:14px">
+      <label>Or enter the Pass ID manually</label>
+      <input type="text" id="gpm-code" placeholder="GP-2026-0001 or SAGCO-GP:GP-2026-0001">
     </div>
-    <button class="gp-btn gp-btn-add" id="gpm-verify">🔍 Verify</button>
+    <button class="gp-btn" id="gpm-verify">🔍 Verify</button>
   </div>
 
   <div id="gpm-result"></div>
@@ -434,9 +451,12 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     };
   }
 
-  /* ── Main verify + route to the right action ─────────────────────── */
-  function doVerify(){
-    var raw = document.getElementById('gpm-code').value.trim();
+  /* ── Main verify + route to the right action ───────────────────────
+     Rev (Issam, voice, 2026-12-25): accepts an optional raw code so a
+     camera scan (gpmScanTick, below) can feed a result straight in,
+     the same as typing it into the field and pressing Verify. */
+  function doVerify(rawArg){
+    var raw = (rawArg != null ? String(rawArg) : document.getElementById('gpm-code').value).trim();
     var resultEl = document.getElementById('gpm-result');
     if (!raw){ resultEl.innerHTML = ''; return; }
     var passId = raw;
@@ -498,8 +518,64 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       }
     });
   }
-  document.getElementById('gpm-verify').onclick = doVerify;
+  document.getElementById('gpm-verify').onclick = function(){ doVerify(); };
   document.getElementById('gpm-code').addEventListener('keydown', function(e){ if (e.key === 'Enter') doVerify(); });
+
+  /* ── Camera-based QR scan ─────────────────────────────────────────
+     Rev (Issam, voice, 2026-12-25): this page only had a manual text
+     field — every other shop floor scan feature (Gate QR Scan, the
+     old in-SPA Vehicle Gate Pass view) lets the guard point the
+     camera at the QR instead of typing. Same jsQR pattern as those. */
+  var _gpmScanStream = null, _gpmScanRAF = null;
+  function gpmStartScan(){
+    var area = document.getElementById('gpm-scan-area');
+    area.style.display = 'block';
+    if (typeof jsQR === 'undefined'){
+      area.innerHTML = '<div class="gp-sub" style="color:var(--gp-red)">QR scanning library failed to load — enter the Pass ID manually below.</div>';
+      return;
+    }
+    area.innerHTML = '<div class="gp-scan-video-wrap"><video id="gpm-scan-video" autoplay playsinline muted></video><div class="gp-scan-frame"></div></div>'
+      + '<div class="gp-scan-status" id="gpm-scan-status">Point the camera at the QR code</div>'
+      + '<canvas style="display:none" id="gpm-scan-canvas"></canvas>';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      area.innerHTML = '<div class="gp-sub">No camera available on this device — enter the Pass ID manually below.</div>';
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment' } }).then(function(stream){
+      _gpmScanStream = stream;
+      var video = document.getElementById('gpm-scan-video');
+      video.srcObject = stream; video.play();
+      gpmTickScan();
+    }).catch(function(){ area.innerHTML = '<div class="gp-sub">Could not access the camera — check permissions, or enter the Pass ID manually below.</div>'; });
+  }
+  function gpmTickScan(){
+    var video = document.getElementById('gpm-scan-video'), canvas = document.getElementById('gpm-scan-canvas');
+    if (!video || !canvas) return;
+    if (video.readyState === video.HAVE_ENOUGH_DATA){
+      var vw = video.videoWidth, vh = video.videoHeight;
+      var side = Math.round(Math.min(vw, vh) * 0.62);
+      var sx = Math.round((vw-side)/2), sy = Math.round((vh-side)/2);
+      canvas.width = side; canvas.height = side;
+      var ctx = canvas.getContext('2d');
+      ctx.drawImage(video, sx, sy, side, side, 0, 0, side, side);
+      var imageData = ctx.getImageData(0,0,side,side);
+      var code = jsQR(imageData.data, imageData.width, imageData.height);
+      if (code && code.data){
+        var statusEl = document.getElementById('gpm-scan-status');
+        if (statusEl){ statusEl.textContent = 'QR code found'; statusEl.classList.add('found'); }
+        gpmStopScan();
+        document.getElementById('gpm-code').value = code.data;
+        doVerify(code.data);
+        return;
+      }
+    }
+    _gpmScanRAF = requestAnimationFrame(gpmTickScan);
+  }
+  function gpmStopScan(){
+    if (_gpmScanStream){ _gpmScanStream.getTracks().forEach(function(tr){ tr.stop(); }); _gpmScanStream = null; }
+    if (_gpmScanRAF){ cancelAnimationFrame(_gpmScanRAF); _gpmScanRAF = null; }
+  }
+  document.getElementById('gpm-scan-btn').onclick = gpmStartScan;
 
   function blockPage(){
     document.querySelector('.gp-wrap').innerHTML = '<div style="text-align:center;padding:60px 20px">'
