@@ -4216,6 +4216,21 @@
     } else if (state.lane === 'CAPA') {
       state.score = ctx.capaSeverity === 'Critical' ? '20' : '15'; /* Major default for High/LTI, Critical for Critical/fatality — fallback only when no RA Score is on file */
     }
+    /* Rev.212 (Issam, voice, 2026-12-25) — "the risk rating showed
+       empty" raising an Action from an Incident. state.score above was
+       always set correctly, but it's never what the form actually
+       shows or saves: the ACT lane's own Risk Rating block
+       (ratingFieldHTML/wireActionRating_/onSaveAction) is driven
+       entirely by state.likelihood/state.consequence — it recomputes
+       score from THOSE, with no fallback to a pre-set state.score — and
+       openFromIncident never populated them, so the Likelihood/
+       Consequence selects rendered blank (and locked, per
+       actionRatingLocked_, since this came from an Incident) with
+       nothing to show. Carrying these through the same way raScore
+       already is means the dropdowns open pre-set to the incident's
+       real values and the live score display matches immediately. */
+    state.likelihood = ctx.likelihood || '';
+    state.consequence = ctx.consequence || '';
     if (state.lane === 'CAPA') {
       state.lockedFromIncident = true;
       state.severity = classify(state.score);

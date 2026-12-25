@@ -154,6 +154,21 @@
      the drawn signature image itself, not just a "Signed" tag. */
   .im-slip-sig-box{margin-top:4px; display:flex; justify-content:flex-end}
   .im-slip-sig-img{max-width:150px; max-height:46px; border:1px solid #ccc; border-radius:4px; background:#fff; display:block}
+  /* Rev.211 — scene/equipment photo capture on the New Incident form. */
+  .im-photo-note{font-size:10.5px; color:var(--im-text-muted); margin-bottom:8px; line-height:1.4}
+  .im-photo-pick-row{display:flex; gap:8px; flex-wrap:wrap}
+  .im-photo-pick-btn{flex:1; min-width:120px; text-align:center; padding:10px; border-radius:8px; border:1px solid var(--im-border-gold);
+    background:var(--im-bg3); color:inherit; font-size:12px; font-weight:700; cursor:pointer}
+  .im-photo-stage{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
+  .im-photo-stage-chip{display:inline-flex; align-items:center; gap:5px; font-size:10.5px; background:var(--im-bg3);
+    border:1px solid var(--im-border-gold); border-radius:20px; padding:4px 9px}
+  .im-photo-stage-chip-x{display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; border-radius:50%;
+    background:rgba(255,255,255,.15); cursor:pointer; font-size:10px}
+  .im-photo-stage-chip-x:hover{background:#E06060; color:#fff}
+  .im-photo-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:8px}
+  .im-photo-item{position:relative; border-radius:8px; overflow:hidden; border:1px solid var(--im-border-gold)}
+  .im-photo-item img{width:100%; height:80px; object-fit:cover; display:block}
+  .im-photo-meta{font-size:9px; color:var(--im-text-muted); padding:3px 4px; background:rgba(0,0,0,.25)}
   .im-slip-actions{display:flex; gap:8px; margin-bottom:12px}
   .im-slip-print-btn, .im-slip-close-btn{flex:1; padding:10px; border-radius:8px; font-size:12.5px; font-weight:700; font-family:inherit; cursor:pointer; border:1px solid var(--im-border-gold) !important}
   .im-slip-print-btn{background:var(--im-gold-lt); color:#1a1200}
@@ -703,6 +718,8 @@
       if (btn) btn.onclick = function(){ openStageSheet(rec[REG_ID]); };
       var slipBtn = document.getElementById('im-slipview-' + cssId_(rec[REG_ID]));
       if (slipBtn) slipBtn.onclick = function(){ openViewSlip(rec[REG_ID]); };
+      var photoBtn = document.getElementById('im-photoview-' + cssId_(rec[REG_ID]));
+      if (photoBtn) photoBtn.onclick = function(){ openPhotoViewer_(rec[REG_ID]); };
     });
   }
   function cssId_(v){ return String(v).replace(/[^a-zA-Z0-9_-]/g,'_'); }
@@ -718,11 +735,21 @@
     // own View Slip button on its card in the main list, so it can be
     // pulled up again any time, read-only.
     var slipBtnId = 'im-slipview-' + cssId_(rec[REG_ID]);
+    // Rev.211 — lets the SUI/Manager/HSE see whatever scene/equipment
+    // photos the nurse attached, from the same card any of them already
+    // use for View Slip. Reads the same docId-keyed Drive folder
+    // incident-register.html's own Photos button uses, so nothing here
+    // duplicates storage or needs a separate upload path to stay in
+    // sync with the desktop side.
+    var photoBtnId = 'im-photoview-' + cssId_(rec[REG_ID]);
     return '<div class="im-card"><div class="im-card-top"><div class="im-card-id">' + idEsc + '</div>' + badgeHtml + '</div>' +
       stepDotsHtml_(stage) +
       '<div class="im-card-meta"><b>' + esc(rec['Injured Person']||'(no name)') + '</b> \u2014 ' + esc(rec['Location']||'') + '<br>' +
       esc(rec['Date']||'') + ' \u00b7 ' + esc(rec['Nature of Injury']||rec['Description']||'') + '</div>' +
-      '<button type="button" class="im-slip-view-btn" id="' + slipBtnId + '">\ud83d\udcc4 View Slip</button></div>';
+      '<div style="display:flex;gap:8px;margin-top:10px">' +
+      '<button type="button" class="im-slip-view-btn" style="margin-top:0;flex:1" id="' + slipBtnId + '">\ud83d\udcc4 View Slip</button>' +
+      '<button type="button" class="im-slip-view-btn" style="margin-top:0;flex:1" id="' + photoBtnId + '">\ud83d\udcf7 Photos</button>' +
+      '</div></div>';
   }
   // Read-only pull-up of an already-submitted record's slip, from the
   // main list — not a review-before-save step like openReviewSlip,
@@ -782,6 +809,45 @@
     window.addEventListener('afterprint', onSlipAfterPrint);
   }
 
+  // Rev.211 — read-only view of whatever scene/equipment photos are on
+  // file for a record (uploaded from this page or from the desktop
+  // register — same Drive folder, keyed by Incident ID). View-only here;
+  // removing a wrongly-picked photo before it's ever uploaded is handled
+  // by the staging chips on the New Incident form, and an already-
+  // uploaded photo can be removed from the desktop register's own
+  // Photos button, same as any other attachment on this record.
+  function openPhotoViewer_(idVal){
+    var modalRoot = document.getElementById('im-modal-root');
+    var html = '<div class="im-modal-bg" id="im-photo-bg"><div class="im-modal">' +
+      '<h3>Photos \u2014 ' + esc(idVal) + '</h3>' +
+      '<div id="im-photo-view-grid" class="im-photo-grid"><div style="padding:16px;text-align:center;color:var(--im-text-muted);font-size:11px">\u23f3 Loading photos\u2026</div></div>' +
+      '<div class="im-modal-nav"><button class="im-modal-cancel" id="im-photo-close" style="flex:none;width:100%">Close</button></div>' +
+      '</div></div>';
+    modalRoot.innerHTML = html;
+    document.getElementById('im-photo-close').onclick = function(){ modalRoot.innerHTML = ''; };
+    modalRoot.firstChild.onclick = function(e){ if (e.target.id === 'im-photo-bg') modalRoot.innerHTML = ''; };
+    fetch(SHEETS_URL + '?action=listFiles&docId=' + encodeURIComponent(idVal))
+      .then(function(r){ return r.json(); })
+      .then(function(res){
+        var gridEl = document.getElementById('im-photo-view-grid');
+        if (!gridEl) return;
+        var files = (res && res.files) || [];
+        if (!files.length){
+          gridEl.innerHTML = '<div style="padding:16px;text-align:center;color:var(--im-text-muted);font-size:11px;grid-column:1/-1">No photos attached to this incident yet.</div>';
+          return;
+        }
+        gridEl.innerHTML = files.map(function(f){
+          return '<div class="im-photo-item"><a href="' + escAttr(f.webViewLink||'#') + '" target="_blank" rel="noopener">' +
+            '<img src="https://drive.google.com/thumbnail?id=' + encodeURIComponent(f.fileId) + '&sz=w300" alt="" loading="lazy"></a>' +
+            '<div class="im-photo-meta">' + esc(f.date||f.uploadedDate||'') + (f.uploadedBy ? ' \u00b7 ' + esc(f.uploadedBy) : '') + '</div></div>';
+        }).join('');
+      })
+      .catch(function(){
+        var gridEl = document.getElementById('im-photo-view-grid');
+        if (gridEl) gridEl.innerHTML = '<div style="padding:16px;text-align:center;color:#E06060;font-size:11px;grid-column:1/-1">Could not load photos \u2014 check your connection.</div>';
+      });
+  }
+
   // ---------- New Incident (Nurse, Part I) ----------
   // Rev.194 (Issam, voice, 2026-12-24) — "two independent web pages...
   // connect them: when a clinic case is a work injury, the nurse taps
@@ -792,6 +858,72 @@
   // Observation hand-off (openAddFromObservation on the desktop) — a
   // lighter weight choice than URL query params for free text that may
   // contain characters that don't survive a URL cleanly.
+  // Rev.211 — staged (picked, not-yet-uploaded) scene/equipment photo
+  // files for the New Incident form; reset each time the form opens.
+  // Actually uploaded in confirmSubmitIncident_, once the real Incident
+  // ID is known, via the same generic 'uploadFilePicker' action and
+  // Drive folder-per-docId convention incident-register.html's own
+  // photo feature already uses — so photos attached from either page
+  // show up on the same record either way.
+  var _stagedIncidentPhotos = [];
+  function renderIncidentPhotoStage_(){
+    var stage = document.getElementById('im-photo-stage');
+    if (!stage) return;
+    stage.innerHTML = _stagedIncidentPhotos.map(function(file, i){
+      return '<span class="im-photo-stage-chip">\ud83d\udcf7 ' + esc(file.name) +
+        ' <span class="im-photo-stage-chip-x" data-stage-idx="' + i + '" title="Remove">\u00d7</span></span>';
+    }).join('');
+    stage.querySelectorAll('.im-photo-stage-chip-x').forEach(function(x){
+      x.onclick = function(){
+        _stagedIncidentPhotos.splice(parseInt(x.getAttribute('data-stage-idx'), 10), 1);
+        renderIncidentPhotoStage_();
+      };
+    });
+  }
+  function wireIncidentPhotoPickers_(){
+    _stagedIncidentPhotos = [];
+    renderIncidentPhotoStage_();
+    var cameraInput = document.getElementById('im-photo-camera');
+    var galleryInput = document.getElementById('im-photo-gallery');
+    function addFiles(fileList){
+      Array.from(fileList || []).forEach(function(f){ _stagedIncidentPhotos.push(f); });
+      renderIncidentPhotoStage_();
+    }
+    if (cameraInput){
+      cameraInput.addEventListener('change', function(){ addFiles(cameraInput.files); cameraInput.value = ''; });
+    }
+    if (galleryInput){
+      galleryInput.addEventListener('change', function(){ addFiles(galleryInput.files); galleryInput.value = ''; });
+    }
+  }
+  // Sequential upload (gentle on Apps Script's execution quota), same
+  // uploadFilePicker action and docId-keyed Drive folder the desktop
+  // register's own uploadStagedPhotos uses. Never blocks/fails the
+  // incident save itself — reports back which ones didn't make it.
+  function uploadStagedIncidentPhotos_(files, idVal, done){
+    var uploaded = 0, failed = 0;
+    function uploadOne(file){
+      return new Promise(function(resolve){
+        var reader = new FileReader();
+        reader.onerror = function(){ failed++; resolve(); };
+        reader.onload = function(ev){
+          var b64 = String(ev.target.result).split(',')[1];
+          fetch(SHEETS_URL, {
+            method: 'POST',
+            body: JSON.stringify({ action: 'uploadFilePicker', docId: idVal, fileName: file.name,
+              mimeType: file.type || 'image/jpeg', b64: b64, username: _me })
+          }).then(function(r){ return r.json(); }).then(function(res){
+            if (res && res.ok !== false) uploaded++; else failed++;
+            resolve();
+          }).catch(function(){ failed++; resolve(); });
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+    var chain = Promise.resolve();
+    files.forEach(function(file){ chain = chain.then(function(){ return uploadOne(file); }); });
+    chain.then(function(){ done(uploaded, failed); });
+  }
   function renderNewIncidentForm(prefill){
     prefill = prefill || {};
     var root = document.getElementById('im-root');
@@ -808,6 +940,24 @@
     html += field_('Location','text','', 'Where did it happen?');
     html += field_('Equipment Involved','text','', 'Optional');
     html += fieldTextarea_('Description', prefill.description || '', 'Brief description of the accident');
+    // Rev.211 (Issam, voice, 2026-12-25) — "I think the photo is
+    // important... to know our mistakes" — scene/equipment evidence
+    // only, explicitly not the injury itself (that stays verbal, in
+    // Nature of Injury / Description — photographing an injury is
+    // medical information). Mirrors incident-register.html's own
+    // staged-photo pattern (Take Photo / Choose From Gallery, remove
+    // before upload), keyed to the same Incident ID once it's assigned,
+    // so photos attached here show up in the desktop register's own
+    // Photos grid on the same record, and vice versa.
+    html += '<div class="im-field"><label>Scene / Equipment Photos <span style="font-weight:400;opacity:.7">(optional)</span></label>' +
+      '<div class="im-photo-note">Scene and equipment only \u2014 please don\u2019t photograph the injury itself.</div>' +
+      '<div class="im-photo-pick-row">' +
+        '<label class="im-photo-pick-btn" for="im-photo-camera">\ud83d\udcf8 Take Photo' +
+          '<input type="file" id="im-photo-camera" accept="image/*" capture="environment" style="display:none"></label>' +
+        '<label class="im-photo-pick-btn" for="im-photo-gallery">\ud83d\uddbc\ufe0f Choose From Gallery' +
+          '<input type="file" id="im-photo-gallery" accept="image/*" multiple style="display:none"></label>' +
+      '</div>' +
+      '<div id="im-photo-stage" class="im-photo-stage"></div></div>';
 
     html += '<div class="im-section-title">Injured Person</div>';
     html += field_('Injured Person','text', prefill.injuredPerson || '', 'Full name');
@@ -871,6 +1021,7 @@
       ltiSel.onchange = function(){ lwdWrap.style.display = (ltiSel.value === 'Yes') ? 'block' : 'none'; };
     }
     wireSignaturePad_();
+    wireIncidentPhotoPickers_();
     document.getElementById('im-new-submit').onclick = openReviewSlip;
   }
   function field_(label, type, defVal, placeholder){
@@ -1169,6 +1320,13 @@
         notifyIncidentStage_(values[REG_ID], 'suiAck', values['SUI Email'], 'SUI', values);
       }
       document.getElementById('im-modal-root').innerHTML = '';
+      // Rev.211 — upload any staged scene/equipment photos now that the
+      // real Incident ID is known; never blocks returning to the list,
+      // since a photo upload failing is not a reason to make the nurse
+      // re-do the whole report.
+      if (_stagedIncidentPhotos.length){
+        uploadStagedIncidentPhotos_(_stagedIncidentPhotos, values[REG_ID], function(){ /* best-effort */ });
+      }
       reload(renderMainList);
     }).catch(function(){
       if (slipErrEl){ slipErrEl.textContent = 'Could not reach the server \u2014 check your connection.'; slipErrEl.style.display = 'block'; }
