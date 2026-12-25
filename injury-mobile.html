@@ -44,7 +44,11 @@
   .im-back{display:inline-flex; align-items:center; gap:5px; color:var(--im-gold-lt); font-size:12px; font-weight:600;
     text-decoration:none; background:none; border:none; padding:6px 0 14px; cursor:pointer; font-family:inherit}
   .im-list-title{font-size:15px; font-weight:700; margin:0 0 4px}
+  .im-list-title-tap{color:var(--im-text)}
   .im-list-empty{font-size:12.5px; color:var(--im-text-muted); padding:30px 10px; text-align:center}
+  .im-search{width:100%; box-sizing:border-box; padding:10px 12px; margin:12px 0 16px; border-radius:9px;
+    border:1px solid var(--im-border); background:var(--im-bg2); color:var(--im-text); font-size:13px; font-family:inherit}
+  .im-search::placeholder{color:var(--im-text-muted)}
   .im-card{background:var(--im-bg2); border:1px solid var(--im-border); border-radius:12px; padding:14px; margin-bottom:10px}
   .im-card-top{display:flex; justify-content:space-between; align-items:flex-start; gap:8px}
   .im-card-id{font-size:13.5px; font-weight:700}
@@ -524,27 +528,74 @@
   }
 
   // ---------- Home / list ----------
+  // Rev.200 (Issam, voice, 2026-12-25) — "add a search field in case you
+  // have many reports" + "once you click on Completed you cannot see
+  // anything" (Completed was only ever a count, never a drill-down).
+  // _mainListState persists across re-renders of the same page (typing
+  // in the search box, or expanding Completed, both just redraw the
+  // list — the underlying data is unchanged).
+  var _mainListState = { search: '', completedOpen: false };
+  function recMatchesSearch_(rec, q){
+    if (!q) return true;
+    q = q.toLowerCase();
+    var hay = [rec[REG_ID], rec['Injured Person'], rec['Location'], rec['Description'],
+      rec['Nature of Injury'], rec['Department'], rec['Card No.'], rec['Employee ID']]
+      .map(function(v){ return String(v||'').toLowerCase(); }).join(' \u2014 ');
+    return hay.indexOf(q) !== -1;
+  }
   function renderMainList(){
     var root = document.getElementById('im-root');
     var recs = injuryRecords_();
-    var open = recs.filter(function(r){ return String(r['Workflow Stage']||'').trim() !== 'Completed'; });
+    var q = _mainListState.search;
+    var filtered = q ? recs.filter(function(r){ return recMatchesSearch_(r, q); }) : recs;
+    var open = filtered.filter(function(r){ return String(r['Workflow Stage']||'').trim() !== 'Completed'; });
+    var completedList = filtered.filter(function(r){ return String(r['Workflow Stage']||'').trim() === 'Completed'; });
     var html = '<div class="im-header"><div><h1>Incident Reporting</h1><div class="im-sub">Nurse \u2192 SUI \u2192 Unit Manager \u2192 HSE</div></div>' +
       '<a class="im-full-link" href="incident-register.html">Full Register</a></div>';
     html += '<button class="im-home-btn im-primary" id="im-new-btn"><span class="im-icon">\u2795</span>' +
       '<div><div class="im-label">Report New Incident</div><div class="im-count">Nurse starts Part I here</div></div></button>';
+    html += '<input type="search" class="im-search" id="im-search-box" placeholder="Search by ID, name, location, description\u2026" value="' + escAttr(_mainListState.search) + '">';
     html += '<div class="im-list-title">In Progress (' + open.length + ')</div>';
     if (!open.length){
-      html += '<div class="im-list-empty">No injury incidents currently in the sign-off chain.</div>';
+      html += '<div class="im-list-empty">' + (q ? 'No in-progress incidents match your search.' : 'No injury incidents currently in the sign-off chain.') + '</div>';
     } else {
       open.forEach(function(rec){ html += cardHtml_(rec); });
     }
-    var completed = recs.length - open.length;
-    if (completed){
-      html += '<div class="im-list-title" style="margin-top:18px;opacity:.6">Completed (' + completed + ')</div>';
+    html += '<button type="button" class="im-list-title im-list-title-tap" id="im-completed-toggle" style="opacity:.8;width:100%;text-align:left;background:none;border:none;padding:0;margin-top:18px;cursor:pointer">' +
+      (_mainListState.completedOpen ? '\u25be' : '\u25b8') + ' Completed (' + completedList.length + ')</button>';
+    if (_mainListState.completedOpen){
+      if (!completedList.length){
+        html += '<div class="im-list-empty">' + (q ? 'No completed incidents match your search.' : 'No completed incidents yet.') + '</div>';
+      } else {
+        completedList.forEach(function(rec){ html += cardHtml_(rec); });
+      }
     }
     root.innerHTML = '<div class="im-wrap">' + html + '</div>';
     document.getElementById('im-new-btn').onclick = renderNewIncidentForm;
-    recs.forEach(function(rec){
+    var searchBox = document.getElementById('im-search-box');
+    if (searchBox){
+      if (_mainListState.searchFocused){
+        searchBox.focus();
+        var pos = _mainListState.searchCaret;
+        if (pos != null && searchBox.setSelectionRange) searchBox.setSelectionRange(pos, pos);
+      }
+      // A full re-render on every keystroke (renderMainList rebuilds
+      // #im-root's innerHTML) would otherwise drop focus and reset the
+      // caret to the start on each character — remember both so the
+      // re-focus above can restore them.
+      searchBox.oninput = function(){
+        _mainListState.search = searchBox.value;
+        _mainListState.searchFocused = true;
+        _mainListState.searchCaret = searchBox.selectionStart;
+        renderMainList();
+      };
+      searchBox.onblur = function(){ _mainListState.searchFocused = false; };
+    }
+    document.getElementById('im-completed-toggle').onclick = function(){
+      _mainListState.completedOpen = !_mainListState.completedOpen;
+      renderMainList();
+    };
+    filtered.forEach(function(rec){
       var btn = document.getElementById('im-badge-' + cssId_(rec[REG_ID]));
       if (btn) btn.onclick = function(){ openStageSheet(rec[REG_ID]); };
       var slipBtn = document.getElementById('im-slipview-' + cssId_(rec[REG_ID]));
@@ -717,6 +768,28 @@
   function slipRow_(q, a){
     return '<div class="im-slip-row"><span class="q">'+esc(q)+'</span><span class="a">'+ (esc(a)||'\u2014') +'</span></div>';
   }
+  // Same row, but for a name field that can carry a signature-pad image
+  // (Acknowledged By SUI / Investigated By / Verified By / Reviewed By)
+  // — appends a small, tappable "\u2713 Signed" link when that stage's
+  // "<Name Field> Signature" column has a link on file.
+  function slipSignedRow_(q, nameVal, sigLink){
+    var a = esc(nameVal) || '\u2014';
+    if (sigLink){
+      a += ' <a href="' + escAttr(sigLink) + '" target="_blank" rel="noopener" style="color:#1a7a44;text-decoration:none;font-weight:700;white-space:nowrap">\u2713 Signed</a>';
+    }
+    return '<div class="im-slip-row"><span class="q">'+esc(q)+'</span><span class="a">'+ a +'</span></div>';
+  }
+  // Rev.199 (Issam, voice, 2026-12-25) — "once the SUI do his
+  // investigation... the slip related to the SUI will be included on
+  // the full report, including the slip of the nurse or the slip of
+  // the SUI" — this is now the FULL report, same as the desktop
+  // register's own Part I + Part II print slip (buildIncSlipHtml_
+  // there): Part I (nurse's notification) always shows, and Part II
+  // (SUI's investigation) and the Risk Rating block are appended right
+  // under it, every field it has — blank rows (\u2014) until the SUI/
+  // Manager/HSE actually fill them in, exactly like the desktop's own
+  // slip prints Part II even before it's filled. One slip grows with
+  // the record; it is never a separate "SUI slip" vs "nurse slip".
   function buildReviewSlipHtml_(values, idPreview){
     var head = '<div class="im-slip-head"><div><div class="co">SAUDI ARABIAN GLASS CO. (SAGCO)</div><div class="sub">Incident Notification</div></div>'
       + '<div class="idbox"><b>' + esc(idPreview) + '</b>' + esc(values['Date']||'') + '</div></div>';
@@ -745,8 +818,35 @@
       + slipRow_('LTI?', values['LTI?'])
       + (values['LTI?'] === 'Yes' ? slipRow_('LWD', values['LWD']) : '')
       + slipRow_('Remarks/Comments', values['Remarks'])
+      + slipRow_('Notified By', values['Notified By'])
+      + slipRow_('Notified By Date', values['Notified By Date'])
+      + slipSignedRow_('Acknowledged By SUI', values['Acknowledged By SUI'], values['Acknowledged By SUI Signature'])
+      + slipRow_('Acknowledged By SUI Date', values['Acknowledged By SUI Date'])
       + '</div>';
-    return '<div class="im-slip">' + head + part1 + '</div>';
+
+    var part2 = '<div class="im-slip-part" style="margin-top:14px">Part II \u2014 Investigation</div><div class="im-slip-sec">'
+      + slipRow_('Chronology', values['Chronology'])
+      + slipRow_('Unit', values['Unit'])
+      + slipRow_('Line', values['Line'])
+      + slipRow_('Root Cause Factors', values['Root Cause Factors'])
+      + slipRow_('Final Assessment', values['Final Assessment'])
+      + slipRow_('Corrective Action', values['Corrective Action'])
+      + slipSignedRow_('Investigated By', values['Investigated By'], values['Investigated By Signature'])
+      + slipRow_('Investigator Mobile', values['Investigator Mobile'])
+      + slipSignedRow_('Verified By', values['Verified By'], values['Verified By Signature'])
+      + slipRow_('Verified By Date', values['Verified By Date'])
+      + slipRow_('Verified By Mobile', values['Verified By Mobile'])
+      + slipSignedRow_('Reviewed By', values['Reviewed By'], values['Reviewed By Signature'])
+      + slipRow_('Reviewed By Date', values['Reviewed By Date'])
+      + slipRow_('Reviewed By Mobile', values['Reviewed By Mobile'])
+      + '</div>';
+    part2 += '<div class="im-slip-part" style="margin-top:14px">Risk Rating</div><div class="im-slip-sec">'
+      + slipRow_('Consequence', values['Consequence'])
+      + slipRow_('Likelihood', values['Likelihood'])
+      + slipRow_('RA Score', values['RA Score'])
+      + slipRow_('RA Level', values['RA Level'])
+      + '</div>';
+    return '<div class="im-slip">' + head + part1 + part2 + '</div>';
   }
   function openReviewSlip(){
     var errEl = document.getElementById('im-new-err');
