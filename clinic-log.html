@@ -79,6 +79,24 @@
     font-size:13px; font-weight:700; cursor:pointer; font-family:inherit}
   .cl-err{font-size:12px; color:var(--cl-red); margin-top:6px; display:none}
   .cl-loading{text-align:center; padding:60px 10px; color:var(--cl-text-muted); font-size:13px}
+  /* Rev.205 (Issam, voice, 2026-12-25) — "a periodical report, from two
+     dates, the list of activity done by the nurse." A date-range report
+     over the same clinic_cases data already logged, not a new log. */
+  .cl-home-btn.cl-secondary{background:var(--cl-bg2)}
+  .cl-report-row{display:flex; gap:10px}
+  .cl-report-row .cl-field{flex:1}
+  .cl-report-summary{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:14px}
+  .cl-report-list-item{border-bottom:1px solid var(--cl-border); padding:10px 0; font-size:12.5px}
+  .cl-report-list-item:last-child{border-bottom:none}
+  .cl-report-list-item .d{font-weight:700; font-size:12.5px}
+  .cl-report-list-item .m{color:var(--cl-text-muted); margin-top:3px; line-height:1.5}
+  @media print{
+    body *{visibility:hidden}
+    #cl-report-print, #cl-report-print *{visibility:visible}
+    #cl-report-print{position:absolute; left:0; top:0; width:100%; background:#fff !important; color:#111 !important}
+    #cl-report-print .cl-report-list-item .m{color:#444 !important}
+    .no-print{display:none !important}
+  }
 </style>
 </head>
 <body>
@@ -171,6 +189,8 @@
       '<a class="cl-full-link" href="injury-mobile.html">Injury Reports \u2192</a></div>';
     html += '<button class="cl-home-btn cl-primary" id="cl-new-btn"><span class="cl-icon">\u2795</span>' +
       '<div><div class="cl-label">Log New Visit</div><div class="cl-count">Quick entry \u2014 no sign-off needed</div></div></button>';
+    html += '<button class="cl-home-btn cl-secondary" id="cl-report-btn"><span class="cl-icon">\ud83d\udcca</span>' +
+      '<div><div class="cl-label">Nurse Activity Report</div><div class="cl-count">Pick a date range, see every visit logged in it</div></div></button>';
 
     html += '<div class="cl-list-title">Nurse Activity</div>';
     html += '<div class="cl-stat-grid"><div class="cl-stat-card"><div class="n">' + cases.length + '</div><div class="l">Total Logged Cases</div></div>' +
@@ -196,12 +216,109 @@
     }
     root.innerHTML = '<div class="cl-wrap">' + html + '</div>';
     document.getElementById('cl-new-btn').onclick = renderNewVisitForm;
+    document.getElementById('cl-report-btn').onclick = renderActivityReport;
   }
   function cardHtml_(rec){
     return '<div class="cl-card"><div class="cl-card-top"><div class="cl-card-id">' + esc(rec[REG_ID]) + '</div>' +
       '<span class="cl-badge">' + esc(rec['Reason for Visit']||'') + '</span></div>' +
       '<div class="cl-card-meta"><b>' + esc(rec['Employee Name']||'(no name)') + '</b> \u2014 ' + esc(rec['Department']||'') + '<br>' +
       esc(rec['Date']||'') + ' ' + esc(rec['Time']||'') + ' \u00b7 Nurse: ' + esc(rec['Nurse Name']||'') + '</div></div>';
+  }
+
+  // ---------- Nurse Activity Report (Rev.205) ----------
+  // "a periodically report... from two dates... the list of activity
+  // done by the nurse" — filters the same clinic_cases data by Date
+  // (inclusive both ends; ISO yyyy-mm-dd strings sort correctly as
+  // plain strings, so no Date-object parsing is needed), then shows
+  // tallies by Reason for Visit and by Nurse Name (more than one nurse
+  // may log cases), plus the full chronological list, with a Print
+  // button for handing the period's report to HSE/management.
+  function firstOfMonthISO_(){
+    var d = new Date();
+    function pad(n){ return String(n).padStart(2,'0'); }
+    return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-01';
+  }
+  function casesInRange_(fromISO, toISO){
+    return activeCases_().filter(function(c){
+      var d = String(c['Date']||'').trim();
+      if (!d) return false;
+      if (fromISO && d < fromISO) return false;
+      if (toISO && d > toISO) return false;
+      return true;
+    }).sort(function(a,b){
+      var ad = String(a['Date']||'') + ' ' + String(a['Time']||'');
+      var bd = String(b['Date']||'') + ' ' + String(b['Time']||'');
+      return ad.localeCompare(bd);
+    });
+  }
+  function renderActivityReport(){
+    var root = document.getElementById('cl-root');
+    var html = '<div class="cl-wrap">';
+    html += '<button class="cl-back no-print" id="cl-report-back">\u2039 Back</button>';
+    html += '<div class="cl-list-title no-print" style="margin-top:0">Nurse Activity Report</div>';
+    html += '<div class="cl-report-row no-print">';
+    html += field_('From Date','date', firstOfMonthISO_());
+    html += field_('To Date','date', todayISO());
+    html += '</div>';
+    html += '<div class="cl-nav no-print"><button class="cl-btn-submit" id="cl-report-run" style="flex:none;width:100%">Generate Report</button></div>';
+    html += '<div id="cl-report-out"></div>';
+    html += '</div>';
+    root.innerHTML = html;
+    document.getElementById('cl-report-back').onclick = renderMainList;
+    document.getElementById('cl-report-run').onclick = runActivityReport_;
+    runActivityReport_(); // show the current month by default on first open
+  }
+  function runActivityReport_(){
+    var fromISO = fieldVal_('From Date') || firstOfMonthISO_();
+    var toISO = fieldVal_('To Date') || todayISO();
+    var out = document.getElementById('cl-report-out');
+    if (!out) return;
+    var cases = casesInRange_(fromISO, toISO);
+    var byReason = {}, byNurse = {}, followups = 0;
+    cases.forEach(function(c){
+      var r = String(c['Reason for Visit']||'Other').trim() || 'Other';
+      var n = String(c['Nurse Name']||'(unspecified)').trim() || '(unspecified)';
+      byReason[r] = (byReason[r]||0) + 1;
+      byNurse[n] = (byNurse[n]||0) + 1;
+      if (String(c['Follow-up Required']||'').trim().toLowerCase() === 'yes') followups++;
+    });
+    var html = '<div id="cl-report-print">';
+    html += '<div style="font-size:13px;font-weight:700;color:var(--cl-gold-lt);margin:14px 0 2px">' +
+      esc(fromISO) + ' \u2192 ' + esc(toISO) + '</div>';
+    html += '<div class="cl-report-summary">' +
+      '<div class="cl-stat-card"><div class="n">' + cases.length + '</div><div class="l">Visits in period</div></div>' +
+      '<div class="cl-stat-card"><div class="n">' + followups + '</div><div class="l">Follow-up Required</div></div></div>';
+    if (cases.length){
+      html += '<div class="cl-card"><div style="font-size:12px;font-weight:700;color:var(--cl-gold-lt);margin-bottom:6px">By Reason for Visit</div>';
+      Object.keys(byReason).sort(function(a,b){ return byReason[b]-byReason[a]; }).forEach(function(r){
+        html += '<div class="cl-tally-row"><span>' + esc(r) + '</span><b>' + byReason[r] + '</b></div>';
+      });
+      html += '</div>';
+      html += '<div class="cl-card"><div style="font-size:12px;font-weight:700;color:var(--cl-gold-lt);margin-bottom:6px">By Nurse</div>';
+      Object.keys(byNurse).sort(function(a,b){ return byNurse[b]-byNurse[a]; }).forEach(function(n){
+        html += '<div class="cl-tally-row"><span>' + esc(n) + '</span><b>' + byNurse[n] + '</b></div>';
+      });
+      html += '</div>';
+    }
+    html += '<div class="cl-list-title">Activity \u2014 ' + cases.length + ' visit' + (cases.length===1?'':'s') + '</div>';
+    if (!cases.length){
+      html += '<div class="cl-list-empty">No clinic visits logged in this range.</div>';
+    } else {
+      html += '<div class="cl-card">';
+      cases.forEach(function(c){
+        html += '<div class="cl-report-list-item">' +
+          '<div class="d">' + esc(c['Date']||'') + ' ' + esc(c['Time']||'') + ' \u00b7 ' + esc(c[REG_ID]||'') + '</div>' +
+          '<div class="m"><b>' + esc(c['Employee Name']||'(no name)') + '</b> \u2014 ' + esc(c['Department']||'') + '<br>' +
+          'Nurse: ' + esc(c['Nurse Name']||'') + ' \u00b7 Reason: ' + esc(c['Reason for Visit']||'') +
+          (String(c['Follow-up Required']||'').trim().toLowerCase()==='yes' ? ' \u00b7 <b>Follow-up required</b>' : '') + '<br>' +
+          esc(c['Diagnosis/Treatment Given']||'') + '</div></div>';
+      });
+      html += '</div>';
+    }
+    html += '</div>'; // #cl-report-print
+    html += '<div class="cl-nav no-print"><button class="cl-btn-submit" id="cl-report-print-btn" style="flex:none;width:100%">\ud83d\udda8 Print Report</button></div>';
+    out.innerHTML = html;
+    document.getElementById('cl-report-print-btn').onclick = function(){ window.print(); };
   }
 
   // ---------- New Visit ----------
