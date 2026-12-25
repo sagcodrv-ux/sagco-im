@@ -77,6 +77,10 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
 .gp-alert-box.red{background:rgba(240,104,92,.12);border:1px solid var(--gp-red);color:#ffd9d4}
 .gp-alert-box.amb{background:rgba(232,179,57,.12);border:1px solid var(--gp-amb);color:#ffe9b8}
 .gp-qr-box{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px;background:#fff;border-radius:10px;margin:8px 0}
+.gp-sig-wrap{background:#fff;border:1px solid var(--gp-border-gold);border-radius:8px;overflow:hidden}
+.gp-sig-canvas{display:block;width:100%;height:110px;touch-action:none;cursor:crosshair}
+.gp-sig-clear{margin-top:6px;padding:6px 12px;border-radius:7px;border:1px solid var(--gp-border-gold);background:var(--gp-bg3);color:var(--gp-text);font-size:11px;cursor:pointer}
+.gp-sig-hint{font-size:10px;color:var(--gp-text-dim);margin-top:4px}
 .gp-verify-result{margin-top:12px;padding:14px;border-radius:10px;font-size:12.5px;line-height:1.7}
 @media (max-width:640px){
   .gp-wrap{padding:14px 12px}
@@ -99,9 +103,15 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
 <div class="gp-wrap">
   <div class="gp-back-row">
     <a href="index.html" class="gp-back-link">← IMS Portal</a>
-    <a href="security-hub-share.html" class="gp-back-link">← Security Operations Hub</a>
+    <a href="security-hub.html" class="gp-back-link">← Security Operations Hub</a>
+    <a href="vehicle-gate-pass-mobile.html" class="gp-back-link">📱 Guard Gate Screen →</a>
   </div>
   <h2 style="margin:4px 0 2px;color:var(--gp-gold-lt);font-size:18px">🚚 Vehicle Gate Pass</h2>
+  <div class="gp-req" style="border-left-color:var(--gp-blue)">
+    Gate-In, Weigh In/Out, Gate-Out and Scan/Verify are done by the guard on the
+    <a href="vehicle-gate-pass-mobile.html" style="color:var(--gp-gold-lt)">Guard Gate Screen</a> (link above),
+    not from this page — this page is for issuing, approving, overriding an abnormal-weight hold, and viewing the register.
+  </div>
   <div class="gp-req">
     Record of every vehicle and material movement in or out of the factory: direction, movement type, load type and quantity,
     plate/driver/transport company, weighbridge check against the declared quantity (3% tolerance), and the gate-out security checks.
@@ -114,12 +124,8 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       <button class="gp-btn gp-btn-add" id="gp-tb-new" onclick="GP.openAdd()">+ New Gate Pass</button>
       <button class="gp-btn" id="gp-tb-edit" disabled onclick="GP.openEdit(GP.getSelected())">✏️ Edit</button>
       <button class="gp-btn" id="gp-tb-approve" disabled onclick="GP.openApproval(GP.getSelected())">✓ Approve / Reject</button>
-      <button class="gp-btn" id="gp-tb-gatein" disabled onclick="GP.openGateIn(GP.getSelected())">🚪 Gate-In</button>
-      <button class="gp-btn" id="gp-tb-weighin" disabled onclick="GP.openWeigh(GP.getSelected(),'in')">⚖️ Weigh In</button>
-      <button class="gp-btn" id="gp-tb-weighout" disabled onclick="GP.openWeigh(GP.getSelected(),'out')">⚖️ Weigh Out</button>
       <button class="gp-btn" id="gp-tb-override" disabled onclick="GP.openOverride(GP.getSelected())">⚠️ Override</button>
-      <button class="gp-btn" id="gp-tb-gateout" disabled onclick="GP.openGateOut(GP.getSelected())">🚪 Gate-Out</button>
-      <button class="gp-btn" onclick="GP.openScanVerify()">📷 Scan / Verify</button>
+      <button class="gp-btn" id="gp-tb-qr" disabled onclick="GP.showQr(GP.getSelected())">🔳 QR / Print Pass</button>
       <button class="gp-btn gp-btn-add" id="gp-tb-escalate" disabled onclick="GP.escalateToAction(GP.getSelected())">⚡ Escalate to Action</button>
       <button class="gp-btn gp-btn-red" id="gp-tb-remove" disabled onclick="GP.remove(GP.getSelected())">🗑️ Remove</button>
     </div>
@@ -139,6 +145,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
         <option value="Weighed In">Weighed In</option>
         <option value="Weighed Out">Weighed Out</option>
         <option value="Hold - Abnormal Weight">Hold - Abnormal Weight</option>
+        <option value="Rejected at Gate">Rejected at Gate</option>
         <option value="Closed">Closed</option>
       </select>
       <!-- Rev (Issam, 2026-12-19): the sheet stores Approval Status + Stage as two
@@ -194,6 +201,11 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
   }
 
   var _headers = [], _rows = [], _selected = null;
+
+  /* Rev (Issam, voice, 2026-12-25): the signature-pad helpers used to
+     live here for Gate-In/Gate-Out. Both moved to
+     vehicle-gate-pass-mobile.html along with the signature pad itself —
+     nothing on this office page draws a signature any more. */
 
   function postJSON(action, params, body){
     var qs = Object.keys(params).map(function(k){ return k+'='+encodeURIComponent(params[k]); }).join('&');
@@ -288,7 +300,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     var map = {
       'Pending Approval': 'amb', 'Rejected': 'red', 'Approved': 'blu',
       'Gated In': 'blu', 'Weighed In': 'blu', 'Weighed Out': 'grn',
-      'Hold - Abnormal Weight': 'red', 'Closed': 'grey'
+      'Hold - Abnormal Weight': 'red', 'Closed': 'grey', 'Rejected at Gate': 'red'
     };
     var badge = '<span class="gp-badge ' + (map[status]||'grey') + '">' + vEsc(status||'—') + '</span>';
     if (expired) badge += ' <span class="gp-badge red" title="Past its Valid Until time without being Closed">Expired</span>';
@@ -362,15 +374,15 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     var apprReq = rec ? String(rec['Approval Required']||'') : '';
     var apprStat = rec ? String(rec['Approval Status']||'') : '';
     var stage = rec ? String(rec['Stage']||'') : '';
-    var load = rec ? String(rec['Load Type']||'') : '';
     document.getElementById('gp-tb-edit').disabled = !rec || stage !== 'Created';
     document.getElementById('gp-tb-approve').disabled = !rec || apprReq !== 'Yes' || apprStat !== 'Pending';
-    document.getElementById('gp-tb-gatein').disabled = !rec || stage !== 'Created' || (apprReq === 'Yes' && apprStat !== 'Approved');
-    document.getElementById('gp-tb-weighin').disabled = !rec || stage !== 'Gated In' || load !== 'Bulk / Loose Material';
-    document.getElementById('gp-tb-weighout').disabled = !rec || stage !== 'Weighed In';
     document.getElementById('gp-tb-override').disabled = !rec || stage !== 'Hold - Abnormal Weight';
-    document.getElementById('gp-tb-gateout').disabled = !rec || (stage !== 'Gated In' && stage !== 'Weighed Out') || (stage === 'Gated In' && load === 'Bulk / Loose Material');
     document.getElementById('gp-tb-remove').disabled = !rec;
+    /* Rev (Issam, voice, 2026-12-25): QR / Print Pass just needs a
+       record selected — any stage, any role that can open this page
+       (including the guard) — since it only displays/reprints the QR
+       that already exists, it doesn't issue or change anything. */
+    document.getElementById('gp-tb-qr').disabled = !rec;
     var escBtn = document.getElementById('gp-tb-escalate');
     var existingRef = rec ? String(rec['Action Reference']||'').trim() : '';
     if (!rec){
@@ -391,13 +403,6 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     if (onRender) onRender(root);
   }
   function closeModal(){ document.getElementById('gp-modal-root').innerHTML=''; }
-  function readFileAsDataUrl(file, cb){
-    if (!file) return cb('');
-    var reader = new FileReader();
-    reader.onload = function(){ cb(String(reader.result||'')); };
-    reader.onerror = function(){ cb(''); };
-    reader.readAsDataURL(file);
-  }
 
   window.GP = {
     selectRow: function(id){ _selected = (_selected === id) ? null : id; render(); },
@@ -563,85 +568,14 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       });
     },
 
-    // ---- Gate-In ----
-    openGateIn: function(id){
-      if (!id) return;
-      var html = '<div class="gp-modal-grid">'
-        + '<div class="gp-field full"><label>Guard Name</label><input type="text" id="gpi-guard" value="'+vEsc(currentUserName())+'"></div>'
-        + '</div>'
-        + '<div class="gp-modal-actions"><button class="gp-btn" id="gpi-cancel">Cancel</button><button class="gp-btn gp-btn-add" id="gpi-save">Confirm Gate-In</button></div>';
-      openModal('Gate-In — ' + id, html, function(root){
-        root.querySelector('#gpi-cancel').onclick = closeModal;
-        root.querySelector('#gpi-save').onclick = function(){
-          var guard = root.querySelector('#gpi-guard').value.trim();
-          if (!guard){ alert('Guard name is required.'); return; }
-          postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, {
-            'Gate In Guard': guard, 'Gate In At': nowIso(), 'Stage': 'Gated In'
-          }).then(function(res){
-            if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
-            closeModal(); _selected = null; loadAll();
-          }).catch(function(){ alert('Could not save — check your connection.'); });
-        };
-      });
-    },
-
-    // ---- Weigh In / Weigh Out ----
-    openWeigh: function(id, stage){
-      if (!id) return;
-      var rec = recOf(id);
-      if (!rec) return alert('Record not found — try refreshing.');
-      var label = stage === 'in' ? 'Weigh In' : 'Weigh Out';
-      var html = '<div class="gp-modal-grid">'
-        + '<div class="gp-field"><label>Weight (kg)</label><input type="number" step="any" id="gpw-weight"></div>'
-        + '<div class="gp-field"><label>Weighed By</label><input type="text" id="gpw-by" value="'+vEsc(currentUserName())+'"></div>'
-        + '<div class="gp-field full"><label>Photo of Slip / Screen (optional)</label><input type="file" id="gpw-photo" accept="image/*"></div>'
-        + '</div>'
-        + '<div class="gp-modal-actions"><button class="gp-btn" id="gpw-cancel">Cancel</button><button class="gp-btn gp-btn-add" id="gpw-save">Save</button></div>';
-      openModal(label + ' — ' + id, html, function(root){
-        root.querySelector('#gpw-cancel').onclick = closeModal;
-        root.querySelector('#gpw-save').onclick = function(){
-          var weight = root.querySelector('#gpw-weight').value;
-          var by = root.querySelector('#gpw-by').value.trim();
-          if (!weight || !by){ alert('Weight and Weighed By are required.'); return; }
-          var file = root.querySelector('#gpw-photo').files[0];
-          var saveBtn = root.querySelector('#gpw-save'); saveBtn.disabled = true;
-          readFileAsDataUrl(file, function(dataUrl){
-            var values = {};
-            if (stage === 'in'){
-              values['Weight In (kg)'] = weight;
-              values['Weighed In By'] = by;
-              values['Weighed In At'] = nowIso();
-              if (dataUrl) values['Weigh In Photo'] = dataUrl;
-              values['Stage'] = 'Weighed In';
-              postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, values).then(function(res){
-                if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); saveBtn.disabled=false; return; }
-                closeModal(); _selected = null; loadAll();
-              }).catch(function(){ alert('Could not save — check your connection.'); saveBtn.disabled=false; });
-            } else {
-              var weightIn = parseFloat(rec['Weight In (kg)']);
-              var weightOut = parseFloat(weight);
-              var net = Math.abs(weightOut - weightIn);
-              var declared = parseFloat(rec['Quantity']) || 0;
-              var pctOff = declared ? Math.abs(net - declared) / declared : 0;
-              var abnormal = declared > 0 && pctOff > TOLERANCE_PCT;
-              values['Weight Out (kg)'] = weightOut;
-              values['Weighed Out By'] = by;
-              values['Weighed Out At'] = nowIso();
-              if (dataUrl) values['Weigh Out Photo'] = dataUrl;
-              values['Net Weight (kg)'] = net.toFixed(2);
-              values['Weight Tolerance %'] = (TOLERANCE_PCT*100);
-              values['Weight Check Result'] = abnormal ? 'Abnormal' : 'OK';
-              values['Stage'] = abnormal ? 'Hold - Abnormal Weight' : 'Weighed Out';
-              postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, values).then(function(res){
-                if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); saveBtn.disabled=false; return; }
-                closeModal(); _selected = null; loadAll();
-                if (abnormal) alert('Net weight ' + net.toFixed(1) + 'kg is outside the 3% tolerance vs. the declared ' + declared + 'kg. The pass is on hold at Gate-Out until a manager/deputy records an override.');
-              }).catch(function(){ alert('Could not save — check your connection.'); saveBtn.disabled=false; });
-            }
-          });
-        };
-      });
-    },
+    /* Rev (Issam, voice, 2026-12-25): Gate-In, Weigh In/Out, Gate-Out
+       and Scan/Verify all moved to vehicle-gate-pass-mobile.html — the
+       guard's own page. Issam's point: gate-in (and the other physical
+       gate steps) shouldn't be something done from a desk, sitting on
+       the classic office page — it has to happen at the actual gate,
+       on a phone, at the moment the guard is looking at the vehicle.
+       This page keeps issuing, approving, overriding an abnormal-weight
+       hold, and viewing the full register — all office functions. */
 
     // ---- Override (abnormal weight) ----
     openOverride: function(id){
@@ -661,39 +595,6 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
             'Weight Override Reason': reason,
             'Weight Check Result': 'Abnormal (Overridden)',
             'Stage': 'Weighed Out'
-          }).then(function(res){
-            if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
-            closeModal(); _selected = null; loadAll();
-          }).catch(function(){ alert('Could not save — check your connection.'); });
-        };
-      });
-    },
-
-    // ---- Gate-Out ----
-    openGateOut: function(id){
-      if (!id) return;
-      var html = '<div class="gp-modal-grid">'
-        + '<div class="gp-field full"><label>Guard Name</label><input type="text" id="gpo2-guard" value="'+vEsc(currentUserName())+'"></div>'
-        + '<div class="gp-sec-hd">Security Checks (all required Yes before closing)</div>'
-        + '<div class="gp-field full"><label>Cargo matches paperwork</label><select id="gpo2-c1"><option value=""></option><option value="Yes">Yes</option><option value="No">No</option></select></div>'
-        + '<div class="gp-field full"><label>Seals intact</label><select id="gpo2-c2"><option value=""></option><option value="Yes">Yes</option><option value="No">No</option></select></div>'
-        + '<div class="gp-field full"><label>No unauthorized items</label><select id="gpo2-c3"><option value=""></option><option value="Yes">Yes</option><option value="No">No</option></select></div>'
-        + '</div>'
-        + '<div class="gp-modal-actions"><button class="gp-btn" id="gpo2-cancel">Cancel</button><button class="gp-btn gp-btn-add" id="gpo2-save">Confirm Gate-Out &amp; Close</button></div>';
-      openModal('Gate-Out — ' + id, html, function(root){
-        root.querySelector('#gpo2-cancel').onclick = closeModal;
-        root.querySelector('#gpo2-save').onclick = function(){
-          var guard = root.querySelector('#gpo2-guard').value.trim();
-          var c1 = root.querySelector('#gpo2-c1').value, c2 = root.querySelector('#gpo2-c2').value, c3 = root.querySelector('#gpo2-c3').value;
-          if (!guard){ alert('Guard name is required.'); return; }
-          if (!c1 || !c2 || !c3){ alert('All three security checks must be answered.'); return; }
-          if (c1 === 'No' || c2 === 'No' || c3 === 'No'){ alert('Gate-Out cannot be closed while a security check is No. Resolve the issue (e.g. raise a violation / escalate) before closing this pass.'); return; }
-          postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, {
-            'Gate Out Guard': guard, 'Gate Out At': nowIso(),
-            'Cargo Matches Paperwork': c1,
-            'Seals Intact': c2,
-            'No Unauthorized Items': c3,
-            'Stage': 'Closed'
           }).then(function(res){
             if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
             closeModal(); _selected = null; loadAll();
@@ -724,66 +625,59 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       window.open('action-register.html?fromVehicleGatePass=' + encodeURIComponent(id) + '&lane=ACT', '_blank');
     },
 
+    /* Rev (Issam, voice, 2026-12-25): the QR used to show only once,
+       right after a pass was first saved — no way to see or print it
+       again afterward if it was lost or never sent to the driver. This
+       is now also reachable any time via the "🔳 QR / Print Pass"
+       toolbar button (select any pass, any stage), and the modal now
+       also shows the pass's own details plus a Print button that opens
+       a small, clean printable ticket in a new tab. */
     showQr: function(id){
-      var html = '<div class="gp-qr-box"><div id="gp-qr-render"></div><div style="color:#111;font-weight:700;font-size:12px">' + vEsc(id) + '</div></div>'
-        + '<div class="gp-modal-actions"><button class="gp-btn gp-btn-add" id="gp-qr-close">Close</button></div>';
+      var rec = recOf(id) || {};
+      var html = '<div class="gp-qr-box"><div id="gp-qr-render"></div>'
+        + '<div style="color:#111;font-weight:700;font-size:13px">' + vEsc(id) + '</div>'
+        + '<div style="color:#444;font-size:11px;text-align:center;line-height:1.6">'
+          + vEsc(rec['Direction']||'') + ' · ' + vEsc(rec['Movement Type']||'') + '<br>'
+          + vEsc(rec['Truck Plate Number']||'') + ' / ' + vEsc(rec['Driver Name']||'')
+        + '</div></div>'
+        + '<div class="gp-modal-actions"><button class="gp-btn" id="gp-qr-print">🖨️ Print</button><button class="gp-btn gp-btn-add" id="gp-qr-close">Close</button></div>';
       openModal('Gate Pass QR — ' + id, html, function(root){
-        if (typeof QRCode !== 'undefined') new QRCode(root.querySelector('#gp-qr-render'), { text: 'SAGCO-GP:' + id, width: 160, height: 160 });
+        if (typeof QRCode !== 'undefined') new QRCode(root.querySelector('#gp-qr-render'), { text: 'SAGCO-GP:' + id, width: 180, height: 180 });
         root.querySelector('#gp-qr-close').onclick = closeModal;
+        root.querySelector('#gp-qr-print').onclick = function(){
+          var canvas = root.querySelector('#gp-qr-render canvas');
+          var img = canvas ? canvas.toDataURL('image/png') : '';
+          var w = window.open('', '_blank', 'width=420,height=600');
+          if (!w){ alert('Could not open the print window — check your browser\'s pop-up blocker.'); return; }
+          w.document.write(
+            '<!DOCTYPE html><html><head><title>Gate Pass ' + vEsc(id) + '</title><meta charset="UTF-8">'
+            + '<style>body{font-family:Arial,sans-serif;text-align:center;padding:30px;color:#111}'
+            + 'h2{margin:0 0 2px;font-size:16px}.sub{color:#777;font-size:11px;margin-bottom:16px}'
+            + 'img{width:220px;height:220px;margin:8px 0 16px}'
+            + '.row{font-size:12px;text-align:left;max-width:300px;margin:4px auto;padding:3px 0;border-bottom:1px solid #eee}'
+            + '.row b{display:inline-block;width:120px;color:#333}</style></head><body>'
+            + '<h2>SAUDI ARABIAN GLASS CO. (SAGCO)</h2><div class="sub">Vehicle Gate Pass — ' + vEsc(id) + '</div>'
+            + (img ? '<img src="'+img+'">' : '<p>QR could not be rendered — print still shows the pass details below.</p>')
+            + '<div class="row"><b>Direction</b>' + vEsc(rec['Direction']||'') + '</div>'
+            + '<div class="row"><b>Movement Type</b>' + vEsc(rec['Movement Type']||'') + '</div>'
+            + '<div class="row"><b>Load Type</b>' + vEsc(rec['Load Type']||'') + '</div>'
+            + '<div class="row"><b>Material</b>' + vEsc(rec['Material Description']||'') + '</div>'
+            + '<div class="row"><b>Quantity</b>' + vEsc(rec['Quantity']||'') + ' ' + vEsc(rec['Unit']||'') + '</div>'
+            + '<div class="row"><b>Plate</b>' + vEsc(rec['Truck Plate Number']||'') + '</div>'
+            + '<div class="row"><b>Driver</b>' + vEsc(rec['Driver Name']||'') + '</div>'
+            + '<div class="row"><b>Transport Co.</b>' + vEsc(rec['Transport Company']||'') + '</div>'
+            + '</body></html>'
+          );
+          w.document.close();
+          setTimeout(function(){ try{ w.focus(); w.print(); }catch(e){} }, 350);
+        };
       });
     },
 
-    // ---- Scan / Verify ----
-    openScanVerify: function(){
-      var html = '<div class="gp-modal-grid">'
-        + '<div class="gp-field full"><label>Pass ID or scanned QR text</label><input type="text" id="gpv-code" placeholder="GP-2026-0001 or SAGCO-GP:GP-2026-0001" autofocus></div>'
-        + '</div><div id="gpv-result"></div>'
-        + '<div class="gp-modal-actions"><button class="gp-btn" id="gpv-close">Close</button><button class="gp-btn gp-btn-add" id="gpv-check">Verify</button></div>';
-      openModal('Scan / Verify Gate Pass', html, function(root){
-        root.querySelector('#gpv-close').onclick = closeModal;
-        function doVerify(){
-          var raw = root.querySelector('#gpv-code').value.trim();
-          var resultEl = root.querySelector('#gpv-result');
-          if (!raw){ resultEl.innerHTML = ''; return; }
-          var passId = raw;
-          var mismatch = false;
-          if (raw.indexOf(':') > -1){
-            if (/^SAGCO-GP:/.test(raw)) passId = raw.split(':')[1] || '';
-            else mismatch = true;
-          }
-          if (mismatch){
-            resultEl.innerHTML = '<div class="gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">✗ Code mismatch — this does not look like a Vehicle Gate Pass QR code.</div>';
-            return;
-          }
-          var rec = recOf(passId);
-          if (!rec){
-            resultEl.innerHTML = '<div class="gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">✗ Not found — no gate pass with that ID.</div>';
-            return;
-          }
-          var status = effectiveStatusOfRec(rec);
-          if (status === 'Rejected'){
-            resultEl.innerHTML = '<div class="gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">✗ Rejected — this pass was not approved.</div>';
-            return;
-          }
-          if (status === 'Pending Approval'){
-            resultEl.innerHTML = '<div class="gp-verify-result" style="background:rgba(232,179,57,.15);color:#ffe9b8">⏳ Not yet approved — awaiting store manager / deputy sign-off.</div>';
-            return;
-          }
-          var createdT = new Date(rec['Created At']).getTime();
-          var stale = !isNaN(createdT) && String(rec['Stage']||'') === 'Created' && (Date.now()-createdT)/3600000 > 24;
-          if (stale || isPastValidUntil(rec)){
-            resultEl.innerHTML = '<div class="gp-verify-result" style="background:rgba(232,179,57,.15);color:#ffe9b8">⏳ Expired — this pass is past its validity window and was never gated in. Re-issue a new pass.</div>';
-            return;
-          }
-          resultEl.innerHTML = '<div class="gp-verify-result" style="background:rgba(79,203,158,.15);color:#c9f5e4">'
-            + '✓ ' + vEsc(status) + '<br>Direction: ' + vEsc(rec['Direction']) + ' · Movement: ' + vEsc(rec['Movement Type'])
-            + '<br>Plate: ' + vEsc(rec['Truck Plate Number']) + ' · Driver: ' + vEsc(rec['Driver Name'])
-            + '<br>Transport Co.: ' + vEsc(rec['Transport Company']) + '</div>';
-        }
-        root.querySelector('#gpv-check').onclick = doVerify;
-        root.querySelector('#gpv-code').addEventListener('keydown', function(e){ if (e.key === 'Enter') doVerify(); });
-      });
-    }
+    /* Rev (Issam, voice, 2026-12-25): Scan / Verify, and the Gate-In it
+       used to offer right after a successful scan, moved to
+       vehicle-gate-pass-mobile.html along with Gate-In, Weigh In/Out
+       and Gate-Out — see the note above Override. */
   };
 
   document.addEventListener('DOMContentLoaded', function(){ setTimeout(function(){ loadAll(); }, 100); });
