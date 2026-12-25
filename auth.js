@@ -16,12 +16,21 @@
      IMS_AUTH.can(perm)       — returns true if user has permission
 
    Roles (ascending privilege):
-     public      — read-only, no login required for public pages
-     viewer      — read-only, login required
-     contributor — add records
-     editor      — add + edit + upload files
-     admin       — full access including user management
-     superadmin  — admin + can create/delete admin accounts
+     public         — read-only, no login required for public pages
+     viewer         — read-only, login required
+     security_guard — view + gate-facing actions only (Gate In/Out, Weigh,
+                      Scan/Verify on the Vehicle Gate Pass page); NOT
+                      office-tier — cannot issue, approve, edit, or
+                      override. Added Rev (Issam, voice, 2026-12-25):
+                      the gate guard's own role, separate from the
+                      generic viewer/contributor ladder below, so the
+                      gate screen can be limited to scan + physical
+                      gate actions while issuing and approving a pass
+                      stays with office/contributor+ accounts.
+     contributor    — add records
+     editor         — add + edit + upload files
+     admin          — full access including user management
+     superadmin     — admin + can create/delete admin accounts
 ═══════════════════════════════════════════════════════════════ */
 
 (function (global) {
@@ -33,11 +42,14 @@
   var AUDIT_KEY   = 'sagco_ims_auth_log';
 
   /* ── Role hierarchy (higher index = more privilege) ──────── */
-  var ROLE_ORDER = ['public','viewer','contributor','editor','admin','superadmin'];
+  /* security_guard sits just above 'viewer' and below 'contributor':
+     requireRole('contributor') or higher still excludes it, exactly
+     like 'viewer' would, so no existing page's access gate changes. */
+  var ROLE_ORDER = ['public','viewer','security_guard','contributor','editor','admin','superadmin'];
 
   /* ── Permission map ───────────────────────────────────────── */
   var PERMS = {
-    view:        ['viewer','contributor','editor','admin','superadmin'],
+    view:        ['viewer','security_guard','contributor','editor','admin','superadmin'],
     add:         ['contributor','editor','admin','superadmin'],
     edit:        ['editor','admin','superadmin'],
     delete:      ['admin','superadmin'],
@@ -69,6 +81,11 @@
       { id:'USR-013', username:'furnace.mgr',    password:'Furnace@26',    role:'contributor', name:'Ibrahim Al-Anazi',     title:'Furnaces Manager',        department:'Operations',        email:'furnaces@sagco.com.sa',    status:'Active',  lastLogin:null, created:today, createdBy:'USR-001', notes:'Furnace F1–F5 operations — monitoring logs access' },
       { id:'USR-014', username:'finance.mgr',    password:'Finance@26',    role:'contributor', name:'Walid Al-Rasheed',     title:'Finance Manager',         department:'Finance',           email:'finance@sagco.com.sa',     status:'Active',  lastLogin:null, created:today, createdBy:'USR-001', notes:'Finance Manager — CoI declaration required' },
       { id:'USR-015', username:'contractor.ext', password:'Ext@SAGCO26',   role:'viewer',      name:'External Contractor',  title:'Contractor',              department:'External',          email:'',                         status:'Inactive',lastLogin:null, created:today, createdBy:'USR-001', notes:'Generic external contractor account — activate as needed' },
+      /* Added Rev (Issam, voice, 2026-12-25): the gate guard's own
+         account/role, for testing the Vehicle Gate Pass page's
+         guard-only view (Scan/Verify, Gate-In, Weigh, Gate-Out only —
+         no New Gate Pass, Edit, Approve/Reject, or Override). */
+      { id:'USR-016', username:'gate.guard',     password:'Gate@Guard26',  role:'security_guard', name:'Faris Al-Qarni',    title:'Security Guard — Main Gate', department:'Security',         email:'security@sagco.com.sa',    status:'Active',  lastLogin:null, created:today, createdBy:'USR-001', notes:'Main gate guard — scan/gate-in/weigh/gate-out only, no issuing or approval rights' },
     ];
   })();
 
@@ -331,7 +348,7 @@
 
   /* ── Map IMS role to DMS role string ──────────────────────── */
   function mapRoleToDMS(role) {
-    var map = { superadmin:'admin', admin:'admin', editor:'editor', contributor:'contributor', viewer:'viewer', public:'viewer' };
+    var map = { superadmin:'admin', admin:'admin', editor:'editor', contributor:'contributor', security_guard:'viewer', viewer:'viewer', public:'viewer' };
     return map[role] || 'viewer';
   }
 
@@ -406,7 +423,7 @@
           if (!tbRight) return;
           if (document.getElementById('auth-user-bar')) return;
 
-          var RCOLS = { superadmin:'#C9A84C', admin:'#C9A84C', editor:'#5dd49a', contributor:'#6aa3ff', viewer:'rgba(255,255,255,.7)', public:'rgba(255,255,255,.5)' };
+          var RCOLS = { superadmin:'#C9A84C', admin:'#C9A84C', editor:'#5dd49a', contributor:'#6aa3ff', security_guard:'#5B9BD5', viewer:'rgba(255,255,255,.7)', public:'rgba(255,255,255,.5)' };
           var bar = document.createElement('div');
           bar.id = 'auth-user-bar';
           bar.style.cssText = 'display:flex;align-items:center;gap:8px;margin-right:4px';
