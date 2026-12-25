@@ -142,6 +142,12 @@
   .im-slip-sec{border:1px solid #e2e2e2; border-top:none; border-radius:0 0 6px 6px; padding:10px 12px 12px}
   .im-slip-row{display:flex; justify-content:space-between; gap:10px; font-size:12px; padding:4px 0; border-bottom:1px dashed #ededed}
   .im-slip-row:last-child{border-bottom:none}
+  /* Rev.216 — small thumbnail grid for the slip's own Scene / Equipment
+     Photos section (see openViewSlip). Kept visibly smaller than the
+     app's own Photos-viewer grid (im-photo-grid) since this sits at
+     the end of a printed page, not a screen the user scrolls. */
+  .im-slip-photos-grid{display:grid; grid-template-columns:repeat(4,1fr); gap:6px; border:1px solid #e2e2e2; border-top:none; border-radius:0 0 6px 6px; padding:10px}
+  .im-slip-photo-item img{width:100%; height:72px; object-fit:cover; border-radius:4px; border:1px solid #ddd}
   .im-slip-row .q{color:#333; flex:0 0 44%}
   .im-slip-row .a{font-weight:700; text-align:right; flex:1}
   .im-slip-bodymap{margin-top:10px; padding:10px; background:#fafafa; border:1px solid #e2e2e2; border-radius:6px}
@@ -769,6 +775,28 @@
     modalRoot.innerHTML = html;
     document.getElementById('im-slip-close').onclick = function(){ modalRoot.innerHTML = ''; };
     document.getElementById('im-slip-print').onclick = function(){ window.print(); };
+    // Rev.216 — fills the #im-slip-photos placeholder buildReviewSlipHtml_
+    // left inside .im-slip (so it's part of what prints), with whatever
+    // scene/equipment photos are on file for this record. Same fetch
+    // and thumbnail rendering as openPhotoViewer_ above, reading the
+    // same docId-keyed Drive folder. Left empty (nothing rendered) when
+    // there are none, so a report with no photos prints exactly as
+    // before. Fails silently on error — a missing photos section isn't
+    // worth blocking the slip itself over.
+    fetch(SHEETS_URL + '?action=listFiles&docId=' + encodeURIComponent(idVal))
+      .then(function(r){ return r.json(); })
+      .then(function(res){
+        var holder = document.getElementById('im-slip-photos');
+        if (!holder) return;
+        var files = (res && res.files) || [];
+        if (!files.length) return;
+        holder.innerHTML = '<div class="im-slip-part" style="margin-top:14px">Scene / Equipment Photos</div>' +
+          '<div class="im-slip-photos-grid">' + files.map(function(f){
+            return '<div class="im-slip-photo-item"><img src="https://drive.google.com/thumbnail?id=' +
+              encodeURIComponent(f.fileId) + '&sz=w300" alt=""></div>';
+          }).join('') + '</div>';
+      })
+      .catch(function(){ /* silent — see comment above */ });
     modalRoot.firstChild.onclick = function(e){ if (e.target.id === 'im-slip-bg') modalRoot.innerHTML = ''; };
     // Rev.201 — same beforeprint/afterprint inline-style flip the
     // desktop register's printSlip() uses, and for the same two
@@ -1191,7 +1219,21 @@
         + slipRow_('CAPA/ACT Reference', values['CAPA/ACT Reference'])
         + '</div>';
     }
-    return '<div class="im-slip">' + head + part1 + part2 + '</div>';
+    // Rev.216 (Issam, voice confirmed, 2026-12-25) — "show photos
+    // inside [the slip]... it should be only equipment on location
+    // without showing the injuries": an empty placeholder, INSIDE
+    // .im-slip so it prints (see the @media print rule above, scoped
+    // to .im-slip and its descendants). Filled in only by openViewSlip,
+    // after its own fetch resolves, with whatever scene/equipment
+    // photos are on file — stays empty and invisible if there are
+    // none, or when this is the pre-submit review (openReviewSlip has
+    // no real Incident ID yet to fetch by). This does NOT change what
+    // can be uploaded here at all — the New Incident form's photo
+    // picker was already scene/equipment only, by explicit design
+    // (Issam, earlier this session): nothing about printing them
+    // changes what gets captured in the first place, so an injury
+    // photo still never enters this at any point.
+    return '<div class="im-slip">' + head + part1 + part2 + '<div id="im-slip-photos"></div></div>';
   }
   function openReviewSlip(){
     var errEl = document.getElementById('im-new-err');
