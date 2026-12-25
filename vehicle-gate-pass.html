@@ -148,6 +148,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
         <option value="Weighed In">Weighed In</option>
         <option value="Weighed Out">Weighed Out</option>
         <option value="Hold - Abnormal Weight">Hold - Abnormal Weight</option>
+        <option value="Hold - Quantity Mismatch">Hold - Quantity Mismatch</option>
         <option value="Rejected at Gate">Rejected at Gate</option>
         <option value="Closed">Closed</option>
       </select>
@@ -368,7 +369,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     var map = {
       'Pending Approval': 'amb', 'Rejected': 'red', 'Approved': 'blu', 'Ready for Gate-In': 'blu',
       'Gated In': 'blu', 'Weighed In': 'blu', 'Weighed Out': 'grn',
-      'Hold - Abnormal Weight': 'red', 'Closed': 'grey', 'Rejected at Gate': 'red'
+      'Hold - Abnormal Weight': 'red', 'Hold - Quantity Mismatch': 'red', 'Closed': 'grey', 'Rejected at Gate': 'red'
     };
     var badge = '<span class="gp-badge ' + (map[status]||'grey') + '">' + vEsc(status||'—') + '</span>';
     if (expired) badge += ' <span class="gp-badge red" title="Past its Valid Until time without being Closed">Expired</span>';
@@ -393,7 +394,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     }).length;
     var atGate = rows.filter(function(r){
       var s = stageIdx>=0 ? String(r[stageIdx]||'') : '';
-      return ['Gated In','Weighed In','Weighed Out','Hold - Abnormal Weight'].indexOf(s) > -1;
+      return ['Gated In','Weighed In','Weighed Out','Hold - Abnormal Weight','Hold - Quantity Mismatch'].indexOf(s) > -1;
     }).length;
     var overdue = rows.filter(function(r){
       var s = stageIdx>=0 ? String(r[stageIdx]||'') : '';
@@ -444,13 +445,18 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     var stage = rec ? String(rec['Stage']||'') : '';
     document.getElementById('gp-tb-edit').disabled = !rec || stage !== 'Created';
     document.getElementById('gp-tb-approve').disabled = !rec || apprReq !== 'Yes' || apprStat !== 'Pending';
-    document.getElementById('gp-tb-override').disabled = !rec || stage !== 'Hold - Abnormal Weight';
+    document.getElementById('gp-tb-override').disabled = !rec || (stage !== 'Hold - Abnormal Weight' && stage !== 'Hold - Quantity Mismatch');
     document.getElementById('gp-tb-remove').disabled = !rec;
-    /* Rev (Issam, voice, 2026-12-25): QR / Print Pass just needs a
-       record selected — any stage, any role that can open this page
-       (including the guard) — since it only displays/reprints the QR
-       that already exists, it doesn't issue or change anything. */
-    document.getElementById('gp-tb-qr').disabled = !rec;
+    /* Rev (Issam, voice, 2026-12-26): QR / Print Pass is office-only
+       for an OUTGOING pass now (any stage) — it just displays/reprints
+       the QR for the company's own already-approved dispatch, so it
+       doesn't issue or change anything. For an INCOMING pass (single
+       or via a delivery order) the office must never generate the QR
+       itself: the guard must only ever scan a QR that came from the
+       driver's own page, after the driver filled in his own details —
+       so for Direction = In this button stays disabled and the office
+       uses Send Driver Link instead. */
+    document.getElementById('gp-tb-qr').disabled = !rec || String(rec['Direction']||'') === 'In';
     /* Rev (Issam, voice, 2026-12-25): the store manager often doesn't
        know the driver's name, ID, plate or transport company yet when
        he issues an incoming pass — only the driver (or his company)
@@ -501,6 +507,14 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
         + '<div class="gp-field full"><label>Material Description</label><input type="text" id="gpn-material"></div>'
         + '<div class="gp-field full"><label>Delivery Note / PO Number</label><input type="text" id="gpn-ponum"></div>'
         + '<div class="gp-field" id="gpn-preapproved-wrap" style="display:none"><label>Pre-Approved (obtained in advance)</label><select id="gpn-preapproved"><option value="No">No</option><option value="Yes">Yes</option></select></div>'
+        /* Rev (Issam, voice, 2026-12-26): for an OUTGOING load, whether
+           the weighbridge is used is the office's own call, not tied to
+           Load Type — e.g. scrap/cullet sold by weight needs it,
+           palletized finished goods usually doesn't (counted against
+           the delivery note instead). Incoming passes are unaffected —
+           they keep the existing Load-Type-driven skip (Bulk weighs,
+           Palletized doesn't). */
+        + '<div class="gp-field" id="gpn-weighreq-wrap" style="display:none"><label>Weighbridge Required</label><select id="gpn-weighreq"><option value="Yes">Yes</option><option value="No">No</option></select></div>'
         + '<div class="gp-field"><label>Valid Until (optional)</label><input type="datetime-local" id="gpn-validuntil"></div>'
         + '<div class="gp-sec-hd">Vehicle &amp; Driver</div>'
         + '<div class="gp-field full" id="gpn-vd-hint" style="display:none;margin:-2px 0 10px;font-size:11px;color:var(--gp-text-muted)">'
@@ -531,8 +545,18 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
         function refreshVdHint(){
           root.querySelector('#gpn-vd-hint').style.display = (dirSel.value === 'In') ? '' : 'none';
         }
-        dirSel.onchange = function(){ refreshMovement(); refreshVdHint(); }; refreshMovement(); refreshVdHint();
-        loadSel.onchange = refreshSmartTracker; refreshSmartTracker();
+        var weighReqTouched = false;
+        function refreshWeighRequired(){
+          var wrap = root.querySelector('#gpn-weighreq-wrap');
+          wrap.style.display = (dirSel.value === 'Out') ? '' : 'none';
+          if (dirSel.value === 'Out' && !weighReqTouched){
+            // sensible default, same split as the existing incoming Load-Type skip — office can still change it
+            root.querySelector('#gpn-weighreq').value = (loadSel.value === 'Bulk / Loose Material') ? 'Yes' : 'No';
+          }
+        }
+        root.querySelector('#gpn-weighreq').onchange = function(){ weighReqTouched = true; };
+        dirSel.onchange = function(){ refreshMovement(); refreshVdHint(); refreshWeighRequired(); }; refreshMovement(); refreshVdHint();
+        loadSel.onchange = function(){ refreshSmartTracker(); refreshWeighRequired(); }; refreshSmartTracker(); refreshWeighRequired();
         root.querySelector('#gpn-cancel').onclick = closeModal;
         root.querySelector('#gpn-save').onclick = function(){
           var direction = dirSel.value, loadType = loadSel.value;
@@ -560,6 +584,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           values['Material Description'] = root.querySelector('#gpn-material').value.trim();
           values['Quantity'] = qty;
           values['Unit'] = root.querySelector('#gpn-unit').value.trim();
+          values['Weigh Required'] = (direction === 'Out') ? root.querySelector('#gpn-weighreq').value : '';
           values['Smart Tracker Reference'] = root.querySelector('#gpn-smarttracker').value.trim();
           values['Delivery Note / PO Number'] = root.querySelector('#gpn-ponum').value.trim();
           values['Truck Plate Number'] = plate;
@@ -578,7 +603,14 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           postJSON('write', {tab: TAB_KEY}, [values]).then(function(res){
             if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
             closeModal();
-            loadAll(function(){ GP.showQr(passId); });
+            /* Rev (Issam, voice, 2026-12-26): an outgoing pass is the
+               company's own already-approved dispatch, so the office
+               QR/print is still shown right away, as before. An
+               incoming pass must never get its QR from the office —
+               only the driver's own page generates it, after he fills
+               in his own details — so here we open Send Driver Link
+               instead of a QR. */
+            loadAll(function(){ if (direction === 'In') GP.sendDriverLink(passId); else GP.showQr(passId); });
           }).catch(function(){ alert('Could not save — check your connection.'); });
         };
       });
@@ -596,6 +628,9 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
         + '<div class="gp-field"><label>Transport Company</label><input type="text" id="gpe-transco" value="'+vEsc(rec['Transport Company'])+'"></div>'
         + '<div class="gp-field"><label>Quantity</label><input type="number" step="any" id="gpe-qty" value="'+vEsc(rec['Quantity'])+'"></div>'
         + '<div class="gp-field"><label>Unit</label><input type="text" id="gpe-unit" value="'+vEsc(rec['Unit'])+'"></div>'
+        + (String(rec['Direction']||'') === 'Out'
+          ? '<div class="gp-field"><label>Weighbridge Required</label><select id="gpe-weighreq"><option value="Yes"'+(String(rec['Weigh Required'])==='Yes'?' selected':'')+'>Yes</option><option value="No"'+(String(rec['Weigh Required'])!=='Yes'?' selected':'')+'>No</option></select></div>'
+          : '')
         + '<div class="gp-field full"><label>Material Description</label><input type="text" id="gpe-material" value="'+vEsc(rec['Material Description'])+'"></div>'
         + '<div class="gp-field full"><label>Delivery Note / PO Number</label><input type="text" id="gpe-ponum" value="'+vEsc(rec['Delivery Note / PO Number'])+'"></div>'
         + '</div>'
@@ -613,6 +648,8 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
             'Material Description': root.querySelector('#gpe-material').value.trim(),
             'Delivery Note / PO Number': root.querySelector('#gpe-ponum').value.trim()
           };
+          var weighReqSel = root.querySelector('#gpe-weighreq');
+          if (weighReqSel) values['Weigh Required'] = weighReqSel.value;
           postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, values).then(function(res){
             if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
             closeModal(); loadAll();
@@ -667,25 +704,43 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
        This page keeps issuing, approving, overriding an abnormal-weight
        hold, and viewing the full register — all office functions. */
 
-    // ---- Override (abnormal weight) ----
+    /* Rev (Issam, voice, 2026-12-26): a second hold type now exists
+       alongside the abnormal-weight hold — Hold - Quantity Mismatch,
+       raised by the guard at Gate-Out itself for an outgoing load that
+       skips the weighbridge (see renderGateOutAction in the guard
+       page), when what he actually counted doesn't match the
+       office-approved quantity within tolerance. Overriding a weight
+       hold sends the pass back to 'Weighed Out' so the guard still
+       does Gate-Out; overriding a quantity-mismatch hold goes straight
+       to 'Closed', since the guard already completed every Gate-Out
+       check (cargo, seals, items, photos, signature) in the same step
+       that raised the hold — there's nothing left for him to redo. */
     openOverride: function(id){
       if (!isOffice() || !id) return;
+      var rec = recOf(id) || {};
+      var isQty = String(rec['Stage']||'') === 'Hold - Quantity Mismatch';
       var html = '<div class="gp-modal-grid">'
         + '<div class="gp-field"><label>Override By</label><input type="text" id="gpo-by" value="'+vEsc(currentUserName())+'"></div>'
         + '<div class="gp-field full"><label>Override Reason</label><textarea id="gpo-reason"></textarea></div>'
         + '</div>'
         + '<div class="gp-modal-actions"><button class="gp-btn" id="gpo-cancel">Cancel</button><button class="gp-btn gp-btn-add" id="gpo-save">Confirm Override</button></div>';
-      openModal('Override Abnormal Weight — ' + id, html, function(root){
+      openModal((isQty ? 'Override Quantity Mismatch — ' : 'Override Abnormal Weight — ') + id, html, function(root){
         root.querySelector('#gpo-cancel').onclick = closeModal;
         root.querySelector('#gpo-save').onclick = function(){
           var reason = root.querySelector('#gpo-reason').value.trim();
           if (!reason){ alert('An override reason is required.'); return; }
-          postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, {
+          var patch = isQty ? {
+            'Quantity Override By': root.querySelector('#gpo-by').value.trim(),
+            'Quantity Override Reason': reason,
+            'Quantity Check Result': 'Abnormal (Overridden)',
+            'Stage': 'Closed'
+          } : {
             'Weight Override By': root.querySelector('#gpo-by').value.trim(),
             'Weight Override Reason': reason,
             'Weight Check Result': 'Abnormal (Overridden)',
             'Stage': 'Weighed Out'
-          }).then(function(res){
+          };
+          postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, patch).then(function(res){
             if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
             closeModal(); _selected = null; loadAll();
           }).catch(function(){ alert('Could not save — check your connection.'); });
@@ -724,6 +779,14 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
        a small, clean printable ticket in a new tab. */
     showQr: function(id){
       var rec = recOf(id) || {};
+      /* Rev (Issam, voice, 2026-12-26): belt-and-braces guard — the
+         toolbar button is already disabled for an incoming pass, but
+         this stops any other call path (old bookmark, future code)
+         from letting the office hand out a QR for a truck whose
+         details the driver himself hasn't confirmed yet. */
+      if (String(rec['Direction']||'') === 'In'){
+        return alert('An incoming pass gets its QR only from the driver\'s own page. Use "Send Driver Link" instead so the driver can fill in his details and get his QR.');
+      }
       var html = '<div class="gp-qr-box"><div id="gp-qr-render"></div>'
         + '<div style="color:#111;font-weight:700;font-size:13px">' + vEsc(id) + '</div>'
         + '<div style="color:#444;font-size:11px;text-align:center;line-height:1.6">'
