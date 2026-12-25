@@ -101,6 +101,8 @@
      now the sole visible element instead of #cl-report-print's whole
      div (stat cards and tallies included). */
   #cl-report-table{display:none; width:100%; border-collapse:collapse; font-size:11.5px}
+  #cl-report-table caption{caption-side:top; text-align:left; font-size:15px; font-weight:700; padding-bottom:8px; color:#111}
+  #cl-report-table caption .sub{display:block; font-size:11px; font-weight:400; color:#444; margin-top:2px}
   #cl-report-table th, #cl-report-table td{border:1px solid #ccc; padding:5px 7px; text-align:left; vertical-align:top}
   #cl-report-table th{background:#eee; font-weight:700}
   @media print{
@@ -280,12 +282,20 @@
     html += field_('From Date','date', firstOfMonthISO_());
     html += field_('To Date','date', todayISO());
     html += '</div>';
-    html += '<div class="cl-nav no-print"><button class="cl-btn-submit" id="cl-report-run" style="flex:none;width:100%">Generate Report</button></div>';
     html += '<div id="cl-report-out"></div>';
     html += '</div>';
     root.innerHTML = html;
     document.getElementById('cl-report-back').onclick = renderMainList;
-    document.getElementById('cl-report-run').onclick = runActivityReport_;
+    // Rev.215 (Issam, voice, 2026-12-25) — "I didn't get what is the
+    // use of Generate Report... there is no reaction... we need a
+    // filter and then print, that's all": the separate button added a
+    // step that looked like it did nothing whenever the dates hadn't
+    // actually changed since the last run (the table re-renders
+    // identically, so nothing visibly moves). Removed the button —
+    // the table now updates the moment either date is changed, and the
+    // only other control left is Print, same as he asked for.
+    document.getElementById('cl-f-FromDate').onchange = runActivityReport_;
+    document.getElementById('cl-f-ToDate').onchange = runActivityReport_;
     runActivityReport_(); // show the current month by default on first open
   }
   function runActivityReport_(){
@@ -344,7 +354,13 @@
     // @media print rule above). Built separately from the on-screen
     // view above so the stat cards/tallies/section headers stay
     // useful in the app without also going to paper.
-    html += '<table id="cl-report-table"><thead><tr>' +
+    // Rev.215 (Issam, voice, 2026-12-25) — "add one title for that
+    // report table, show the Nurse Activity Report": a <caption> is
+    // part of the table element itself, so it's included by the same
+    // @media print rule that makes #cl-report-table visible — no
+    // separate top section to maintain or accidentally print twice.
+    html += '<table id="cl-report-table"><caption>Nurse Activity Report<span class="sub">' +
+      esc(fromISO) + ' \u2192 ' + esc(toISO) + '</span></caption><thead><tr>' +
       '<th>Date</th><th>Time</th><th>Case ID</th><th>Employee Name</th><th>Department</th>' +
       '<th>Nurse</th><th>Reason for Visit</th><th>Symptoms / Findings</th><th>Medicine(s) Given</th><th>Qty</th>' +
       '<th>Diagnosis/Treatment Given</th><th>Referred to Hospital</th><th>Follow-up</th>' +
@@ -401,7 +417,17 @@
     // logged changes meaning) — needs its own two columns added to the
     // clinic_cases tab: Symptoms / Findings, Medicine(s) Given.
     html += fieldTextarea_('Symptoms / Findings','', 'What the nurse observed or was told');
-    html += fieldTextarea_('Medicine(s) Given','', 'Name and dose, if any was given');
+    // Rev.215 (Issam, voice confirmed, 2026-12-25) — "you can type and
+    // even explore from the history": switched from a plain textarea
+    // to a text input with a browser-native datalist, built from every
+    // distinct Medicine(s) Given value already logged in _reg.rows.
+    // Typing still works exactly as before (free text, nothing forced
+    // to match the list); the datalist just offers past entries as
+    // suggestions, so a repeat medicine doesn't need retyping from
+    // scratch. Needs no new sheet column — it reads the same column
+    // this field already writes to.
+    html += field_('Medicine(s) Given','text','', 'Name and dose, if any was given — type or pick from history', 'cl-medicine-history');
+    html += '<datalist id="cl-medicine-history">' + medicineHistoryOptions_() + '</datalist>';
     html += field_('Medicine Quantity','text','', 'e.g. 2 tablets, 1 strip');
     html += fieldTextarea_('Diagnosis / Treatment Given','', 'What was found, what was given');
     html += field_('Nurse Name','text');
@@ -440,10 +466,28 @@
     document.getElementById('cl-new-submit').onclick = submitNewVisit;
     document.getElementById('cl-escalate-btn').onclick = escalateToInjury;
   }
-  function field_(label, type, defVal, placeholder){
+  function field_(label, type, defVal, placeholder, listId){
     var id = 'cl-f-' + label.replace(/[^a-zA-Z0-9]/g,'');
     return '<div class="cl-field"><label>' + esc(label) + '</label><input type="' + type + '" id="' + id + '" value="' + escAttr(defVal||'') + '"' +
-      (placeholder ? ' placeholder="' + escAttr(placeholder) + '"' : '') + '></div>';
+      (placeholder ? ' placeholder="' + escAttr(placeholder) + '"' : '') +
+      (listId ? ' list="' + escAttr(listId) + '" autocomplete="off"' : '') + '></div>';
+  }
+  // Rev.215 — distinct past Medicine(s) Given values, most recent
+  // first, for the New Visit form's datalist. Reuses activeCases_()
+  // (the same object-per-row view the main list/report already build
+  // from _reg, already sorted newest-first), so it needs no extra
+  // fetch — just whatever's already loaded when the nurse opens the
+  // form. Capped at 40 so the list stays usable rather than growing
+  // unbounded over months of logging.
+  function medicineHistoryOptions_(){
+    var seen = {}, out = [];
+    activeCases_().forEach(function(c){
+      var v = String(c['Medicine(s) Given']||'').trim();
+      if (!v || seen[v]) return;
+      seen[v] = true;
+      out.push(v);
+    });
+    return out.slice(0, 40).map(function(v){ return '<option value="' + escAttr(v) + '">'; }).join('');
   }
   function fieldTextarea_(label, defVal, placeholder){
     var id = 'cl-f-' + label.replace(/[^a-zA-Z0-9]/g,'');
