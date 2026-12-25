@@ -90,11 +90,23 @@
   .cl-report-list-item:last-child{border-bottom:none}
   .cl-report-list-item .d{font-weight:700; font-size:12.5px}
   .cl-report-list-item .m{color:var(--cl-text-muted); margin-top:3px; line-height:1.5}
+  /* Rev.214 (Issam, voice, 2026-12-25) — "I want just only a simple
+     report... a full table showing all details... without any lot of
+     top side introductions": the printed report used to carry the
+     stat cards and the By Reason/By Nurse tallies straight through to
+     paper along with the visit list. Those stay on screen (still
+     useful there), but #cl-report-table below is the ONLY thing
+     printed now — a plain table, one row per visit, no cards above it.
+     See the @media print rule's #cl-report-table override, which is
+     now the sole visible element instead of #cl-report-print's whole
+     div (stat cards and tallies included). */
+  #cl-report-table{display:none; width:100%; border-collapse:collapse; font-size:11.5px}
+  #cl-report-table th, #cl-report-table td{border:1px solid #ccc; padding:5px 7px; text-align:left; vertical-align:top}
+  #cl-report-table th{background:#eee; font-weight:700}
   @media print{
     body *{visibility:hidden}
-    #cl-report-print, #cl-report-print *{visibility:visible}
-    #cl-report-print{position:absolute; left:0; top:0; width:100%; background:#fff !important; color:#111 !important}
-    #cl-report-print .cl-report-list-item .m{color:#444 !important}
+    #cl-report-table, #cl-report-table *{visibility:visible}
+    #cl-report-table{display:table; position:absolute; left:0; top:0; background:#fff !important; color:#111 !important}
     .no-print{display:none !important}
   }
 </style>
@@ -113,6 +125,14 @@
   // Employee Name, Card No., Employee ID, Department, Reason for Visit,
   // Diagnosis/Treatment Given, Nurse Name, Follow-up Required, Remarks,
   // Record Status.
+  // Rev.214 (Issam, voice confirmed, 2026-12-25) — four more columns
+  // needed on the same tab, same header-row-3 convention: Symptoms /
+  // Findings, Medicine(s) Given, Medicine Quantity, Referred to
+  // Hospital. (A fifth, for whether the employee rested or was sent
+  // home, went through two renames and was then dropped entirely on
+  // Issam's own correction — a nurse has no authority to decide that,
+  // only to carry out what's decided elsewhere, so no field here
+  // claims it as her call.)
   var REG_TAB = 'clinic_cases', REG_ID = 'Case ID';
   var ID_PREFIX = 'CLN-2026-', ID_PAD = 3;
   var _reg = {headers:[], rows:[]};
@@ -310,12 +330,48 @@
           '<div class="d">' + esc(c['Date']||'') + ' ' + esc(c['Time']||'') + ' \u00b7 ' + esc(c[REG_ID]||'') + '</div>' +
           '<div class="m"><b>' + esc(c['Employee Name']||'(no name)') + '</b> \u2014 ' + esc(c['Department']||'') + '<br>' +
           'Nurse: ' + esc(c['Nurse Name']||'') + ' \u00b7 Reason: ' + esc(c['Reason for Visit']||'') +
-          (String(c['Follow-up Required']||'').trim().toLowerCase()==='yes' ? ' \u00b7 <b>Follow-up required</b>' : '') + '<br>' +
+          (String(c['Follow-up Required']||'').trim().toLowerCase()==='yes' ? ' \u00b7 <b>Follow-up required</b>' : '') +
+          (String(c['Referred to Hospital']||'').trim().toLowerCase()==='yes' ? ' \u00b7 <b>Referred to hospital</b>' : '') + '<br>' +
+          'Symptoms: ' + esc(c['Symptoms / Findings']||'\u2014') + ' \u00b7 Medicine: ' + esc(c['Medicine(s) Given']||'\u2014') +
+          (c['Medicine Quantity'] ? ' (' + esc(c['Medicine Quantity']) + ')' : '') + '<br>' +
           esc(c['Diagnosis/Treatment Given']||'') + '</div></div>';
       });
       html += '</div>';
     }
     html += '</div>'; // #cl-report-print
+
+    // Rev.214 — the plain table that's ACTUALLY printed (see the
+    // @media print rule above). Built separately from the on-screen
+    // view above so the stat cards/tallies/section headers stay
+    // useful in the app without also going to paper.
+    html += '<table id="cl-report-table"><thead><tr>' +
+      '<th>Date</th><th>Time</th><th>Case ID</th><th>Employee Name</th><th>Department</th>' +
+      '<th>Nurse</th><th>Reason for Visit</th><th>Symptoms / Findings</th><th>Medicine(s) Given</th><th>Qty</th>' +
+      '<th>Diagnosis/Treatment Given</th><th>Referred to Hospital</th><th>Follow-up</th>' +
+      '</tr></thead><tbody>';
+    if (!cases.length){
+      html += '<tr><td colspan="13">No clinic visits logged in this range.</td></tr>';
+    } else {
+      cases.forEach(function(c){
+        html += '<tr>' +
+          '<td>' + esc(c['Date']||'') + '</td>' +
+          '<td>' + esc(c['Time']||'') + '</td>' +
+          '<td>' + esc(c[REG_ID]||'') + '</td>' +
+          '<td>' + esc(c['Employee Name']||'') + '</td>' +
+          '<td>' + esc(c['Department']||'') + '</td>' +
+          '<td>' + esc(c['Nurse Name']||'') + '</td>' +
+          '<td>' + esc(c['Reason for Visit']||'') + '</td>' +
+          '<td>' + esc(c['Symptoms / Findings']||'') + '</td>' +
+          '<td>' + esc(c['Medicine(s) Given']||'') + '</td>' +
+          '<td>' + esc(c['Medicine Quantity']||'') + '</td>' +
+          '<td>' + esc(c['Diagnosis/Treatment Given']||'') + '</td>' +
+          '<td>' + (String(c['Referred to Hospital']||'').trim().toLowerCase()==='yes' ? 'Yes' : 'No') + '</td>' +
+          '<td>' + (String(c['Follow-up Required']||'').trim().toLowerCase()==='yes' ? 'Yes' : 'No') + '</td>' +
+          '</tr>';
+      });
+    }
+    html += '</tbody></table>';
+
     html += '<div class="cl-nav no-print"><button class="cl-btn-submit" id="cl-report-print-btn" style="flex:none;width:100%">\ud83d\udda8 Print Report</button></div>';
     out.innerHTML = html;
     document.getElementById('cl-report-print-btn').onclick = function(){ window.print(); };
@@ -337,8 +393,30 @@
     html += '<div class="cl-field"><label>Reason for Visit</label><select id="cl-f-reason">' +
       REASON_OPTIONS_.map(function(o){ return '<option value="' + escAttr(o) + '">' + esc(o) + '</option>'; }).join('') +
       '</select></div>';
+    // Rev.214 (Issam, voice, 2026-12-25) — "is there any medicine used,
+    // what is the symptom, what we see exactly": Diagnosis/Treatment
+    // Given was one free-text blob covering both, so the report never
+    // showed either on its own. Split out as two fields here, kept
+    // alongside the original (not replacing it, so nothing already
+    // logged changes meaning) — needs its own two columns added to the
+    // clinic_cases tab: Symptoms / Findings, Medicine(s) Given.
+    html += fieldTextarea_('Symptoms / Findings','', 'What the nurse observed or was told');
+    html += fieldTextarea_('Medicine(s) Given','', 'Name and dose, if any was given');
+    html += field_('Medicine Quantity','text','', 'e.g. 2 tablets, 1 strip');
     html += fieldTextarea_('Diagnosis / Treatment Given','', 'What was found, what was given');
     html += field_('Nurse Name','text');
+    // Rev.214 (Issam, voice confirmed, 2026-12-25) — "Referred to
+    // Hospital", one more quick yes/no fact worth catching at a glance
+    // in the report, alongside the existing Follow-up Required. A
+    // second field was tried here too — first "Rest/Sick Leave Given",
+    // then renamed to "Sent Home / Rest at Clinic", then to "Rested at
+    // Clinic" — but Issam rejected every version on the same grounds:
+    // a nurse has no authority to grant sick leave, send someone home,
+    // or decide they rest, so any field naming that as her decision
+    // would misstate what actually happened. Removed entirely rather
+    // than rename again. Needs one more column added to the
+    // clinic_cases tab: Referred to Hospital.
+    html += '<div class="cl-field"><label>Referred to Hospital</label><select id="cl-f-referred"><option value="No">No</option><option value="Yes">Yes</option></select></div>';
     html += '<div class="cl-field"><label>Follow-up Required</label><select id="cl-f-followup"><option value="No">No</option><option value="Yes">Yes</option></select></div>';
     html += fieldTextarea_('Remarks','', 'Optional');
 
@@ -396,8 +474,13 @@
     values['Department'] = fieldVal_('Department');
     var reasonEl = document.getElementById('cl-f-reason');
     values['Reason for Visit'] = reasonEl ? reasonEl.value : 'Other';
+    values['Symptoms / Findings'] = fieldVal_('Symptoms / Findings');
+    values['Medicine(s) Given'] = fieldVal_('Medicine(s) Given');
+    values['Medicine Quantity'] = fieldVal_('Medicine Quantity');
     values['Diagnosis/Treatment Given'] = fieldVal_('Diagnosis / Treatment Given');
     values['Nurse Name'] = nurseName;
+    var referredEl = document.getElementById('cl-f-referred');
+    values['Referred to Hospital'] = referredEl ? referredEl.value : 'No';
     var followupEl = document.getElementById('cl-f-followup');
     values['Follow-up Required'] = followupEl ? followupEl.value : 'No';
     values['Remarks'] = fieldVal_('Remarks');
