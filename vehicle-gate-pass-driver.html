@@ -169,10 +169,35 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     document.getElementById('gpd-body').innerHTML =
       '<div class="gp-card gp-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">'
       + '<div style="font-weight:800;margin-bottom:6px">' + vEsc(t(titleKey)) + '</div>' + vEsc(t(bodyKey)) + '</div>';
+    _rerender = function(){ renderMessage(titleKey, bodyKey); };
+  }
+
+  /* Rev (Issam, voice, 2026-12-25): the language toggle used to only
+     call applyStaticText(), which repaints the fixed title/subtitle —
+     never the order/pass summary or field labels, which are built
+     once from t() when the screen first renders and then just sit
+     there in whatever language was active at that moment. Every
+     render* function below now records itself (with its own data) in
+     _rerender, and GPD.setLang() calls it after switching _lang, so
+     the whole screen redraws in the new language. For the two form
+     screens, _rerender also re-reads whatever the driver already
+     typed into the inputs first, so switching language mid-fill
+     doesn't erase his answers. */
+  var _rerender = null;
+  function currentDriverFieldValues(){
+    var nameEl = document.getElementById('gpd-name');
+    if (!nameEl) return null;
+    return {
+      'Driver Name': nameEl.value,
+      'Driver ID Number': document.getElementById('gpd-nid').value,
+      'Truck Plate Number': document.getElementById('gpd-plate').value,
+      'Transport Company': document.getElementById('gpd-transco').value,
+      'Quantity': document.getElementById('gpd-qty').value
+    };
   }
 
   /* ── Single-pass flow (?id=&token=) — unchanged from before ──────── */
-  function renderForm(rec){
+  function renderForm(rec, fieldVals){
     var body = document.getElementById('gpd-body');
     body.innerHTML = '<div class="gp-card">'
       + '<div class="gp-sec-hd">' + vEsc(t('passSummary')) + '</div>'
@@ -181,8 +206,9 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       + '<div class="gp-detail-row"><b>' + vEsc(t('expectedQty')) + '</b><span>' + vEsc(rec['Quantity']) + ' ' + vEsc(rec['Unit']) + '</span></div>'
       + '<div class="gp-detail-row" style="border-bottom:none"><b>' + vEsc(t('poNumber')) + '</b><span>' + vEsc(rec['Delivery Note / PO Number']) + '</span></div>'
       + '</div>'
-      + driverFieldsHtml(rec);
+      + driverFieldsHtml(fieldVals || rec);
     body.querySelector('#gpd-submit').onclick = function(){ submitSinglePass(rec); };
+    _rerender = function(){ renderForm(rec, currentDriverFieldValues() || fieldVals); };
   }
 
   function driverFieldsHtml(prefill){
@@ -205,6 +231,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       + '<div class="gp-qr-box"><div id="gpd-qr-render"></div>'
       + '<div style="color:#111;font-weight:700;font-size:13px">' + vEsc(t('passId')) + ': ' + vEsc(id) + '</div></div>';
     if (typeof QRCode !== 'undefined') new QRCode(document.getElementById('gpd-qr-render'), { text: 'SAGCO-GP:' + id, width: 200, height: 200 });
+    _rerender = function(){ renderDone(id); };
   }
 
   function readDriverFields(){
@@ -240,7 +267,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
      fills in his own details and creates HIS OWN trip pass (own Pass
      ID, own QR), tagged back to the order via "Order ID". The order's
      own link never shows a QR; only a trip created from it does. */
-  function renderOrderForm(orderRec){
+  function renderOrderForm(orderRec, fieldVals){
     var body = document.getElementById('gpd-body');
     var totalQty = orderRec['Total PO Quantity'];
     body.innerHTML = '<div class="gp-card">'
@@ -249,8 +276,9 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       + (totalQty ? ('<div class="gp-detail-row"><b>' + vEsc(t('totalPoQty')) + '</b><span>' + vEsc(totalQty) + ' ' + vEsc(orderRec['Unit']) + '</span></div>') : '')
       + '<div class="gp-detail-row" style="border-bottom:none"><b>' + vEsc(t('poNumber')) + '</b><span>' + vEsc(orderRec['Delivery Note / PO Number']) + '</span></div>'
       + '</div>'
-      + driverFieldsHtml({ 'Transport Company': orderRec['Transport Company'], 'Quantity': '' });
+      + driverFieldsHtml(fieldVals || { 'Transport Company': orderRec['Transport Company'], 'Quantity': '' });
     body.querySelector('#gpd-submit').onclick = function(){ submitOrderTrip(orderRec); };
+    _rerender = function(){ renderOrderForm(orderRec, currentDriverFieldValues() || fieldVals); };
   }
 
   function submitOrderTrip(orderRec){
@@ -323,7 +351,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
   }
 
   window.GPD = {
-    setLang: function(l){ _lang = (l==='ar'||l==='ur') ? l : 'en'; applyStaticText(); }
+    setLang: function(l){ _lang = (l==='ar'||l==='ur') ? l : 'en'; applyStaticText(); if (_rerender) _rerender(); }
   };
   applyStaticText();
   init();
