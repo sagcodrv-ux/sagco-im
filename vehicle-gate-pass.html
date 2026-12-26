@@ -159,8 +159,8 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     </div>
   </div>
   <div class="gp-table-wrap"><table class="gp-tbl">
-    <thead><tr><th>Pass ID</th><th>Direction</th><th>Movement Type</th><th>Load Type</th><th>Plate / Driver</th><th>Qty</th><th>Status</th><th>Created</th></tr></thead>
-    <tbody id="gp-tbody"><tr><td colspan="8" class="gp-empty">Loading…</td></tr></tbody>
+    <thead><tr><th>Pass ID</th><th>Direction</th><th>Movement Type</th><th>Load Type</th><th>Plate / Driver</th><th>Qty</th><th>Status</th><th>Status Since</th><th>Created</th></tr></thead>
+    <tbody id="gp-tbody"><tr><td colspan="9" class="gp-empty">Loading…</td></tr></tbody>
   </table></div>
   <div id="gp-modal-root"></div>
 </div>
@@ -228,6 +228,27 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     return fetch(SHEETS_URL + '?action=' + action + '&' + qs, { method:'POST', body: JSON.stringify(body) }).then(function(r){ return r.json(); });
   }
 
+  /* Rev (Issam, voice, 2026-12-26): the store can optionally attach a
+     copy of the delivery note when creating or editing a pass, so the
+     guard can compare the store's own copy against the paper the
+     driver brings at the gate — same upload endpoint the guard page
+     already uses for photos/signatures. Returns '' (not a rejection)
+     when nothing was selected, so a missing attachment never blocks
+     saving the pass itself. */
+  function uploadDeliveryNoteFile_(id, file, done){
+    if (!file){ done(''); return; }
+    var reader = new FileReader();
+    reader.onerror = function(){ done(''); };
+    reader.onload = function(ev){
+      var b64 = String(ev.target.result).split(',')[1];
+      fetch(SHEETS_URL, { method:'POST', body: JSON.stringify({ action:'uploadFilePicker', docId: id, fileName: file.name, mimeType: file.type||'application/octet-stream', b64: b64, username: currentUserName() }) })
+        .then(function(r){ return r.json(); }).then(function(res){
+          done((res && res.ok !== false && (res.webViewLink||res.previewLink)) || '');
+        }).catch(function(){ done(''); });
+    };
+    reader.readAsDataURL(file);
+  }
+
   function nextId(){
     var idx = colIdx(_headers, ID_FIELD);
     if (idx < 0) return ID_PREFIX + '-2026-0001';
@@ -272,6 +293,28 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
   function effectiveStatusOfRec(rec){
     return effectiveStatus(String(rec['Approval Required']||''), String(rec['Approval Status']||''), String(rec['Stage']||''));
   }
+  /* Rev (Issam, voice, 2026-12-26): "Status Since" on the table — the
+     date/time the pass actually entered its current status, e.g. when
+     it was Closed, not just when it was first created. Each status
+     maps to whichever timestamp column is stamped when a pass enters
+     it; falls back to Created At for a status with no dedicated
+     timestamp of its own (Pending Approval, Ready for Gate-In). */
+  function statusTimestamp(rec, eff){
+    var col;
+    switch (eff){
+      case 'Approved':            col = 'Approved At'; break;
+      case 'Rejected':             col = 'Approved At'; break; // same column records the reject decision's time too
+      case 'Gated In':             col = 'Gate In At'; break;
+      case 'Rejected at Gate':     col = 'Gate In At'; break; // reused column — also covers an outgoing pass's combined exit-check reject
+      case 'Weighed In':           col = 'Weighed In At'; break;
+      case 'Weighed Out':          col = 'Weighed Out At'; break;
+      case 'Hold - Abnormal Weight': col = 'Weighed Out At'; break;
+      case 'Hold - Quantity Mismatch': col = 'Gate Out At'; break;
+      case 'Closed':               col = 'Gate Out At'; break;
+      default:                     col = ''; // Pending Approval, Ready for Gate-In — no stage-entry stamp of their own
+    }
+    return (col && rec[col]) ? rec[col] : rec['Created At'];
+  }
   function isPastValidUntil(rec){
     var v = rec['Valid Until'];
     if (!v) return false;
@@ -280,14 +323,14 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
   }
 
   function loadAll(cb){
-    document.getElementById('gp-tbody').innerHTML = '<tr><td colspan="8" class="gp-empty">⏳ Loading…</td></tr>';
+    document.getElementById('gp-tbody').innerHTML = '<tr><td colspan="9" class="gp-empty">⏳ Loading…</td></tr>';
     fetch(SHEETS_URL + '?tab=' + TAB_KEY + '&action=read').then(function(r){ return r.json(); }).then(function(data){
       _headers = (data && data.headers) || [];
       _rows = (data && data.rows) || [];
       render();
       if (cb) cb();
     }).catch(function(){
-      document.getElementById('gp-tbody').innerHTML = '<tr><td colspan="8" class="gp-empty">Connection unavailable — could not reach Google Sheets. (If this is the first time this page has run, the \'Vehicle Gate Pass\' sheet tab may not exist yet — see the deployment note below the page.)</td></tr>';
+      document.getElementById('gp-tbody').innerHTML = '<tr><td colspan="9" class="gp-empty">Connection unavailable — could not reach Google Sheets. (If this is the first time this page has run, the \'Vehicle Gate Pass\' sheet tab may not exist yet — see the deployment note below the page.)</td></tr>';
     });
   }
 
@@ -415,24 +458,33 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     renderKpis();
     var rows = visibleRows();
     var tbody = document.getElementById('gp-tbody');
-    if (!rows.length){ tbody.innerHTML = '<tr><td colspan="8" class="gp-empty">No gate passes recorded yet.</td></tr>'; updateToolbar(); return; }
+    if (!rows.length){ tbody.innerHTML = '<tr><td colspan="9" class="gp-empty">No gate passes recorded yet.</td></tr>'; updateToolbar(); return; }
     var idIdx = colIdx(_headers, ID_FIELD), dirIdx = colIdx(_headers,'Direction'),
         moveIdx = colIdx(_headers,'Movement Type'), loadIdx = colIdx(_headers,'Load Type'),
         plateIdx = colIdx(_headers,'Truck Plate Number'), driverIdx = colIdx(_headers,'Driver Name'),
         qtyIdx = colIdx(_headers,'Quantity'), unitIdx = colIdx(_headers,'Unit'),
         apprReqIdx = colIdx(_headers,'Approval Required'), apprStatIdx = colIdx(_headers,'Approval Status'),
         stageIdx = colIdx(_headers,'Stage'), validUntilIdx = colIdx(_headers,'Valid Until'),
-        dateIdx = colIdx(_headers,'Created At');
+        dateIdx = colIdx(_headers,'Created At'),
+        approvedAtIdx = colIdx(_headers,'Approved At'), gateInAtIdx = colIdx(_headers,'Gate In At'),
+        weighInAtIdx = colIdx(_headers,'Weighed In At'), weighOutAtIdx = colIdx(_headers,'Weighed Out At'),
+        gateOutAtIdx = colIdx(_headers,'Gate Out At');
     rows.sort(function(a,b){ return String(b[idIdx]||'').localeCompare(String(a[idIdx]||'')); });
     tbody.innerHTML = rows.map(function(r){
       var id = r[idIdx];
       var eff = effectiveStatus(apprReqIdx>=0?String(r[apprReqIdx]||''):'', apprStatIdx>=0?String(r[apprStatIdx]||''):'', stageIdx>=0?String(r[stageIdx]||''):'');
       var expired = validUntilIdx>=0 ? isPastValidUntil({'Valid Until': r[validUntilIdx], 'Stage': stageIdx>=0?r[stageIdx]:''}) : false;
+      var statusSince = statusTimestamp({
+        'Created At': dateIdx>=0?r[dateIdx]:'', 'Approved At': approvedAtIdx>=0?r[approvedAtIdx]:'',
+        'Gate In At': gateInAtIdx>=0?r[gateInAtIdx]:'', 'Weighed In At': weighInAtIdx>=0?r[weighInAtIdx]:'',
+        'Weighed Out At': weighOutAtIdx>=0?r[weighOutAtIdx]:'', 'Gate Out At': gateOutAtIdx>=0?r[gateOutAtIdx]:''
+      }, eff);
       return '<tr class="'+(String(id)===String(_selected)?'sel':'')+'" onclick="GP.selectRow(\''+vEsc(id)+'\')">'
         + '<td><b>'+vEsc(id)+'</b></td><td>'+vEsc(r[dirIdx])+'</td><td>'+vEsc(r[moveIdx])+'</td><td>'+vEsc(r[loadIdx])+'</td>'
         + '<td>'+vEsc(r[plateIdx])+' / '+vEsc(r[driverIdx])+'</td>'
         + '<td>'+vEsc(r[qtyIdx])+' '+vEsc(r[unitIdx])+'</td>'
         + '<td>'+statusBadge(eff, expired)+'</td>'
+        + '<td>'+fmtDt(statusSince)+'</td>'
         + '<td>'+fmtDt(dateIdx>=0?r[dateIdx]:'')+'</td></tr>';
     }).join('');
     updateToolbar();
@@ -506,6 +558,10 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
         + '<div class="gp-field full" id="gpn-smarttracker-wrap" style="display:none"><label>Smart Tracker Reference</label><input type="text" id="gpn-smarttracker"></div>'
         + '<div class="gp-field full"><label>Material Description</label><input type="text" id="gpn-material"></div>'
         + '<div class="gp-field full"><label>Delivery Note / PO Number</label><input type="text" id="gpn-ponum"></div>'
+        /* Rev (Issam, voice, 2026-12-26): optional — the store can
+           attach its own copy of the delivery note/PO so the guard can
+           compare it with the paper the driver brings at the gate. */
+        + '<div class="gp-field full"><label>Delivery Note Attachment (optional)</label><input type="file" id="gpn-dnfile" accept="image/*,.pdf"></div>'
         + '<div class="gp-field" id="gpn-preapproved-wrap" style="display:none"><label>Pre-Approved (obtained in advance)</label><select id="gpn-preapproved"><option value="No">No</option><option value="Yes">Yes</option></select></div>'
         /* Rev (Issam, voice, 2026-12-26): for an OUTGOING load, whether
            the weighbridge is used is the office's own call, not tied to
@@ -600,18 +656,24 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           values['QR Token'] = 'SAGCO-GP:' + passId;
           values['Remarks'] = preApproved ? (remarks ? remarks + ' | Pre-approved at creation.' : 'Pre-approved at creation.') : remarks;
           values[STATUS_COL] = 'Active';
-          postJSON('write', {tab: TAB_KEY}, [values]).then(function(res){
-            if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
-            closeModal();
-            /* Rev (Issam, voice, 2026-12-26): an outgoing pass is the
-               company's own already-approved dispatch, so the office
-               QR/print is still shown right away, as before. An
-               incoming pass must never get its QR from the office —
-               only the driver's own page generates it, after he fills
-               in his own details — so here we open Send Driver Link
-               instead of a QR. */
-            loadAll(function(){ if (direction === 'In') GP.sendDriverLink(passId); else GP.showQr(passId); });
-          }).catch(function(){ alert('Could not save — check your connection.'); });
+          var saveBtn = root.querySelector('#gpn-save');
+          saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
+          var dnFile = root.querySelector('#gpn-dnfile').files[0];
+          uploadDeliveryNoteFile_(passId, dnFile, function(link){
+            if (link) values['Delivery Note Attachment'] = link;
+            postJSON('write', {tab: TAB_KEY}, [values]).then(function(res){
+              if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); saveBtn.disabled=false; saveBtn.textContent='Save'; return; }
+              closeModal();
+              /* Rev (Issam, voice, 2026-12-26): an outgoing pass is the
+                 company's own already-approved dispatch, so the office
+                 QR/print is still shown right away, as before. An
+                 incoming pass must never get its QR from the office —
+                 only the driver's own page generates it, after he fills
+                 in his own details — so here we open Send Driver Link
+                 instead of a QR. */
+              loadAll(function(){ if (direction === 'In') GP.sendDriverLink(passId); else GP.showQr(passId); });
+            }).catch(function(){ alert('Could not save — check your connection.'); saveBtn.disabled=false; saveBtn.textContent='Save'; });
+          });
         };
       });
     },
@@ -633,6 +695,14 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           : '')
         + '<div class="gp-field full"><label>Material Description</label><input type="text" id="gpe-material" value="'+vEsc(rec['Material Description'])+'"></div>'
         + '<div class="gp-field full"><label>Delivery Note / PO Number</label><input type="text" id="gpe-ponum" value="'+vEsc(rec['Delivery Note / PO Number'])+'"></div>'
+        /* Rev (Issam, voice, 2026-12-26): same optional attachment as
+           New Gate Pass, in case it wasn't added at creation. Shows
+           the current one, if any, with a link, and lets it be
+           replaced. */
+        + (rec['Delivery Note Attachment']
+          ? '<div class="gp-field full"><label>Current Delivery Note Attachment</label><div style="padding:6px 0"><a href="'+vEsc(rec['Delivery Note Attachment'])+'" target="_blank" rel="noopener">View current attachment</a></div></div>'
+          : '')
+        + '<div class="gp-field full"><label>' + (rec['Delivery Note Attachment'] ? 'Replace' : 'Add') + ' Delivery Note Attachment (optional)</label><input type="file" id="gpe-dnfile" accept="image/*,.pdf"></div>'
         + '</div>'
         + '<div class="gp-modal-actions"><button class="gp-btn" id="gpe-cancel">Cancel</button><button class="gp-btn gp-btn-add" id="gpe-save">Save</button></div>';
       openModal('Edit Gate Pass — ' + id, html, function(root){
@@ -650,10 +720,16 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           };
           var weighReqSel = root.querySelector('#gpe-weighreq');
           if (weighReqSel) values['Weigh Required'] = weighReqSel.value;
-          postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, values).then(function(res){
-            if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); return; }
-            closeModal(); loadAll();
-          }).catch(function(){ alert('Could not save — check your connection.'); });
+          var saveBtn = root.querySelector('#gpe-save');
+          saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
+          var dnFile = root.querySelector('#gpe-dnfile').files[0];
+          uploadDeliveryNoteFile_(id, dnFile, function(link){
+            if (link) values['Delivery Note Attachment'] = link;
+            postJSON('update', {tab: TAB_KEY, idCol: ID_FIELD, id: id}, values).then(function(res){
+              if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); saveBtn.disabled=false; saveBtn.textContent='Save'; return; }
+              closeModal(); loadAll();
+            }).catch(function(){ alert('Could not save — check your connection.'); saveBtn.disabled=false; saveBtn.textContent='Save'; });
+          });
         };
       });
     },
