@@ -137,6 +137,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     expiredMsg:   { en:'⏳ Expired — this pass is past its validity window and was never gated in. Office must re-issue a new pass.', ar:'⏳ منتهي الصلاحية — تجاوز هذا التصريح فترة صلاحيته ولم يُستخدم للدخول. يجب على المكتب إصدار تصريح جديد.' },
     holdMsg:      { en:'⚠ On hold — abnormal weight. A manager/deputy must record an override on the office page before Gate-Out.', ar:'⚠ موقوف — وزن غير طبيعي. يجب على المدير/النائب تسجيل تجاوز على صفحة المكتب قبل الخروج.' },
     holdMsgQty:   { en:'⚠ On hold — the counted quantity did not match the approved quantity. This pass is already closed out at the gate; a manager/deputy must record an override on the office page before it is released.', ar:'⚠ موقوف — الكمية المعدودة لا تطابق الكمية المعتمدة. تم إنهاء هذا التصريح عند البوابة بالفعل؛ يجب على المدير/النائب تسجيل تجاوز على صفحة المكتب قبل الإفراج عنه.' },
+    holdMsgCheck: { en:'⚠ On hold — a security check at Gate-Out failed (see the remark recorded below). The office must resolve this and close the pass before the truck can leave.', ar:'⚠ موقوف — فشل أحد الفحوصات الأمنية عند الخروج (راجع الملاحظة المسجلة أدناه). يجب على المكتب معالجة الأمر وإغلاق التصريح قبل مغادرة الشاحنة.' },
     rejectedGateMsg:{ en:'✗ This pass was already rejected at the gate. See the office page for follow-up.', ar:'✗ تم رفض هذا التصريح بالفعل عند البوابة. راجع صفحة المكتب للمتابعة.' },
     closedMsg:    { en:'This pass is already Closed — nothing further to do here.', ar:'هذا التصريح مغلق بالفعل — لا يوجد إجراء آخر هنا.' },
     expiredBadge: { en:'Expired', ar:'منتهي' },
@@ -328,6 +329,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     'Pending Approval': 'بانتظار الاعتماد', 'Rejected': 'مرفوض', 'Approved': 'معتمد', 'Ready for Gate-In': 'جاهز للدخول',
     'Gated In': 'داخل', 'Weighed In': 'تم وزن الدخول', 'Weighed Out': 'تم وزن الخروج',
     'Hold - Abnormal Weight': 'موقوف - وزن غير طبيعي', 'Hold - Quantity Mismatch': 'موقوف - عدم تطابق الكمية',
+    'Hold - Check Failed': 'موقوف - فشل فحص',
     'Closed': 'مغلق', 'Rejected at Gate': 'مرفوض عند البوابة'
   };
   function statusLabel(status){ return (_lang === 'ar' && STATUS_AR[status]) ? STATUS_AR[status] : (status||'—'); }
@@ -335,7 +337,8 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     var map = {
       'Pending Approval': 'amb', 'Rejected': 'red', 'Approved': 'blu', 'Ready for Gate-In': 'blu',
       'Gated In': 'blu', 'Weighed In': 'blu', 'Weighed Out': 'grn',
-      'Hold - Abnormal Weight': 'red', 'Hold - Quantity Mismatch': 'red', 'Closed': 'grey', 'Rejected at Gate': 'red'
+      'Hold - Abnormal Weight': 'red', 'Hold - Quantity Mismatch': 'red', 'Hold - Check Failed': 'red',
+      'Closed': 'grey', 'Rejected at Gate': 'red'
     };
     return '<span class="gp-badge ' + (map[status]||'grey') + '">' + vEsc(statusLabel(status)) + '</span>';
   }
@@ -822,8 +825,21 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
         var checkRemarks = box.querySelector('#gpm-go-checkremarks').value.trim();
         if (!checkRemarks){ alert(t('checkRemarksReq')); return; }
         saveBtn.disabled = true; saveBtn.textContent = t('savingDots');
-        var checkPatch = { 'Cargo Matches Paperwork': c1, 'Seals Intact': c2, 'No Unauthorized Items': c3, 'Gate Out Check Remarks': checkRemarks };
-        verifiedUpdate(id, checkPatch, function(rec2){ return String(rec2['Gate Out Check Remarks']||'') === checkRemarks; }, function(){
+        /* Rev (Issam, voice, 2026-12-26): a failed check now moves the
+           pass to its own Stage, 'Hold - Check Failed', instead of
+           leaving Stage untouched — so the office sees it needs
+           attention (it showed as plain "Approved" before, which was
+           confusing) and so the Resolve & Close action on the office
+           page knows which passes are waiting. 'Gate Out At' is
+           reused here (same convention as the match check) so Status
+           Since shows when the guard found the problem, and gets
+           overwritten with the actual close time if the office later
+           resolves it. */
+        var checkPatch = {
+          'Cargo Matches Paperwork': c1, 'Seals Intact': c2, 'No Unauthorized Items': c3,
+          'Gate Out Check Remarks': checkRemarks, 'Gate Out At': nowIso(), 'Stage': 'Hold - Check Failed'
+        };
+        verifiedUpdate(id, checkPatch, function(rec2){ return String(rec2['Stage']||'') === 'Hold - Check Failed'; }, function(){
           box.insertAdjacentHTML('beforeend', '<div class="gp-verify-result" style="background:rgba(232,179,57,.15);color:#ffe9b8;margin-top:10px">' + vEsc(t('checksBlockedSaved')) + '</div>');
           saveBtn.disabled = true; saveBtn.textContent = t('confirmCloseBtn');
         }, function(msg){
@@ -949,6 +965,8 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
           resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('holdMsg')) + '</div>');
         } else if (stage === 'Hold - Quantity Mismatch'){
           resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('holdMsgQty')) + '</div>');
+        } else if (stage === 'Hold - Check Failed'){
+          resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('holdMsgCheck')) + '</div>');
         } else if (stage === 'Rejected at Gate'){
           resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('rejectedGateMsg')) + '</div>');
         } else if (stage === 'Closed'){
@@ -970,6 +988,8 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
         resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('holdMsg')) + '</div>');
       } else if (stage === 'Hold - Quantity Mismatch'){
         resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('holdMsgQty')) + '</div>');
+      } else if (stage === 'Hold - Check Failed'){
+        resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('holdMsgCheck')) + '</div>');
       } else if (stage === 'Rejected at Gate'){
         resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('rejectedGateMsg')) + '</div>');
       } else if (stage === 'Closed'){
