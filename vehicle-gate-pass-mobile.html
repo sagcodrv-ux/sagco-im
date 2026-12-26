@@ -237,7 +237,14 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     qtyOkMsg2:    { en:', within tolerance of the approved quantity. Pass is now Closed.', ar:'، ضمن نطاق التفاوت للكمية المعتمدة. التصريح الآن مغلق.' },
     qtyAbnormalMsg1: { en:'⚠ Counted quantity ', ar:'⚠ الكمية المعدودة ' },
     qtyAbnormalMsg2: { en:' is outside the 3% tolerance vs. the approved ', ar:' خارج نطاق التفاوت 3% مقارنة بالكمية المعتمدة ' },
-    qtyAbnormalMsg3: { en:'. Every Gate-Out check above was saved, but the pass is on HOLD until the office records an override.', ar:'. تم حفظ جميع فحوصات الخروج أعلاه، لكن التصريح موقوف حتى يسجل المكتب تجاوزًا.' }
+    qtyAbnormalMsg3: { en:'. Every Gate-Out check above was saved, but the pass is on HOLD until the office records an override.', ar:'. تم حفظ جميع فحوصات الخروج أعلاه، لكن التصريح موقوف حتى يسجل المكتب تجاوزًا.' },
+    /* Rev (Issam, voice, 2026-12-26): an outgoing pass no longer has a
+       separate Gate-In step — the store manager already approved it,
+       so the guard's only checkpoint is this one, at the gate when the
+       truck is ready to leave. This one screen now also does the
+       driver/vehicle match check that used to be Gate-In's job. */
+    matchLabel:   { en:'Driver & Vehicle Match the Pass', ar:'السائق والمركبة يطابقان التصريح' },
+    matchReq:     { en:'Please answer whether the driver and vehicle match the pass.', ar:'يرجى الإجابة عما إذا كان السائق والمركبة يطابقان التصريح.' }
   };
   function t(key){ var e = STR[key]; if (!e) return key; return e[_lang] || e.en || key; }
   function applyStaticLang(){
@@ -684,14 +691,29 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
   function renderGateOutAction(container, rec){
     var id = rec[ID_FIELD];
     var stagedPhotos = [];
-    /* Rev (Issam, voice, 2026-12-26): an outgoing load that skips the
-       weighbridge has no other check against what the office approved
-       — so the guard counts what's actually leaving here, at Gate-Out,
-       against the approved Quantity, same 3% tolerance as the
-       weighbridge check. Incoming passes, and any pass that does weigh,
-       are unaffected — the weighbridge's own net-weight check already
-       covers them. */
-    var needsQtyCheck = String(rec['Direction']||'') === 'Out' && !requiresWeighing(rec);
+    var direction = String(rec['Direction']||'');
+    /* Rev (Issam, voice, 2026-12-26): an outgoing pass no longer has a
+       separate Gate-In step — the store manager's approval is the
+       authorization, so the guard's only checkpoint is this one, at
+       the gate when the truck is ready to leave. So for an outgoing
+       pass this screen also carries the driver/vehicle match check
+       that used to be Gate-In's job: on Mismatch the pass is rejected
+       right here (same 'Rejected at Gate' outcome, same convention of
+       no signature on a reject), with no need for the rest of the
+       checks. Incoming passes are unaffected — they still do that
+       check separately, earlier, at Gate-In. */
+    var needsMatchCheck = direction === 'Out';
+    /* an outgoing load that skips the weighbridge has no other check
+       against what the office approved — so the guard counts what's
+       actually leaving here, against the approved Quantity, same 3%
+       tolerance as the weighbridge check. Incoming passes, and any
+       pass that does weigh, are unaffected — the weighbridge's own
+       net-weight check already covers them. */
+    var needsQtyCheck = direction === 'Out' && !requiresWeighing(rec);
+    var matchCheckHtml = needsMatchCheck
+      ? '<div class="gp-field"><label>' + vEsc(t('matchLabel')) + '</label><select id="gpm-go-match"><option value=""></option><option value="Yes">' + vEsc(t('yesOpt')) + '</option><option value="No">' + vEsc(t('noOpt')) + '</option></select></div>'
+        + '<div class="gp-field full" id="gpm-go-reason-wrap" style="display:none"><label>' + vEsc(t('reasonLabel')) + ' <span style="font-weight:400;opacity:.7">' + vEsc(t('reasonHint')) + '</span></label><textarea id="gpm-go-reason" placeholder="'+vEsc(t('reasonPh'))+'"></textarea></div>'
+      : '';
     var qtyCheckHtml = needsQtyCheck
       ? '<div class="gp-detail-row"><b>' + vEsc(t('approvedQtyLabel')) + '</b><span>' + vEsc(rec['Quantity']) + ' ' + vEsc(rec['Unit']||'') + '</span></div>'
         + '<div class="gp-field"><label>' + vEsc(t('obsQtyLabel')) + '</label><input type="number" step="any" id="gpm-go-obsqty">'
@@ -702,6 +724,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     box.innerHTML = '<div class="gp-sec-hd">' + vEsc(t('goSecHd')) + '</div>'
       + '<div class="gp-field"><label>' + vEsc(t('guardName')) + '</label><input type="text" id="gpm-go-guard" value="'+vEsc(currentUserName())+'" readonly style="background:#f0f0f0;color:#555;cursor:not-allowed">'
       + '<div class="gp-sig-hint">' + vEsc(t('lockedHint')) + '</div></div>'
+      + matchCheckHtml
       + qtyCheckHtml
       + '<div class="gp-field"><label>' + vEsc(t('cargoLabel')) + '</label><select id="gpm-go-c1"><option value=""></option><option value="Yes">' + vEsc(t('yesOpt')) + '</option><option value="No">' + vEsc(t('noOpt')) + '</option></select></div>'
       + '<div class="gp-field"><label>' + vEsc(t('sealsLabel')) + '</label><select id="gpm-go-c2"><option value=""></option><option value="Yes">' + vEsc(t('yesOpt')) + '</option><option value="No">' + vEsc(t('noOpt')) + '</option></select></div>'
@@ -715,22 +738,57 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     container.appendChild(box);
     wireSignaturePad_();
     wirePhotoPicker_(box, 'gpm-go-photo', stagedPhotos, 3);
+    if (needsMatchCheck){
+      var matchSel = box.querySelector('#gpm-go-match');
+      matchSel.onchange = function(){ box.querySelector('#gpm-go-reason-wrap').style.display = (matchSel.value === 'No') ? '' : 'none'; };
+    }
     box.querySelector('#gpm-go-save').onclick = function(){
       var guard = box.querySelector('#gpm-go-guard').value.trim();
-      var c1 = box.querySelector('#gpm-go-c1').value, c2 = box.querySelector('#gpm-go-c2').value, c3 = box.querySelector('#gpm-go-c3').value;
       if (!guard){ alert(t('goGuardReq')); return; }
+      var matchVal = needsMatchCheck ? box.querySelector('#gpm-go-match').value : 'Yes';
+      if (needsMatchCheck && !matchVal){ alert(t('matchReq')); return; }
+      var reason = needsMatchCheck ? box.querySelector('#gpm-go-reason').value.trim() : '';
+      if (needsMatchCheck && matchVal === 'No' && !reason){ alert(t('reasonReq')); return; }
+      var saveBtn = box.querySelector('#gpm-go-save');
+
+      if (needsMatchCheck && matchVal === 'No'){
+        /* Reject right here — same outcome and convention as a
+           Gate-In mismatch (no signature saved, reason required), just
+           reached from this single outgoing checkpoint instead. */
+        saveBtn.disabled = true; saveBtn.textContent = t('savingDots');
+        var rejectPatch = {
+          'Gate In Guard': guard, 'Gate In At': nowIso(), 'Gate In Check Result': 'Mismatch',
+          'Gate In Reject Reason': reason, 'Stage': 'Rejected at Gate'
+        };
+        verifiedUpdate(id, rejectPatch, function(rec2){ return String(rec2['Stage']||'') === 'Rejected at Gate'; }, function(){
+          box.innerHTML = '<div class="gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">✗ ' + vEsc(id) + vEsc(t('rejectedDone')) + vEsc(guard) + vEsc(t('rejectedDone2')) + '</div>';
+        }, function(msg){
+          alert(msg ? (t('saveFailedP') + msg) : t('connFail'));
+          saveBtn.disabled=false; saveBtn.textContent=t('confirmCloseBtn');
+        }, function(){ saveBtn.textContent = t('maybeSavedMsg'); });
+        return;
+      }
+
+      var c1 = box.querySelector('#gpm-go-c1').value, c2 = box.querySelector('#gpm-go-c2').value, c3 = box.querySelector('#gpm-go-c3').value;
       if (!c1 || !c2 || !c3){ alert(t('checksReq')); return; }
       if (c1 === 'No' || c2 === 'No' || c3 === 'No'){ alert(t('checksBlocked')); return; }
       if (!stagedPhotos.length){ alert(t('goPhotosReq')); return; }
       var obsQty = needsQtyCheck ? box.querySelector('#gpm-go-obsqty').value : '';
       if (needsQtyCheck && !obsQty){ alert(t('obsQtyReq')); return; }
-      var saveBtn = box.querySelector('#gpm-go-save'); saveBtn.disabled = true; saveBtn.textContent = t('savingDots');
+      saveBtn.disabled = true; saveBtn.textContent = t('savingDots');
       uploadSignaturePng_(id, 'Gate Out Guard').then(function(sigLink){
         uploadStagedPhotos_(id, stagedPhotos, function(photoLinks){
           var patch = {
             'Gate Out Guard': guard, 'Gate Out At': nowIso(),
             'Cargo Matches Paperwork': c1, 'Seals Intact': c2, 'No Unauthorized Items': c3
           };
+          if (needsMatchCheck){
+            /* Record the match confirmation using the same existing
+               'Gate In ...' columns Gate-In itself uses — so the
+               movement-history card still shows it correctly, with no
+               new sheet columns needed for this. */
+            patch['Gate In Guard'] = guard; patch['Gate In At'] = nowIso(); patch['Gate In Check Result'] = 'Match';
+          }
           var abnormalQty = false, obsQtyNum = 0, declaredQty = 0;
           if (needsQtyCheck){
             obsQtyNum = parseFloat(obsQty);
@@ -809,10 +867,37 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       }
 
       var stage = String(rec['Stage']||'');
-      var load = String(rec['Load Type']||'');
+      var direction = String(rec['Direction']||'');
       var apprReq = String(rec['Approval Required']||''), apprStat = String(rec['Approval Status']||'');
+      var ready = (apprReq !== 'Yes' || apprStat === 'Approved');
 
-      if (stage === 'Created' && (apprReq !== 'Yes' || apprStat === 'Approved')){
+      /* Rev (Issam, voice, 2026-12-26): an outgoing pass has no
+         separate Gate-In step any more — the store manager's approval
+         already authorized it, so the first scan goes straight to
+         weighing (if required) or straight to the single combined
+         exit check (if not). Incoming passes are unchanged: Gate-In,
+         then Gate-Out, as before. */
+      if (direction === 'Out'){
+        if (stage === 'Created' && ready){
+          if (requiresWeighing(rec)) renderWeighAction(resultEl, rec, 'in');
+          else renderGateOutAction(resultEl, rec);
+        } else if (stage === 'Weighed In'){
+          renderWeighAction(resultEl, rec, 'out');
+        } else if (stage === 'Weighed Out'){
+          renderGateOutAction(resultEl, rec);
+        } else if (stage === 'Hold - Abnormal Weight'){
+          resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('holdMsg')) + '</div>');
+        } else if (stage === 'Hold - Quantity Mismatch'){
+          resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('holdMsgQty')) + '</div>');
+        } else if (stage === 'Rejected at Gate'){
+          resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(240,104,92,.15);color:#ffd9d4">' + vEsc(t('rejectedGateMsg')) + '</div>');
+        } else if (stage === 'Closed'){
+          resultEl.insertAdjacentHTML('beforeend', '<div class="gp-card gp-verify-result" style="background:rgba(255,255,255,.08);color:var(--gp-text-muted)">' + vEsc(t('closedMsg')) + '</div>');
+        }
+        return;
+      }
+
+      if (stage === 'Created' && ready){
         renderGateInAction(resultEl, rec);
       } else if (stage === 'Gated In' && requiresWeighing(rec)){
         renderWeighAction(resultEl, rec, 'in');
