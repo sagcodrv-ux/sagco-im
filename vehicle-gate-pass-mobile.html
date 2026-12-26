@@ -150,6 +150,8 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     driverId:     { en:'Driver ID', ar:'هوية السائق' },
     transportCo:  { en:'Transport Co.', ar:'شركة النقل' },
     poNumber:     { en:'Delivery Note / PO', ar:'إذن التسليم / أمر الشراء' },
+    dnAttachLabel:{ en:'Delivery Note (Store Copy)', ar:'إذن التسليم (نسخة المخزن)' },
+    dnAttachLink: { en:'View attached copy', ar:'عرض النسخة المرفقة' },
     giSecHd:      { en:'Gate-In Check', ar:'فحص الدخول' },
     guardName:    { en:'Guard Name', ar:'اسم الحارس' },
     lockedHint:   { en:'Locked to your signed-in account.', ar:'مرتبط بحسابك المسجّل.' },
@@ -196,6 +198,16 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     goGuardReq:   { en:'You must be signed in with a name on file to confirm Gate-Out.', ar:'يجب تسجيل الدخول باسم مسجل لتأكيد الخروج.' },
     checksReq:    { en:'All three security checks must be answered.', ar:'يجب الإجابة على جميع الفحوصات الأمنية الثلاثة.' },
     checksBlocked:{ en:'Gate-Out cannot be closed while a security check is No. Resolve the issue (e.g. raise a violation / escalate on the office page) before closing this pass.', ar:'لا يمكن إغلاق الخروج ما دامت إحدى الفحوصات الأمنية \u201cلا\u201d. عالج المشكلة (مثل رفع مخالفة / تصعيد على صفحة المكتب) قبل إغلاق هذا التصريح.' },
+    /* Rev (Issam, voice, 2026-12-26): when a security check is No, the
+       guard must say what he found — a free-text remark, saved right
+       away (even though the pass stays blocked, unclosed) so there is
+       a record of it on the pass's history for the office to see. */
+    checkRemarksLabel: { en:'What did you find?', ar:'ماذا وجدت؟' },
+    checkRemarksHint:  { en:'(required when a check above is No)', ar:'(مطلوب عند الإجابة بـ \u201cلا\u201d على أحد الفحوصات أعلاه)' },
+    checkRemarksPh:    { en:'Describe the broken seal, mismatched cargo, or unauthorized item found...', ar:'صِف الختم المكسور، أو عدم تطابق الحمولة، أو الصنف غير المصرح به...' },
+    checkRemarksReq:   { en:'Please describe what you found before saving.', ar:'يرجى وصف ما وجدته قبل الحفظ.' },
+    checksBlockedSaved:{ en:'⚠ Noted — recorded on this pass, but Gate-Out stays open. Resolve the issue (e.g. raise a violation / escalate on the office page) before closing it.', ar:'⚠ تم التسجيل على هذا التصريح، لكن الخروج يبقى مفتوحًا. عالج المشكلة (مثل رفع مخالفة / تصعيد على صفحة المكتب) قبل إغلاقه.' },
+    histCheckRemarks:  { en:'Gate-Out Check Remarks', ar:'ملاحظات فحوصات الخروج' },
     goDone:       { en:'✓ Gate-Out confirmed — ', ar:'✓ تم تأكيد الخروج — ' },
     goDone2:      { en:' is now Closed.', ar:' أصبح الآن مغلقًا.' },
     scanPoint:    { en:'Point the camera at the QR code', ar:'وجّه الكاميرا نحو رمز QR' },
@@ -222,7 +234,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     slipConfirmLabel: { en:'I have checked this truck\u2019s delivery note / slip against the quantity above', ar:'لقد راجعت إذن التسليم / الإيصال الخاص بهذه الشاحنة مقابل الكمية أعلاه' },
     slipConfirmReq:   { en:'Please confirm you checked the delivery note / slip before saving the weight.', ar:'يرجى تأكيد مراجعة إذن التسليم / الإيصال قبل حفظ الوزن.' },
     goPhotosLabel: { en:'Gate-Out Photos', ar:'صور الخروج' },
-    goPhotosHint:  { en:'(at least 1 required, up to 3 — the loaded truck as it leaves)', ar:'(صورة واحدة على الأقل، وحتى 3 — الشاحنة المحمّلة عند مغادرتها)' },
+    goPhotosHint:  { en:'(at least 1 required, up to 5 — the loaded truck as it leaves)', ar:'(صورة واحدة على الأقل، وحتى 5 — الشاحنة المحمّلة عند مغادرتها)' },
     goPhotosReq:   { en:'At least one Gate-Out photo is required.', ar:'صورة واحدة على الأقل للخروج مطلوبة.' },
     maybeSavedMsg: { en:'The confirmation didn\u2019t come back, but it may still have saved. Checking…', ar:'لم يصل التأكيد، لكن قد يكون الحفظ قد تم. جارٍ التحقق…' },
     /* Rev (Issam, voice, 2026-12-26): for an outgoing load that skips
@@ -388,13 +400,22 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       rows.push([t('histResult'), vEsc(rec['Weight Check Result'])]);
     }
     if (rec['Quantity']){
-      rows.push([t('histDeclared'), vEsc(rec['Quantity']) + ' ' + vEsc(rec['Unit']||'')]);
+      /* Rev (Issam, voice, 2026-12-26): for an outgoing pass the
+         quantity comes from the office/store approving the load, not
+         from the driver declaring it — "Driver Declared" was the
+         wrong label there. Incoming passes keep it unchanged, since
+         that figure does come from the driver/delivery note. */
+      var qtyHistLabel = String(rec['Direction']||'') === 'Out' ? t('approvedQtyLabel') : t('histDeclared');
+      rows.push([qtyHistLabel, vEsc(rec['Quantity']) + ' ' + vEsc(rec['Unit']||'')]);
     }
     if (rec['Observed Quantity']){
       rows.push([t('histObsQty'), vEsc(rec['Observed Quantity']) + ' ' + vEsc(rec['Unit']||'')]);
     }
     if (rec['Quantity Check Result']){
       rows.push([t('histQtyResult'), vEsc(rec['Quantity Check Result'])]);
+    }
+    if (rec['Gate Out Check Remarks']){
+      rows.push([t('histCheckRemarks'), vEsc(rec['Gate Out Check Remarks'])]);
     }
     if (rec['Gate Out At']){
       rows.push([t('histGateOut'), vEsc(t('histGateInBy')) + ' ' + vEsc(rec['Gate Out Guard']||'')]);
@@ -485,7 +506,14 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       + '<div class="gp-detail-row"><b>' + vEsc(t('driver')) + '</b><span>' + vEsc(rec['Driver Name']) + '</span></div>'
       + '<div class="gp-detail-row"><b>' + vEsc(t('driverId')) + '</b><span>' + vEsc(rec['Driver ID Number']) + '</span></div>'
       + '<div class="gp-detail-row"><b>' + vEsc(t('transportCo')) + '</b><span>' + vEsc(rec['Transport Company']) + '</span></div>'
-      + '<div class="gp-detail-row" style="border-bottom:none"><b>' + vEsc(t('poNumber')) + '</b><span>' + vEsc(rec['Delivery Note / PO Number']) + '</span></div>'
+      + '<div class="gp-detail-row"' + (rec['Delivery Note Attachment'] ? '' : ' style="border-bottom:none"') + '><b>' + vEsc(t('poNumber')) + '</b><span>' + vEsc(rec['Delivery Note / PO Number']) + '</span></div>'
+      /* Rev (Issam, voice, 2026-12-26): the store's own copy of the
+         delivery note, when attached at creation — so the guard can
+         compare it against the paper the driver hands him at the
+         gate, rather than trusting the PO number alone. */
+      + (rec['Delivery Note Attachment']
+        ? '<div class="gp-detail-row" style="border-bottom:none"><b>' + vEsc(t('dnAttachLabel')) + '</b><span><a href="'+vEsc(rec['Delivery Note Attachment'])+'" target="_blank" rel="noopener">' + vEsc(t('dnAttachLink')) + '</a></span></div>'
+        : '')
       + '</div>';
   }
 
@@ -623,9 +651,12 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     /* Rev (Issam, voice, 2026-12-26): at Weigh-In, the weighbridge
        operator sees what the driver/order declared and must tick that
        he actually checked the delivery note/slip against it, before
-       the weight can be saved — not just type a number blind. */
+       the weight can be saved — not just type a number blind. For an
+       outgoing pass that figure is the office/store's approved
+       quantity, not something the driver declared, so the label
+       differs by direction (same fix as the movement history). */
     var slipConfirmHtml = stage === 'in'
-      ? '<div class="gp-detail-row"><b>' + vEsc(t('histDeclared')) + '</b><span>' + vEsc(rec['Quantity']) + ' ' + vEsc(rec['Unit']||'') + '</span></div>'
+      ? '<div class="gp-detail-row"><b>' + vEsc(String(rec['Direction']||'') === 'Out' ? t('approvedQtyLabel') : t('histDeclared')) + '</b><span>' + vEsc(rec['Quantity']) + ' ' + vEsc(rec['Unit']||'') + '</span></div>'
         + '<div class="gp-detail-row" style="border-bottom:none"><b>' + vEsc(t('poNumber')) + '</b><span>' + vEsc(rec['Delivery Note / PO Number']) + '</span></div>'
         + '<div class="gp-field" style="margin-top:10px"><label style="display:flex;align-items:flex-start;gap:8px;text-transform:none;font-weight:600;font-size:12.5px;color:var(--gp-text)">'
           + '<input type="checkbox" id="gpm-w-slip" style="width:auto;min-height:auto;margin-top:2px">' + vEsc(t('slipConfirmLabel')) + '</label></div>'
@@ -729,6 +760,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       + '<div class="gp-field"><label>' + vEsc(t('cargoLabel')) + '</label><select id="gpm-go-c1"><option value=""></option><option value="Yes">' + vEsc(t('yesOpt')) + '</option><option value="No">' + vEsc(t('noOpt')) + '</option></select></div>'
       + '<div class="gp-field"><label>' + vEsc(t('sealsLabel')) + '</label><select id="gpm-go-c2"><option value=""></option><option value="Yes">' + vEsc(t('yesOpt')) + '</option><option value="No">' + vEsc(t('noOpt')) + '</option></select></div>'
       + '<div class="gp-field"><label>' + vEsc(t('itemsLabel')) + '</label><select id="gpm-go-c3"><option value=""></option><option value="Yes">' + vEsc(t('yesOpt')) + '</option><option value="No">' + vEsc(t('noOpt')) + '</option></select></div>'
+      + '<div class="gp-field full" id="gpm-go-checkremarks-wrap" style="display:none"><label>' + vEsc(t('checkRemarksLabel')) + ' <span style="font-weight:400;opacity:.7">' + vEsc(t('checkRemarksHint')) + '</span></label><textarea id="gpm-go-checkremarks" placeholder="'+vEsc(t('checkRemarksPh'))+'"></textarea></div>'
       /* Rev (Issam, voice, 2026-12-26): a photo of the loaded truck at
          Gate-Out, same pattern as Gate-In — at least one required, so
          the guard actually looks and there's evidence either way. */
@@ -737,11 +769,20 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       + '<button class="gp-btn gp-btn-add" id="gpm-go-save">' + t('confirmCloseBtn') + '</button>';
     container.appendChild(box);
     wireSignaturePad_();
-    wirePhotoPicker_(box, 'gpm-go-photo', stagedPhotos, 3);
+    /* Rev (Issam, voice, 2026-12-26): raised from 3 to 5 — still at
+       least 1 required, the guard may just take more if he wants to
+       cover the delivery note alongside the cargo and plate shots. */
+    wirePhotoPicker_(box, 'gpm-go-photo', stagedPhotos, 5);
     if (needsMatchCheck){
       var matchSel = box.querySelector('#gpm-go-match');
       matchSel.onchange = function(){ box.querySelector('#gpm-go-reason-wrap').style.display = (matchSel.value === 'No') ? '' : 'none'; };
     }
+    var c1Sel = box.querySelector('#gpm-go-c1'), c2Sel = box.querySelector('#gpm-go-c2'), c3Sel = box.querySelector('#gpm-go-c3');
+    function refreshCheckRemarks(){
+      var anyNo = (c1Sel.value === 'No' || c2Sel.value === 'No' || c3Sel.value === 'No');
+      box.querySelector('#gpm-go-checkremarks-wrap').style.display = anyNo ? '' : 'none';
+    }
+    c1Sel.onchange = c2Sel.onchange = c3Sel.onchange = refreshCheckRemarks;
     box.querySelector('#gpm-go-save').onclick = function(){
       var guard = box.querySelector('#gpm-go-guard').value.trim();
       if (!guard){ alert(t('goGuardReq')); return; }
@@ -769,9 +810,28 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
         return;
       }
 
-      var c1 = box.querySelector('#gpm-go-c1').value, c2 = box.querySelector('#gpm-go-c2').value, c3 = box.querySelector('#gpm-go-c3').value;
+      var c1 = c1Sel.value, c2 = c2Sel.value, c3 = c3Sel.value;
       if (!c1 || !c2 || !c3){ alert(t('checksReq')); return; }
-      if (c1 === 'No' || c2 === 'No' || c3 === 'No'){ alert(t('checksBlocked')); return; }
+      if (c1 === 'No' || c2 === 'No' || c3 === 'No'){
+        /* Rev (Issam, voice, 2026-12-26): a failed check still blocks
+           Gate-Out from closing (unchanged — resolve on the office
+           page first), but the guard now records what he found rather
+           than just seeing an alert that saves nothing: this is saved
+           to the pass right away, so it shows on the pass's history
+           for the office to see when they follow up. */
+        var checkRemarks = box.querySelector('#gpm-go-checkremarks').value.trim();
+        if (!checkRemarks){ alert(t('checkRemarksReq')); return; }
+        saveBtn.disabled = true; saveBtn.textContent = t('savingDots');
+        var checkPatch = { 'Cargo Matches Paperwork': c1, 'Seals Intact': c2, 'No Unauthorized Items': c3, 'Gate Out Check Remarks': checkRemarks };
+        verifiedUpdate(id, checkPatch, function(rec2){ return String(rec2['Gate Out Check Remarks']||'') === checkRemarks; }, function(){
+          box.insertAdjacentHTML('beforeend', '<div class="gp-verify-result" style="background:rgba(232,179,57,.15);color:#ffe9b8;margin-top:10px">' + vEsc(t('checksBlockedSaved')) + '</div>');
+          saveBtn.disabled = true; saveBtn.textContent = t('confirmCloseBtn');
+        }, function(msg){
+          alert(msg ? (t('saveFailedP') + msg) : t('connFail'));
+          saveBtn.disabled=false; saveBtn.textContent=t('confirmCloseBtn');
+        }, function(){ saveBtn.textContent = t('maybeSavedMsg'); });
+        return;
+      }
       if (!stagedPhotos.length){ alert(t('goPhotosReq')); return; }
       var obsQty = needsQtyCheck ? box.querySelector('#gpm-go-obsqty').value : '';
       if (needsQtyCheck && !obsQty){ alert(t('obsQtyReq')); return; }
