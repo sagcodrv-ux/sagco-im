@@ -278,10 +278,19 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
   // non-image (e.g. a PDF delivery note) that can't be inlined.
   function fmtDt_(v){ if (!v) return ''; var d = new Date(v); return isNaN(d.getTime()) ? vEsc(v) : d.toLocaleString(); }
   function reportRow_(label, value){ return value ? ('<div class="row"><b>'+vEsc(label)+'</b><span>'+value+'</span></div>') : ''; }
+  /* Rev (Issam, voice, 2026-12-27): two follow-up fixes on the report —
+     (1) a photo now opens in an in-page lightbox on tap (gpOpenLightbox_,
+     wired below in buildDetailsReportHtml_'s own embedded script) instead
+     of just sitting small with no way to enlarge it; (2) a non-image
+     attachment (the delivery note PDF) used to be a plain <a href="data:...">
+     link — most browsers silently block a top-level navigation straight to
+     a data: URL, which is exactly why it looked "dead". It's now opened the
+     same way openAttachmentBlob_ already does elsewhere: decoded to a real
+     Blob and opened via a blob: URL (gpOpenDataUrl_, also wired below). */
   function imgOrLink_(dataUrlOrLink, label){
     if (!dataUrlOrLink) return '';
-    if (isImageDataUrl_(dataUrlOrLink)) return '<img class="photo" src="'+dataUrlOrLink+'" alt="'+vEsc(label)+'">';
-    return '<a href="'+vEsc(dataUrlOrLink)+'" target="_blank" rel="noopener">'+vEsc(label)+'</a>';
+    if (isImageDataUrl_(dataUrlOrLink)) return '<img class="photo" src="'+dataUrlOrLink+'" alt="'+vEsc(label)+'" onclick="gpOpenLightbox_(this.src)">';
+    return '<a href="#" class="gp-doc-link" data-url="'+vEsc(dataUrlOrLink)+'" onclick="gpOpenDataUrl_(this.getAttribute(\'data-url\'));return false;">📄 '+vEsc(label)+'</a>';
   }
   function buildDetailsReportHtml_(rec, id, giImgs, goImgs, dnImg, wInImg, wOutImg){
     var dir = String(rec['Direction']||'');
@@ -377,15 +386,36 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       + '.row{font-size:12.5px;display:flex;gap:10px;padding:3px 0;border-bottom:1px solid #f0f0f0}'
       + '.row b{flex:0 0 190px;color:#333}.row span{flex:1}'
       + '.photos{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 4px}'
-      + '.photos img.photo{max-width:220px;max-height:220px;border:1px solid #ddd;border-radius:4px;object-fit:contain}'
+      + '.photos img.photo{max-width:220px;max-height:220px;border:1px solid #ddd;border-radius:4px;object-fit:contain;cursor:zoom-in}'
+      + '.gp-doc-link{display:inline-block;font-size:12.5px;padding:8px 12px;border:1px solid #ccc;border-radius:6px;background:#f7f7f7;text-decoration:none;color:#111}'
       + '.actions{margin-top:22px;text-align:center}'
       + '.actions button{font-size:13px;font-weight:700;padding:10px 20px;border-radius:7px;border:1px solid #ccc;background:#f4f4f4;cursor:pointer}'
-      + '@media print{.actions{display:none}}'
+      + '#gp-lightbox{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:999;align-items:center;justify-content:center;cursor:zoom-out}'
+      + '#gp-lightbox.show{display:flex}'
+      + '#gp-lightbox img{max-width:92vw;max-height:92vh;border-radius:6px;box-shadow:0 4px 24px rgba(0,0,0,.5)}'
+      + '@media print{.actions{display:none}#gp-lightbox{display:none!important}}'
       + '</style></head><body>'
       + '<h2>SAUDI ARABIAN GLASS CO. (SAGCO)</h2>'
       + '<div class="sub">Vehicle Gate Pass — Details / Report — ' + vEsc(id) + '</div>'
       + sections
       + '<div class="actions"><button onclick="window.print()">🖨️ Print</button></div>'
+      + '<div id="gp-lightbox" onclick="this.classList.remove(\'show\')"></div>'
+      + '<script>'
+      + 'function gpOpenLightbox_(src){'
+      +   'var lb=document.getElementById("gp-lightbox");lb.innerHTML="";'
+      +   'var img=document.createElement("img");img.src=src;lb.appendChild(img);lb.classList.add("show");'
+      + '}'
+      + 'function gpOpenDataUrl_(dataUrl){'
+      +   'try{'
+      +     'var comma=dataUrl.indexOf(",");var meta=dataUrl.slice(0,comma),b64=dataUrl.slice(comma+1);'
+      +     'var mimeMatch=/data:(.*?);base64/.exec(meta);var mime=mimeMatch?mimeMatch[1]:"application/octet-stream";'
+      +     'var byteChars=atob(b64);var byteNumbers=new Array(byteChars.length);'
+      +     'for(var i=0;i<byteChars.length;i++){byteNumbers[i]=byteChars.charCodeAt(i);}'
+      +     'var blob=new Blob([new Uint8Array(byteNumbers)],{type:mime});'
+      +     'var blobUrl=URL.createObjectURL(blob);window.open(blobUrl,"_blank");'
+      +   '}catch(e){window.open(dataUrl,"_blank");}'
+      + '}'
+      + '</script>'
       + '</body></html>';
   }
   function fmtDt(v){
