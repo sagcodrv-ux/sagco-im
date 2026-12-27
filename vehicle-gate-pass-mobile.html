@@ -118,6 +118,52 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
   function colIdx(headers, name){ var out=-1; (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out=i; }); return out; }
   function nowIso(){ return new Date().toISOString(); }
 
+  /* Rev (Issam, voice, 2026-12-27) — "I'm not comfortable with this"
+     (tapping a Gate-In/Gate-Out photo or the delivery note asked for a
+     Google account). Those links point at Google Drive, and SAGCO's
+     Workspace most likely blocks external link sharing org-wide, which
+     overrides the file's own "anyone with the link" setting and shows
+     a sign-in wall. Fix: instead of navigating to the Drive link, fetch
+     the file's bytes from our own script (action=getAttachmentBytes,
+     added server-side) and open them as a local blob — the guard's
+     browser never talks to Google Drive at all. Falls back to the old
+     Drive link if anything about that fails, so nothing regresses. */
+  function driveFileIdFromLink_(url){
+    var m = /\/d\/([a-zA-Z0-9_-]+)/.exec(String(url||''));
+    return m ? m[1] : '';
+  }
+  function attachLinkHtml_(url, label){
+    return '<a href="#" class="gp-attach-link" data-drive-link="'+vEsc(url)+'">'+vEsc(label)+'</a>';
+  }
+  function openAttachmentBlob_(url){
+    var fileId = driveFileIdFromLink_(url);
+    if (!fileId){ window.open(url, '_blank'); return; }
+    fetch(SHEETS_URL + '?action=getAttachmentBytes&fileId=' + encodeURIComponent(fileId))
+      .then(function(r){ return r.json(); })
+      .then(function(res){
+        if (!res || !res.ok || !res.dataUrl){ window.open(url, '_blank'); return; }
+        var comma = res.dataUrl.indexOf(',');
+        var meta = res.dataUrl.slice(0, comma), b64 = res.dataUrl.slice(comma+1);
+        var mimeMatch = /data:(.*?);base64/.exec(meta);
+        var mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+        try {
+          var byteChars = atob(b64);
+          var byteNumbers = new Array(byteChars.length);
+          for (var i=0;i<byteChars.length;i++){ byteNumbers[i] = byteChars.charCodeAt(i); }
+          var blob = new Blob([new Uint8Array(byteNumbers)], { type: mime });
+          var blobUrl = URL.createObjectURL(blob);
+          window.open(blobUrl, '_blank');
+        } catch(e){ window.open(url, '_blank'); }
+      })
+      .catch(function(){ window.open(url, '_blank'); });
+  }
+  document.addEventListener('click', function(e){
+    var a = e.target.closest ? e.target.closest('.gp-attach-link') : null;
+    if (!a) return;
+    e.preventDefault();
+    openAttachmentBlob_(a.getAttribute('data-drive-link'));
+  });
+
   /* ── i18n: English / Arabic ──────────────────────────────────────
      Rev (Issam, voice, 2026-12-25): "this is by English and Arabic" —
      same STR/t()/dir-switch pattern already used in security-hub.html. */
@@ -391,7 +437,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     }
     var giPhotos = String(rec['Gate In Photos']||'').split('|').map(function(s){return s.trim();}).filter(Boolean);
     if (giPhotos.length){
-      rows.push([t('histPhotos'), giPhotos.map(function(url,i){ return '<a href="'+vEsc(url)+'" target="_blank" rel="noopener">'+vEsc(t('histPhotoLink'))+' '+(i+1)+'</a>'; }).join(' · ')]);
+      rows.push([t('histPhotos'), giPhotos.map(function(url,i){ return attachLinkHtml_(url, t('histPhotoLink')+' '+(i+1)); }).join(' · ')]);
     }
     if (rec['Weight In (kg)']){
       rows.push([t('histWeightIn'), vEsc(rec['Weight In (kg)']) + ' kg (' + vEsc(rec['Weighed In By']||'') + ')']);
@@ -438,7 +484,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     }
     var goPhotos = String(rec['Gate Out Photos']||'').split('|').map(function(s){return s.trim();}).filter(Boolean);
     if (goPhotos.length){
-      rows.push([t('histPhotos') + ' (' + vEsc(t('histGateOut')) + ')', goPhotos.map(function(url,i){ return '<a href="'+vEsc(url)+'" target="_blank" rel="noopener">'+vEsc(t('histPhotoLink'))+' '+(i+1)+'</a>'; }).join(' · ')]);
+      rows.push([t('histPhotos') + ' (' + vEsc(t('histGateOut')) + ')', goPhotos.map(function(url,i){ return attachLinkHtml_(url, t('histPhotoLink')+' '+(i+1)); }).join(' · ')]);
     }
     if (!rows.length) return null;
     var box = document.createElement('div');
@@ -528,7 +574,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
          compare it against the paper the driver hands him at the
          gate, rather than trusting the PO number alone. */
       + (rec['Delivery Note Attachment']
-        ? '<div class="gp-detail-row" style="border-bottom:none"><b>' + vEsc(t('dnAttachLabel')) + '</b><span><a href="'+vEsc(rec['Delivery Note Attachment'])+'" target="_blank" rel="noopener">' + vEsc(t('dnAttachLink')) + '</a></span></div>'
+        ? '<div class="gp-detail-row" style="border-bottom:none"><b>' + vEsc(t('dnAttachLabel')) + '</b><span>' + attachLinkHtml_(rec['Delivery Note Attachment'], t('dnAttachLink')) + '</span></div>'
         : '')
       + '</div>';
   }
