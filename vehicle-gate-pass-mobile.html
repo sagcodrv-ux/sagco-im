@@ -225,7 +225,8 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     weighOutLabel:{ en:'Weigh Out', ar:'وزن الخروج' },
     weightLabel:  { en:'Weight (kg)', ar:'الوزن (كجم)' },
     weighedByLabel:{ en:'Weighed By', ar:'تم الوزن بواسطة' },
-    photoSlipLabel:{ en:'Photo of Slip / Screen', ar:'صورة إيصال الوزن / الشاشة' },
+    photoSlipLabel:{ en:'Photo(s) of Slip / Screen', ar:'صور إيصال الوزن / الشاشة' },
+    photoSlipHint:{ en:'(at least 1 required, up to 5 — the weighbridge slip or screen reading)', ar:'(صورة واحدة على الأقل، وحتى 5 — إيصال الميزان أو قراءة الشاشة)' },
     saveWeighBtn: { en:'Save ', ar:'حفظ ' },
     weightReq:    { en:'Weight and Weighed By are required.', ar:'الوزن واسم من قام بالوزن مطلوبان.' },
     weighPhotoReq:{ en:'A photo of the weighbridge slip/screen is required, as proof of the reading.', ar:'صورة إيصال/شاشة الميزان مطلوبة كدليل على القراءة.' },
@@ -445,15 +446,21 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     /* Rev (Issam, voice, 2026-12-26): the weigh-in/weigh-out slip
        photos were being saved (as part of the weight save) but never
        shown anywhere — the guard, and the office, had no way to open
-       them. Same link style as the Gate-In/Gate-Out photo lists. */
-    if (rec['Weigh In Photo']){
-      rows.push([t('histWeighInPhoto'), '<a href="'+vEsc(rec['Weigh In Photo'])+'" target="_blank" rel="noopener">'+vEsc(t('histPhotoLink'))+'</a>']);
+       them. Same link style as the Gate-In/Gate-Out photo lists.
+       Rev (Issam, voice, 2026-12-27): Weigh-In/Weigh-Out now accept
+       several photos (same picker as Gate-In/Gate-Out), pipe-joined
+       into the same field — split and list them the same way giPhotos/
+       goPhotos do, instead of treating the field as one single link. */
+    var wInPhotos = String(rec['Weigh In Photo']||'').split('|').map(function(s){return s.trim();}).filter(Boolean);
+    if (wInPhotos.length){
+      rows.push([t('histWeighInPhoto'), wInPhotos.map(function(url,i){ return attachLinkHtml_(url, t('histPhotoLink')+' '+(i+1)); }).join(' · ')]);
     }
     if (rec['Weight Out (kg)']){
       rows.push([t('histWeightOut'), vEsc(rec['Weight Out (kg)']) + ' kg (' + vEsc(rec['Weighed Out By']||'') + ')']);
     }
-    if (rec['Weigh Out Photo']){
-      rows.push([t('histWeighOutPhoto'), '<a href="'+vEsc(rec['Weigh Out Photo'])+'" target="_blank" rel="noopener">'+vEsc(t('histPhotoLink'))+'</a>']);
+    var wOutPhotos = String(rec['Weigh Out Photo']||'').split('|').map(function(s){return s.trim();}).filter(Boolean);
+    if (wOutPhotos.length){
+      rows.push([t('histWeighOutPhoto'), wOutPhotos.map(function(url,i){ return attachLinkHtml_(url, t('histPhotoLink')+' '+(i+1)); }).join(' · ')]);
     }
     if (rec['Net Weight (kg)']){
       rows.push([t('histNet'), vEsc(rec['Net Weight (kg)']) + ' kg']);
@@ -641,6 +648,29 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
     chain.then(function(){ done(links); });
   }
 
+  /* Rev (Issam, voice, 2026-12-27) — THE actual bug behind "Weigh In has
+     no details at all, the photo isn't captured": this used to call
+     readFileAsDataUrl() and write the raw base64 photo straight into the
+     'Weigh In Photo' / 'Weigh Out Photo' cell. A real phone photo's
+     base64 text is easily several hundred thousand characters; a Google
+     Sheets cell hard-caps at 50,000. Gate-In/Gate-Out photos and the
+     guard's signature never hit this, because they already upload to
+     Drive first and store only a short link (see uploadStagedPhotos_ and
+     uploadSignaturePng_ just above) — the weigh-photo save path was the
+     one place still writing the full image inline. Because the whole
+     row is written in a single setValues() call, the oversized cell
+     made that ENTIRE update throw — weight, weighed-by, timestamp and
+     stage all failed together, not just the photo. Fixed by reusing
+     uploadStagedPhotos_ (same Drive-upload path as Gate-In/Gate-Out)
+     below, which also gives Weigh-In/Weigh-Out the same multi-photo
+     picker Issam then asked for, storing the links pipe-joined into
+     'Weigh In Photo' / 'Weigh Out Photo' the same way 'Gate In Photos' /
+     'Gate Out Photos' already work; the office page's report viewer
+     already splits either field on '|' and resolves each link
+     (fetchAttachmentDataUrl_), so no change was needed there beyond
+     treating these two fields as lists too (see buildDetailsReportHtml_
+     and openDetails). */
+
   function renderGateInAction(container, rec){
     var id = rec[ID_FIELD];
     var stagedPhotos = [];
@@ -710,6 +740,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
   function renderWeighAction(container, rec, stage){
     var id = rec[ID_FIELD];
     var label = stage === 'in' ? t('weighInLabel') : t('weighOutLabel');
+    var stagedWeighPhotos = [];
     /* Rev (Issam, voice, 2026-12-26): at Weigh-In, the weighbridge
        operator sees what the driver/order declared and must tick that
        he actually checked the delivery note/slip against it, before
@@ -729,22 +760,25 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
       + slipConfirmHtml
       + '<div class="gp-field"><label>' + vEsc(t('weightLabel')) + '</label><input type="number" step="any" id="gpm-w-weight"></div>'
       + '<div class="gp-field"><label>' + vEsc(t('weighedByLabel')) + '</label><input type="text" id="gpm-w-by" value="'+vEsc(currentUserName())+'"></div>'
-      + '<div class="gp-field"><label>' + vEsc(t('photoSlipLabel')) + '</label><input type="file" id="gpm-w-photo" accept="image/*" capture="environment"></div>'
+      + photoPickerHtml_('gpm-w-photo', t('photoSlipLabel'), t('photoSlipHint'))
       + '<button class="gp-btn gp-btn-add" id="gpm-w-save">' + vEsc(t('saveWeighBtn')) + vEsc(label) + '</button>';
     container.appendChild(box);
+    wirePhotoPicker_(box, 'gpm-w-photo', stagedWeighPhotos, 5);
     box.querySelector('#gpm-w-save').onclick = function(){
       var weight = box.querySelector('#gpm-w-weight').value;
       var by = box.querySelector('#gpm-w-by').value.trim();
       if (!weight || !by){ alert(t('weightReq')); return; }
       if (stage === 'in' && !box.querySelector('#gpm-w-slip').checked){ alert(t('slipConfirmReq')); return; }
-      var file = box.querySelector('#gpm-w-photo').files[0];
-      /* Rev (Issam, voice, 2026-12-26): a photo of the weighbridge
-         slip/screen is now required at both Weigh-In and Weigh-Out —
-         it's the proof behind the number, same reasoning as the
-         Gate-Out photos. */
-      if (!file){ alert(t('weighPhotoReq')); return; }
+      /* Rev (Issam, voice, 2026-12-27): was a single required photo
+         (one <input type="file">); Issam asked for the same multi-photo
+         picker the Gate-In/Gate-Out steps already use (camera or
+         gallery, up to 5, with removable chips), so the weighbridge
+         slip/screen can be documented with more than one shot when
+         needed — e.g. both the printed slip and the digital readout. */
+      if (!stagedWeighPhotos.length){ alert(t('weighPhotoReq')); return; }
       var saveBtn = box.querySelector('#gpm-w-save'); saveBtn.disabled = true; saveBtn.textContent = t('savingDots');
-      readFileAsDataUrl(file, function(dataUrl){
+      uploadStagedPhotos_(id, stagedWeighPhotos, function(photoLinks){
+        var photoLink = photoLinks.join(' | ');
         var values = {};
         function onBad(msg){ alert(msg ? (t('saveFailedP') + msg) : t('connFail')); saveBtn.disabled=false; saveBtn.textContent=t('saveWeighBtn')+label; }
         function onRechecking(){ saveBtn.textContent = t('maybeSavedMsg'); }
@@ -752,7 +786,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
           values['Weight In (kg)'] = weight;
           values['Weighed In By'] = by;
           values['Weighed In At'] = nowIso();
-          if (dataUrl) values['Weigh In Photo'] = dataUrl;
+          if (photoLink) values['Weigh In Photo'] = photoLink;
           values['Stage'] = 'Weighed In';
           verifiedUpdate(id, values, function(rec2){ return String(rec2['Stage']||'') === 'Weighed In'; }, function(){
             box.innerHTML = '<div class="gp-verify-result" style="background:rgba(79,203,158,.15);color:#c9f5e4">' + vEsc(t('weighInDone')) + weight + vEsc(t('kgSuffix')) + '</div>';
@@ -767,7 +801,7 @@ h1.gp-h1{font-size:17px;margin:4px 0 2px;color:var(--gp-gold-lt);display:flex;al
           values['Weight Out (kg)'] = weightOut;
           values['Weighed Out By'] = by;
           values['Weighed Out At'] = nowIso();
-          if (dataUrl) values['Weigh Out Photo'] = dataUrl;
+          if (photoLink) values['Weigh Out Photo'] = photoLink;
           values['Net Weight (kg)'] = net.toFixed(2);
           values['Weight Tolerance %'] = (TOLERANCE_PCT*100);
           values['Weight Check Result'] = abnormal ? 'Abnormal' : 'OK';
