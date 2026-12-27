@@ -282,15 +282,21 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
      (1) a photo now opens in an in-page lightbox on tap (gpOpenLightbox_,
      wired below in buildDetailsReportHtml_'s own embedded script) instead
      of just sitting small with no way to enlarge it; (2) a non-image
-     attachment (the delivery note PDF) used to be a plain <a href="data:...">
-     link — most browsers silently block a top-level navigation straight to
-     a data: URL, which is exactly why it looked "dead". It's now opened the
-     same way openAttachmentBlob_ already does elsewhere: decoded to a real
-     Blob and opened via a blob: URL (gpOpenDataUrl_, also wired below). */
+     attachment (the delivery note PDF) first tried window.open() on a
+     blob: URL — same trick as openAttachmentBlob_ elsewhere — but that
+     opens a brand-new tab *from inside* this report window, which is
+     itself a popup (window.open('','_blank') in GP.openDetails below);
+     Chrome's popup blocker is markedly stricter about a popup opening a
+     further popup and silently killed it ("the web page is blocked",
+     no address-bar icon to allow it). Fixed by never asking for a new
+     tab at all: the PDF now renders inline, in the same lightbox the
+     photos use (an <iframe>, Chrome's built-in PDF viewer handles the
+     data: URL fine as embedded content — it's only a *top-level*
+     navigation to a data: URL that gets blocked). */
   function imgOrLink_(dataUrlOrLink, label){
     if (!dataUrlOrLink) return '';
-    if (isImageDataUrl_(dataUrlOrLink)) return '<img class="photo" src="'+dataUrlOrLink+'" alt="'+vEsc(label)+'" onclick="gpOpenLightbox_(this.src)">';
-    return '<a href="#" class="gp-doc-link" data-url="'+vEsc(dataUrlOrLink)+'" onclick="gpOpenDataUrl_(this.getAttribute(\'data-url\'));return false;">📄 '+vEsc(label)+'</a>';
+    if (isImageDataUrl_(dataUrlOrLink)) return '<img class="photo" src="'+dataUrlOrLink+'" alt="'+vEsc(label)+'" onclick="gpOpenLightbox_(\'img\',this.src)">';
+    return '<a href="#" class="gp-doc-link" data-url="'+vEsc(dataUrlOrLink)+'" onclick="gpOpenLightbox_(\'doc\',this.getAttribute(\'data-url\'));return false;">📄 '+vEsc(label)+'</a>';
   }
   function buildDetailsReportHtml_(rec, id, giImgs, goImgs, dnImg, wInImg, wOutImg){
     var dir = String(rec['Direction']||'');
@@ -390,31 +396,37 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
       + '.gp-doc-link{display:inline-block;font-size:12.5px;padding:8px 12px;border:1px solid #ccc;border-radius:6px;background:#f7f7f7;text-decoration:none;color:#111}'
       + '.actions{margin-top:22px;text-align:center}'
       + '.actions button{font-size:13px;font-weight:700;padding:10px 20px;border-radius:7px;border:1px solid #ccc;background:#f4f4f4;cursor:pointer}'
-      + '#gp-lightbox{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:999;align-items:center;justify-content:center;cursor:zoom-out}'
+      + '#gp-lightbox{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:999;align-items:center;justify-content:center}'
       + '#gp-lightbox.show{display:flex}'
-      + '#gp-lightbox img{max-width:92vw;max-height:92vh;border-radius:6px;box-shadow:0 4px 24px rgba(0,0,0,.5)}'
+      + '#gp-lightbox img{max-width:92vw;max-height:92vh;border-radius:6px;box-shadow:0 4px 24px rgba(0,0,0,.5);cursor:zoom-out}'
+      + '#gp-lightbox iframe{width:92vw;height:92vh;border:none;border-radius:6px;background:#fff;box-shadow:0 4px 24px rgba(0,0,0,.5)}'
+      + '#gp-lightbox-close{position:fixed;top:16px;right:20px;font-size:28px;line-height:1;color:#fff;cursor:pointer;z-index:1000;font-weight:700}'
       + '@media print{.actions{display:none}#gp-lightbox{display:none!important}}'
       + '</style></head><body>'
       + '<h2>SAUDI ARABIAN GLASS CO. (SAGCO)</h2>'
       + '<div class="sub">Vehicle Gate Pass — Details / Report — ' + vEsc(id) + '</div>'
       + sections
       + '<div class="actions"><button onclick="window.print()">🖨️ Print</button></div>'
-      + '<div id="gp-lightbox" onclick="this.classList.remove(\'show\')"></div>'
+      + '<div id="gp-lightbox"><span id="gp-lightbox-close" onclick="gpCloseLightbox_()">✕</span></div>'
       + '<script>'
-      + 'function gpOpenLightbox_(src){'
-      +   'var lb=document.getElementById("gp-lightbox");lb.innerHTML="";'
-      +   'var img=document.createElement("img");img.src=src;lb.appendChild(img);lb.classList.add("show");'
+      /* Rev (Issam, voice, 2026-12-27): no window.open() anywhere here —
+         this report is itself a popup window, and Chrome blocks a popup
+         opening a further popup far more readily than it blocks a plain
+         tab doing the same thing ("the web page is blocked", no address-
+         bar icon to allow it, exactly what Issam saw). A photo enlarges
+         as an <img> inline; the delivery-note PDF renders the same way
+         as an <iframe> — Chrome's built-in PDF viewer handles a data:
+         URL fine as embedded content, it is only a *top-level*
+         navigation to a data: URL that gets silently refused. */
+      + 'function gpOpenLightbox_(kind,src){'
+      +   'var lb=document.getElementById("gp-lightbox");'
+      +   'var closeBtn=document.getElementById("gp-lightbox-close");'
+      +   'lb.querySelectorAll("img,iframe").forEach(function(n){n.remove();});'
+      +   'var el=document.createElement(kind==="doc"?"iframe":"img");'
+      +   'if (kind==="doc"){ el.src=src; } else { el.src=src; el.onclick=function(ev){ ev.stopPropagation(); gpCloseLightbox_(); }; }'
+      +   'lb.appendChild(el);lb.classList.add("show");'
       + '}'
-      + 'function gpOpenDataUrl_(dataUrl){'
-      +   'try{'
-      +     'var comma=dataUrl.indexOf(",");var meta=dataUrl.slice(0,comma),b64=dataUrl.slice(comma+1);'
-      +     'var mimeMatch=/data:(.*?);base64/.exec(meta);var mime=mimeMatch?mimeMatch[1]:"application/octet-stream";'
-      +     'var byteChars=atob(b64);var byteNumbers=new Array(byteChars.length);'
-      +     'for(var i=0;i<byteChars.length;i++){byteNumbers[i]=byteChars.charCodeAt(i);}'
-      +     'var blob=new Blob([new Uint8Array(byteNumbers)],{type:mime});'
-      +     'var blobUrl=URL.createObjectURL(blob);window.open(blobUrl,"_blank");'
-      +   '}catch(e){window.open(dataUrl,"_blank");}'
-      + '}'
+      + 'function gpCloseLightbox_(){ document.getElementById("gp-lightbox").classList.remove("show"); }'
       + '</script>'
       + '</body></html>';
   }
