@@ -544,20 +544,44 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     return !isNaN(t) && Date.now() > t && String(rec['Stage']||'') !== 'Closed';
   }
 
+  /* Rev (Issam, voice, 2026-12-27): a plain fetch() has no time limit of
+     its own — if the Apps Script web app is slow to wake up, or
+     something between the browser and Google quietly drops the
+     response, the request just sits there forever with no error, which
+     is exactly what looked like "the whole page is stuck on Loading".
+     This wraps any fetch with a hard timeout (default 20s) using
+     AbortController, so a hang turns into a real, visible error instead
+     of a silent spinner. */
+  function fetchWithTimeout_(url, opts, timeoutMs){
+    var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timedOut = false;
+    var id = controller ? setTimeout(function(){ timedOut = true; controller.abort(); }, timeoutMs || 20000) : null;
+    var fetchOpts = controller ? Object.assign({}, opts||{}, { signal: controller.signal }) : (opts||{});
+    return fetch(url, fetchOpts).then(function(r){ if (id) clearTimeout(id); return r; })
+      .catch(function(err){
+        if (id) clearTimeout(id);
+        if (timedOut) { var e = new Error('Request timed out'); e.isTimeout = true; throw e; }
+        throw err;
+      });
+  }
+
   function loadAll(cb){
     document.getElementById('gp-tbody').innerHTML = '<tr><td colspan="9" class="gp-empty">⏳ Loading…</td></tr>';
-    fetch(SHEETS_URL + '?tab=' + TAB_KEY + '&action=read').then(function(r){ return r.json(); }).then(function(data){
+    fetchWithTimeout_(SHEETS_URL + '?tab=' + TAB_KEY + '&action=read').then(function(r){ return r.json(); }).then(function(data){
       _headers = (data && data.headers) || [];
       _rows = (data && data.rows) || [];
       render();
       if (cb) cb();
-    }).catch(function(){
-      document.getElementById('gp-tbody').innerHTML = '<tr><td colspan="9" class="gp-empty">Connection unavailable — could not reach Google Sheets. (If this is the first time this page has run, the \'Vehicle Gate Pass\' sheet tab may not exist yet — see the deployment note below the page.)</td></tr>';
+    }).catch(function(err){
+      var msg = (err && err.isTimeout)
+        ? 'Timed out waiting for Google Sheets (20s) — the Apps Script may be slow to wake up. Try refreshing; if it keeps timing out, check the Apps Script deployment.'
+        : 'Connection unavailable — could not reach Google Sheets. (If this is the first time this page has run, the \'Vehicle Gate Pass\' sheet tab may not exist yet — see the deployment note below the page.)';
+      document.getElementById('gp-tbody').innerHTML = '<tr><td colspan="9" class="gp-empty">' + msg + '</td></tr>';
     });
   }
 
   function loadOrders(cb){
-    fetch(SHEETS_URL + '?tab=' + ORDERS_TAB_KEY + '&action=read').then(function(r){ return r.json(); }).then(function(data){
+    fetchWithTimeout_(SHEETS_URL + '?tab=' + ORDERS_TAB_KEY + '&action=read').then(function(r){ return r.json(); }).then(function(data){
       _orderHeaders = (data && data.headers) || [];
       _orderRows = (data && data.rows) || [];
       if (cb) cb(null);
