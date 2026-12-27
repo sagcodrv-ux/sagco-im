@@ -131,6 +131,7 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
            did about the problem the guard found, before the pass can
            close. -->
       <button class="gp-btn" id="gp-tb-resolve" disabled onclick="GP.openResolve(GP.getSelected())">🛠️ Resolve &amp; Close</button>
+      <button class="gp-btn" id="gp-tb-details" disabled onclick="GP.openDetails(GP.getSelected())">📋 Details / Report</button>
       <button class="gp-btn" id="gp-tb-qr" disabled onclick="GP.showQr(GP.getSelected())">🔳 QR / Print Pass</button>
       <button class="gp-btn" id="gp-tb-driverlink" disabled onclick="GP.sendDriverLink(GP.getSelected())">📲 Send Driver Link</button>
       <button class="gp-btn" id="gp-tb-orders" onclick="GP.openOrders()">📦 Delivery Orders</button>
@@ -256,6 +257,137 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     e.preventDefault();
     openAttachmentBlob_(a.getAttribute('data-drive-link'));
   });
+  // Same fetch, but resolved as a data URL for embedding directly into
+  // the printable Details report below (an <img src> needs the actual
+  // bytes, not a link the office person would have to click through).
+  // A weigh-slip photo is already a data: URL (not Drive), so it comes
+  // back unchanged.
+  function fetchAttachmentDataUrl_(url){
+    var fileId = driveFileIdFromLink_(url);
+    if (!fileId) return Promise.resolve(url);
+    return fetch(SHEETS_URL + '?action=getAttachmentBytes&fileId=' + encodeURIComponent(fileId))
+      .then(function(r){ return r.json(); })
+      .then(function(res){ return (res && res.ok && res.dataUrl) ? res.dataUrl : url; })
+      .catch(function(){ return url; });
+  }
+  function isImageDataUrl_(u){ return /^data:image\//.test(String(u||'')); }
+
+  // Builds the full printable "Details / Report" page for one pass —
+  // see GP.openDetails above. imgOrLink_ renders a resolved attachment
+  // as an actual <img> when it's a photo, or a plain link when it's a
+  // non-image (e.g. a PDF delivery note) that can't be inlined.
+  function fmtDt_(v){ if (!v) return ''; var d = new Date(v); return isNaN(d.getTime()) ? vEsc(v) : d.toLocaleString(); }
+  function reportRow_(label, value){ return value ? ('<div class="row"><b>'+vEsc(label)+'</b><span>'+value+'</span></div>') : ''; }
+  function imgOrLink_(dataUrlOrLink, label){
+    if (!dataUrlOrLink) return '';
+    if (isImageDataUrl_(dataUrlOrLink)) return '<img class="photo" src="'+dataUrlOrLink+'" alt="'+vEsc(label)+'">';
+    return '<a href="'+vEsc(dataUrlOrLink)+'" target="_blank" rel="noopener">'+vEsc(label)+'</a>';
+  }
+  function buildDetailsReportHtml_(rec, id, giImgs, goImgs, dnImg, wInImg, wOutImg){
+    var dir = String(rec['Direction']||'');
+    var stage = String(rec['Stage']||'');
+    var sections = '';
+
+    sections += '<div class="sec-hd">Pass Details</div>'
+      + reportRow_('Direction', vEsc(dir))
+      + reportRow_('Movement Type', vEsc(rec['Movement Type']))
+      + reportRow_('Load Type', vEsc(rec['Load Type']))
+      + reportRow_('Material', vEsc(rec['Material Description']))
+      + reportRow_('Quantity', vEsc(rec['Quantity']) + ' ' + vEsc(rec['Unit']))
+      + reportRow_('Delivery Note / PO Number', vEsc(rec['Delivery Note / PO Number']))
+      + reportRow_('Plate', vEsc(rec['Truck Plate Number']))
+      + reportRow_('Driver', vEsc(rec['Driver Name']))
+      + reportRow_('Driver ID', vEsc(rec['Driver ID Number']))
+      + reportRow_('Transport Company', vEsc(rec['Transport Company']))
+      + reportRow_('Current Stage', vEsc(stage));
+
+    if (rec['Approval Required'] || rec['Approval Status']){
+      sections += '<div class="sec-hd">Approval</div>'
+        + reportRow_('Approval Required', vEsc(rec['Approval Required']))
+        + reportRow_('Approval Status', vEsc(rec['Approval Status']))
+        + reportRow_('Approved/Rejected By', vEsc(rec['Approved By']))
+        + reportRow_('Approved At', fmtDt_(rec['Approved At']))
+        + reportRow_('Rejection Reason', vEsc(rec['Rejection Reason']));
+    }
+
+    if (dnImg){
+      sections += '<div class="sec-hd">Delivery Note (Store Copy)</div>'
+        + '<div class="photos">' + imgOrLink_(dnImg, 'Delivery Note') + '</div>';
+    }
+
+    if (rec['Gate In At'] || giImgs.length){
+      sections += '<div class="sec-hd">Gate In</div>'
+        + reportRow_('Guard', vEsc(rec['Gate In Guard']))
+        + reportRow_('At', fmtDt_(rec['Gate In At']))
+        + reportRow_('Check Result', vEsc(rec['Gate In Check Result']))
+        + reportRow_('Reject Reason', vEsc(rec['Gate In Reject Reason']))
+        + (giImgs.length ? '<div class="photos">' + giImgs.map(function(u,i){ return imgOrLink_(u, 'Gate-In Photo '+(i+1)); }).join('') + '</div>' : '');
+    }
+
+    if (rec['Weight In (kg)'] || wInImg){
+      sections += '<div class="sec-hd">Weigh In</div>'
+        + reportRow_('Weight', rec['Weight In (kg)'] ? (vEsc(rec['Weight In (kg)']) + ' kg') : '')
+        + reportRow_('Weighed In By', vEsc(rec['Weighed In By']))
+        + reportRow_('At', fmtDt_(rec['Weighed In At']))
+        + (wInImg ? '<div class="photos">' + imgOrLink_(wInImg, 'Weigh-In Slip') + '</div>' : '');
+    }
+
+    if (rec['Weight Out (kg)'] || wOutImg){
+      sections += '<div class="sec-hd">Weigh Out</div>'
+        + reportRow_('Weight', rec['Weight Out (kg)'] ? (vEsc(rec['Weight Out (kg)']) + ' kg') : '')
+        + reportRow_('Weighed Out By', vEsc(rec['Weighed Out By']))
+        + reportRow_('At', fmtDt_(rec['Weighed Out At']))
+        + reportRow_('Net Weight', rec['Net Weight (kg)'] ? (vEsc(rec['Net Weight (kg)']) + ' kg') : '')
+        + reportRow_('Weight Check Result', vEsc(rec['Weight Check Result']))
+        + (wOutImg ? '<div class="photos">' + imgOrLink_(wOutImg, 'Weigh-Out Slip') + '</div>' : '');
+      if (rec['Weight Override By']){
+        sections += reportRow_('Weight Override By', vEsc(rec['Weight Override By']))
+          + reportRow_('Weight Override Reason', vEsc(rec['Weight Override Reason']));
+      }
+    }
+
+    if (rec['Quantity Check Result'] || rec['Quantity Override By']){
+      sections += '<div class="sec-hd">Quantity Check</div>'
+        + reportRow_('Observed Quantity', rec['Observed Quantity'] ? (vEsc(rec['Observed Quantity']) + ' ' + vEsc(rec['Unit'])) : '')
+        + reportRow_('Quantity Check Result', vEsc(rec['Quantity Check Result']))
+        + reportRow_('Quantity Override By', vEsc(rec['Quantity Override By']))
+        + reportRow_('Quantity Override Reason', vEsc(rec['Quantity Override Reason']));
+    }
+
+    if (rec['Gate Out At'] || goImgs.length || rec['Gate Out Check Remarks']){
+      sections += '<div class="sec-hd">Gate Out</div>'
+        + reportRow_('Guard', vEsc(rec['Gate Out Guard']))
+        + reportRow_('At', fmtDt_(rec['Gate Out At']))
+        + reportRow_('Cargo Matches Paperwork', vEsc(rec['Cargo Matches Paperwork']))
+        + reportRow_('Seals Intact', vEsc(rec['Seals Intact']))
+        + reportRow_('No Unauthorized Items', vEsc(rec['No Unauthorized Items']))
+        + reportRow_('Check Remarks', vEsc(rec['Gate Out Check Remarks']))
+        + reportRow_('Check Resolution By', vEsc(rec['Check Resolution By']))
+        + reportRow_('Check Resolution Notes', vEsc(rec['Check Resolution Notes']))
+        + (goImgs.length ? '<div class="photos">' + goImgs.map(function(u,i){ return imgOrLink_(u, 'Gate-Out Photo '+(i+1)); }).join('') + '</div>' : '');
+    }
+
+    return '<!DOCTYPE html><html><head><title>Gate Pass Report — ' + vEsc(id) + '</title><meta charset="UTF-8">'
+      + '<style>'
+      + 'body{font-family:Arial,sans-serif;color:#111;padding:30px;max-width:720px;margin:0 auto;background:#fff}'
+      + 'h2{margin:0 0 2px;font-size:17px}.sub{color:#777;font-size:12px;margin-bottom:18px}'
+      + '.sec-hd{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:#555;'
+      + 'border-top:1px solid #ddd;margin:18px 0 8px;padding-top:12px}'
+      + '.sec-hd:first-of-type{border-top:none;margin-top:0;padding-top:0}'
+      + '.row{font-size:12.5px;display:flex;gap:10px;padding:3px 0;border-bottom:1px solid #f0f0f0}'
+      + '.row b{flex:0 0 190px;color:#333}.row span{flex:1}'
+      + '.photos{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 4px}'
+      + '.photos img.photo{max-width:220px;max-height:220px;border:1px solid #ddd;border-radius:4px;object-fit:contain}'
+      + '.actions{margin-top:22px;text-align:center}'
+      + '.actions button{font-size:13px;font-weight:700;padding:10px 20px;border-radius:7px;border:1px solid #ccc;background:#f4f4f4;cursor:pointer}'
+      + '@media print{.actions{display:none}}'
+      + '</style></head><body>'
+      + '<h2>SAUDI ARABIAN GLASS CO. (SAGCO)</h2>'
+      + '<div class="sub">Vehicle Gate Pass — Details / Report — ' + vEsc(id) + '</div>'
+      + sections
+      + '<div class="actions"><button onclick="window.print()">🖨️ Print</button></div>'
+      + '</body></html>';
+  }
   function fmtDt(v){
     if (!v) return '—';
     var d = new Date(v);
@@ -549,6 +681,12 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
     document.getElementById('gp-tb-override').disabled = !rec || (stage !== 'Hold - Abnormal Weight' && stage !== 'Hold - Quantity Mismatch');
     document.getElementById('gp-tb-resolve').disabled = !rec || stage !== 'Hold - Check Failed';
     document.getElementById('gp-tb-remove').disabled = !rec;
+    // Rev (Issam, voice, 2026-12-27) — "I cannot edit, I cannot even
+    // see if there is any photo": Edit is deliberately locked once a
+    // pass has moved past the office stage (see gp-tb-edit above), and
+    // the office page had no read-only way to see what the guard
+    // recorded. Details/Report is available for any pass at any stage.
+    document.getElementById('gp-tb-details').disabled = !rec;
     /* Rev (Issam, voice, 2026-12-26): QR / Print Pass is office-only
        for an OUTGOING pass now (any stage) — it just displays/reprints
        the QR for the company's own already-approved dispatch, so it
@@ -991,6 +1129,46 @@ table.gp-tbl{width:100%;border-collapse:collapse;font-size:11px}
           w.document.close();
           setTimeout(function(){ try{ w.focus(); w.print(); }catch(e){} }, 350);
         };
+      });
+    },
+
+    /* Rev (Issam, voice, 2026-12-27) — "I cannot edit, I cannot even
+       see if there is any photo": once a pass is past Created, Edit
+       locks (by design — the guard is the one adding gate-in/weigh/
+       gate-out data from here on) and the office page had no way to
+       just LOOK at what's been recorded. This opens a read-only,
+       white-background, printable report in a new tab — every stage,
+       every weight, and every photo/attachment embedded as an actual
+       image (not just a link), the same "slip report" layout as the
+       existing QR/Print Pass button, so it prints cleanly. */
+    openDetails: function(id){
+      var rec = recOf(id);
+      if (!rec) return;
+      var giPhotos = String(rec['Gate In Photos']||'').split('|').map(function(s){return s.trim();}).filter(Boolean);
+      var goPhotos = String(rec['Gate Out Photos']||'').split('|').map(function(s){return s.trim();}).filter(Boolean);
+      var dn = rec['Delivery Note Attachment'] || '';
+      var wIn = rec['Weigh In Photo'] || '';
+      var wOut = rec['Weigh Out Photo'] || '';
+      var allUrls = giPhotos.concat(goPhotos, dn ? [dn] : [], wIn ? [wIn] : [], wOut ? [wOut] : []);
+      var w = window.open('', '_blank');
+      if (!w){ alert('Could not open the report window — check your browser\'s pop-up blocker.'); return; }
+      w.document.write('<!DOCTYPE html><html><head><title>Loading…</title><meta charset="UTF-8"></head>'
+        + '<body style="font-family:Arial,sans-serif;padding:30px;color:#111">Loading report…</body></html>');
+      w.document.close();
+      Promise.all(allUrls.map(fetchAttachmentDataUrl_)).then(function(resolved){
+        var map = {};
+        allUrls.forEach(function(u,i){ map[u] = resolved[i]; });
+        var html = buildDetailsReportHtml_(
+          rec, id,
+          giPhotos.map(function(u){ return map[u]; }),
+          goPhotos.map(function(u){ return map[u]; }),
+          dn ? map[dn] : '', wIn ? map[wIn] : '', wOut ? map[wOut] : ''
+        );
+        w.document.open(); w.document.write(html); w.document.close();
+      }).catch(function(){
+        w.document.open();
+        w.document.write(buildDetailsReportHtml_(rec, id, [], [], '', '', ''));
+        w.document.close();
       });
     },
 
