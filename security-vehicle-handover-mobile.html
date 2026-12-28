@@ -126,6 +126,12 @@
   var _reg = { headers: [], rows: [] };
   var _me = '';
   var _photoLinks = {}; // odometer, fuel, fuelReceipt, front, back, left, right, abnormal
+  /* Rev (Issam, voice, 2026-12-28) — "make Save wait until every upload
+     finishes": tracks which photo kinds currently have an upload in
+     flight, so submitNew() can refuse to save (rather than silently
+     losing a photo) if the guard taps Save before an upload completes
+     — most likely on a weak signal. */
+  var _uploading = {};
   var _prevRecord = null;
   var root = document.getElementById('svhm-root');
 
@@ -217,6 +223,7 @@
     errFuelPaidByRequired: { en:'Please select who arranged the fuel.', ar:'يرجى تحديد جهة ترتيب الوقود.' },
     errFuelValueRequired: { en:'Please enter the fuel amount paid.', ar:'يرجى إدخال قيمة الوقود المدفوعة.' },
     errFuelReceiptRequired: { en:'Please attach the fuel receipt photo.', ar:'يرجى إرفاق صورة إيصال الوقود.' },
+    errUploadInProgress: { en:'A photo is still uploading. Please wait for it to finish before saving.', ar:'لا تزال إحدى الصور قيد الرفع. يرجى الانتظار حتى تنتهي قبل الحفظ.' },
     errFlagNote:  { en:'Please describe what\u2019s different.', ar:'يرجى وصف ما هو مختلف.' },
     errPhotosRequired: { en:'Please attach the missing photo(s) before saving', ar:'يرجى إرفاق الصورة/الصور الناقصة قبل الحفظ' },
     errOdoLower:  { en:'Odometer reading can\u2019t be lower than the last recorded reading ({last} km). Please check the number.', ar:'لا يمكن أن تكون قراءة العداد أقل من آخر قراءة مسجّلة ({last} كم). يرجى التحقق من الرقم.' },
@@ -425,6 +432,8 @@
     var statusEl = document.getElementById('svhm-photo-status-' + kind);
     var thumbEl = document.getElementById('svhm-photo-thumb-' + kind);
     if (statusEl) statusEl.textContent = t('uploading');
+    _photoLinks[kind] = '';
+    _uploading[kind] = true;
     resizeImageFile_(file, 1000).then(function(blob){
       var reader = new FileReader();
       reader.onload = function(){
@@ -436,6 +445,7 @@
           method: 'POST',
           body: JSON.stringify({ action: 'uploadFilePicker', docId: docId, fileName: docId + '.jpg', mimeType: 'image/jpeg', b64: base64, username: _me })
         }).then(function(r){ return r.json(); }).then(function(res){
+          _uploading[kind] = false;
           if (!res || res.ok === false){
             if (statusEl){ statusEl.textContent = t('uploadFailed'); statusEl.style.color = 'var(--svhm-red)'; }
             return;
@@ -445,11 +455,13 @@
           if (thumbEl && res.fileId) thumbEl.innerHTML = '<img src="https://drive.google.com/uc?export=view&id=' + res.fileId + '">';
           if (statusEl){ statusEl.textContent = t('photoAttached'); statusEl.style.color = 'var(--svhm-grn)'; }
         }).catch(function(){
+          _uploading[kind] = false;
           if (statusEl){ statusEl.textContent = t('netError'); statusEl.style.color = 'var(--svhm-red)'; }
         });
       };
       reader.readAsDataURL(blob);
     }).catch(function(){
+      _uploading[kind] = false;
       if (statusEl){ statusEl.textContent = t('netError'); statusEl.style.color = 'var(--svhm-red)'; }
     });
   }
@@ -486,6 +498,7 @@
   function renderNewForm(){
     var now = new Date();
     _photoLinks = {};
+    _uploading = {};
     _prevRecord = null;
     root.innerHTML = '<div class="svhm-wrap">' + headerHtml(t('newBtn'))
       + '<a class="svhm-back" onclick="SVHM.go(\'hub\')">' + t('backList') + '</a>'
@@ -720,6 +733,19 @@
   function submitNew(){
     var errEl = document.getElementById('svhm-f-err');
     errEl.style.display = 'none';
+
+    /* Rev (Issam, voice, 2026-12-28) — "make Save wait until every
+       upload finishes": checked first, before any other field, since a
+       field error here would be misleading — the guard may have already
+       filled everything in and just tapped Save a moment too soon. */
+    for (var upKind in _uploading){
+      if (_uploading[upKind]){
+        errEl.textContent = t('errUploadInProgress');
+        errEl.style.display = 'block';
+        return;
+      }
+    }
+
     var plate = document.getElementById('svhm-f-plate').value.trim();
     var cond = document.getElementById('svhm-f-cond').value;
     var flagged = document.querySelector('input[name="svhm-f-flag"]:checked').value === 'Yes';
@@ -750,7 +776,7 @@
     if (!fuelPaidBy){ errEl.textContent = t('errFuelPaidByRequired'); errEl.style.display = 'block'; return; }
     if (fuelPaidBy === 'Personal Funds'){
       var fuelPaidValue = document.getElementById('svhm-f-fuelpaidvalue').value;
-      if (fuelPaidValue === '' || fuelPaidValue === null){ errEl.textContent = t('errFuelValueRequired'); errEl.style.display = 'block'; return; }
+      if (fuelPaidValue === '' || fuelPaidValue === null || parseFloat(fuelPaidValue) <= 0){ errEl.textContent = t('errFuelValueRequired'); errEl.style.display = 'block'; return; }
       if (!_photoLinks.fuelReceipt){ errEl.textContent = t('errFuelReceiptRequired'); errEl.style.display = 'block'; return; }
     }
 
