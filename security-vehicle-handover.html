@@ -499,10 +499,33 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
     var tailFields = ["Vehicle Condition","Flagged Abnormal","Abnormal Notes","Damage / Fault Details","Remarks","Confirmed By"];
     var fullWidthFields = {"Abnormal Notes":1,"Damage / Fault Details":1, "Remarks":1};
 
+    /* Rev (Issam, voice, 2026-12-28) — "it should be based on the last
+       status on the vehicle ... not dependable on my own definition",
+       now applied on this page too. Add (!isEdit): type is always
+       auto-computed from the plate typed into this same form and the
+       select is disabled — see the plate listener below, which recomputes
+       it live as the plate changes. Edit (isEdit): type is locked to
+       whatever the record already has unless the signed-in user is
+       tagged HSEEM (isSafetyManager_()), same restriction already used
+       for correcting a saved odometer reading. */
+    var typeEditable = !!isEdit && isSafetyManager_();
+
     function fieldHtml(f){
       var v = (initialValues && initialValues[f] !== undefined) ? initialValues[f] : '';
       var vEscV = vEsc(v);
       var cls = 'svh-field' + (fullWidthFields[f] ? ' full' : '');
+      if (f === 'Transfer Type'){
+        var typeOpts = '<option value=""></option>' + TRANSFER_TYPES.map(function(o){
+          return '<option value="'+vEsc(o)+'"'+(o===v?' selected':'')+'>'+o+'</option>';
+        }).join('');
+        var typeNote = '';
+        if (!isEdit){
+          typeNote = '<div class="svh-field-note" style="grid-column:1/-1;font-size:11px;color:#6b7280;margin-top:-6px;">Set automatically from this vehicle\u2019s last record \u2014 enter the plate below to calculate it.</div>';
+        } else if (!typeEditable){
+          typeNote = '<div class="svh-field-note" style="grid-column:1/-1;font-size:11px;color:#9a3412;margin-top:-6px;">Locked \u2014 only Safety Management (HSEEM) can correct a saved record\u2019s transfer type.</div>';
+        }
+        return '<div class="'+cls+'"><label>'+f+(!typeEditable?' \u{1F512}':'')+'</label><select data-field="'+f+'" id="svh-modal-type"'+(!typeEditable?' disabled':'')+(!typeEditable?' title="'+(!isEdit?'Set automatically from the plate.':'Only Safety Management can correct this field.')+'"':'')+'>'+typeOpts+'</select></div>' + typeNote;
+      }
       if (SELECT_FIELDS[f]){
         var opts = '<option value=""></option>' + SELECT_FIELDS[f].map(function(o){
           return '<option value="'+vEsc(o)+'"'+(o===v?' selected':'')+'>'+o+'</option>';
@@ -542,7 +565,28 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
     document.getElementById('svh-modal-cancel').onclick = function(){ root.innerHTML=''; };
     document.getElementById('svh-modal-bg').onclick = function(e){ if (e.target.id==='svh-modal-bg') root.innerHTML=''; };
 
+    /* Rev (Issam, voice, 2026-12-28) — Add mode: recompute Transfer Type
+       live as the plate is typed/changed, same as the guard app does
+       when the plate field resolves. The select stays disabled the
+       whole time; this only updates which option is selected. */
+    if (!isEdit){
+      var plateInput = root.querySelector('[data-field="Vehicle Plate / No."]');
+      var typeSelEl = document.getElementById('svh-modal-type');
+      var recomputeType_ = function(){
+        if (!typeSelEl) return;
+        var plateVal = (plateInput && plateInput.value) || '';
+        typeSelEl.value = computeAutoType_(plateVal);
+      };
+      if (plateInput){ plateInput.addEventListener('input', recomputeType_); plateInput.addEventListener('blur', recomputeType_); }
+      recomputeType_();
+    }
+
     document.getElementById('svh-modal-save').onclick = function(){
+      /* Defense in depth: recompute once more right before reading the
+         form, in case the plate changed without the listener firing
+         (e.g. a programmatic value set), so the saved type always
+         matches the plate actually being saved. */
+      if (!isEdit) recomputeType_();
       var values = collectValues(root);
       if (!values['Vehicle Plate / No.']){
         alert('Vehicle Plate / No. is required.');
@@ -562,6 +606,13 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
         alert('Only Safety Management can correct a saved odometer reading.');
         return;
       }
+      /* Same defense in depth, for the Transfer Type lock: in Edit mode
+         for a non-HSEEM user the select is disabled, so this should
+         never actually differ — but check anyway. */
+      if (isEdit && !typeEditable && String(values['Transfer Type']) !== String((initialValues||{})['Transfer Type']||'')){
+        alert('Only Safety Management can correct a saved record\u2019s transfer type.');
+        return;
+      }
       var saveBtn = document.getElementById('svh-modal-save');
       saveBtn.disabled = true;
       onSubmit(values, function(){ root.innerHTML = ''; }, function(){ saveBtn.disabled = false; });
@@ -575,6 +626,26 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
      deliberately NOT a work shift: the same guard can take the vehicle,
      return it, and take it again several times within one shift, and
      each Takeover\u2192Handover pair is its own data point regardless. */
+  /* Rev (Issam, voice, 2026-12-28) — same automatic Handover/Takeover
+     rule now built into the guard app, applied here too for the office
+     page's own "Add" form (where office staff create a record directly,
+     not through the guard app): last record for this plate was a
+     Handover -> this one is a Takeover; last was a Takeover, or there's
+     no record at all yet for this plate -> this one is a Handover. */
+  function latestRecordForPlate_(plate){
+    var plateIdx = colIdx(_headers, 'Vehicle Plate / No.');
+    var matches = activeRows_().filter(function(r){
+      return plateIdx>=0 && String(r[plateIdx]||'').trim().toLowerCase() === String(plate).trim().toLowerCase();
+    }).map(rowToObj_);
+    if (!matches.length) return null;
+    matches.sort(function(a,b){ return String(b[ID_FIELD]||'').localeCompare(String(a[ID_FIELD]||'')); });
+    return matches[0];
+  }
+  function computeAutoType_(plate){
+    var prev = plate ? latestRecordForPlate_(plate) : null;
+    return (prev && String(prev['Transfer Type']||'') === 'Handover') ? 'Takeover' : 'Handover';
+  }
+
   function lastRecordBefore_(plate, beforeId){
     var idIdx = colIdx(_headers, ID_FIELD), plateIdx = colIdx(_headers, 'Vehicle Plate / No.');
     var matches = activeRows_().filter(function(r){
