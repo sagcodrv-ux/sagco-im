@@ -148,6 +148,7 @@
     recentTitle:  { en:'Recent Records', ar:'السجلات الأخيرة' },
     noneYet:      { en:'No records yet.', ar:'لا توجد سجلات بعد.' },
     transferType: { en:'This Record Is', ar:'هذا السجل هو' },
+    transferTypeAuto: { en:'Set automatically from this vehicle\u2019s last recorded status \u2014 enter the plate above.', ar:'يُحدد تلقائيًا من آخر حالة مسجلة لهذه المركبة \u2014 أدخل رقم اللوحة أعلاه.' },
     typeOut:      { en:'Handover \u2014 ending my use/shift', ar:'تسليم \u2014 نهاية استخدامي/مناوبتي' },
     typeIn:       { en:'Takeover \u2014 starting my use/shift', ar:'استلام \u2014 بداية استخدامي/مناوبتي' },
     dateLbl:      { en:'Date', ar:'التاريخ' },
@@ -214,7 +215,6 @@
     errFlagNote:  { en:'Please describe what\u2019s different.', ar:'يرجى وصف ما هو مختلف.' },
     errPhotosRequired: { en:'Please attach the missing photo(s) before saving', ar:'يرجى إرفاق الصورة/الصور الناقصة قبل الحفظ' },
     errOdoLower:  { en:'Odometer reading can\u2019t be lower than the last recorded reading ({last} km). Please check the number.', ar:'لا يمكن أن تكون قراءة العداد أقل من آخر قراءة مسجّلة ({last} كم). يرجى التحقق من الرقم.' },
-    seqBlocked:   { en:'\u26a0 This vehicle hasn\u2019t been handed over yet \u2014 the last record for it is also a Takeover. A Takeover can only be logged right after a Handover.', ar:'\u26a0 لم يتم تسليم هذه المركبة بعد \u2014 آخر سجل لها هو أيضًا استلام. لا يمكن تسجيل استلام إلا بعد تسليم.' },
     errSaveFailed:{ en:'Save failed: ', ar:'فشل الحفظ: ' },
     errNetSave:   { en:'Could not reach the server \u2014 check your connection.', ar:'تعذر الوصول إلى الخادم \u2014 تحقق من اتصالك.' },
     accessTitle:  { en:'Access Restricted', ar:'الوصول مقيّد' },
@@ -485,10 +485,6 @@
     root.innerHTML = '<div class="svhm-wrap">' + headerHtml(t('newBtn'))
       + '<a class="svhm-back" onclick="SVHM.go(\'hub\')">' + t('backList') + '</a>'
 
-      + '<div class="svhm-field"><label>' + t('transferType') + '</label><select id="svhm-f-type" onchange="SVHM.onTypeChange()">'
-        + '<option value="Handover">' + t('typeOut') + '</option>'
-        + '<option value="Takeover">' + t('typeIn') + '</option>'
-        + '</select><div class="svhm-err" id="svhm-seq-warn" style="margin-top:6px"></div></div>'
       + '<div class="svhm-field"><label>' + t('dateLbl') + '</label><input type="date" id="svhm-f-date" value="' + now.toISOString().slice(0,10) + '"></div>'
       + '<div class="svhm-field"><label>' + t('timeLbl') + '</label><input type="time" id="svhm-f-time" value="' + now.toTimeString().slice(0,5) + '"></div>'
       + '<div class="svhm-field"><label>' + t('plateLbl') + '</label>'
@@ -496,6 +492,8 @@
         + '<button type="button" class="svhm-btn svhm-btn-ghost" style="width:auto;margin-top:0;white-space:nowrap" onclick="SVHM.onPlateBlur()">' + t('verifyBtn') + '</button></div>'
         + '<datalist id="svhm-plate-list">' + _vehicles.map(function(p){ return '<option value="'+esc(p)+'">'; }).join('') + '</datalist>'
         + '<div class="svhm-err" id="svhm-f-plate-err" style="display:none;margin-top:6px"></div></div>'
+      + '<div class="svhm-field"><label>' + t('transferType') + '</label><select id="svhm-f-type" disabled></select>'
+        + '<div class="svhm-card-meta" id="svhm-type-auto-note">' + t('transferTypeAuto') + '</div></div>'
       + '<div class="svhm-field"><label>' + t('vdescLbl') + '</label><input type="text" id="svhm-f-vdesc"></div>'
       + '<div class="svhm-field"><label>' + t('empNameLbl') + '</label><input type="text" id="svhm-f-empname" value="' + esc(_me) + '"></div>'
 
@@ -519,8 +517,10 @@
           + '<option value="Company">' + t('fuelPaidCompany') + '</option>'
           + '<option value="Personal Funds">' + t('fuelPaidPersonal') + '</option>'
           + '</select></div>'
-        + '<div class="svhm-field"><label>' + t('fuelPaidValueLbl') + '</label><input type="number" step="0.01" min="0" id="svhm-f-fuelpaidvalue"></div>'
-        + '<div id="svhm-receipt-photo-wrap" style="display:none">' + photoBoxHtml('fuelReceipt', t('fuelReceiptPhoto'), true) + '</div>'
+        + '<div id="svhm-receipt-photo-wrap" style="display:none">'
+          + '<div class="svhm-field"><label>' + t('fuelPaidValueLbl') + '</label><input type="number" step="0.01" min="0" id="svhm-f-fuelpaidvalue"></div>'
+          + photoBoxHtml('fuelReceipt', t('fuelReceiptPhoto'), true)
+          + '</div>'
         + '</div>'
 
       + '<div class="svhm-section-title">' + t('secPhotos') + '</div>'
@@ -558,6 +558,7 @@
       + '<div class="svhm-nav"><button type="button" class="svhm-btn svhm-btn-ghost" onclick="SVHM.go(\'hub\')">' + t('cancelBtn') + '</button>'
       + '<button type="button" class="svhm-btn svhm-btn-primary" id="svhm-f-submit" onclick="SVHM.submitNew()">' + t('saveBtn') + '</button></div>'
       + '</div>';
+    setTypeAuto_();
   }
 
   /* Rev (Issam, voice, 2026-12-28) — "once I click the vehicle plate
@@ -571,7 +572,7 @@
     _prevRecord = plate ? lastRecordForPlate_(plate) : null;
     var box = document.getElementById('svhm-prev-box');
     if (box) box.innerHTML = prevBoxHtml_(_prevRecord);
-    checkSequence_();
+    setTypeAuto_();
     renderOdoDiff_(); renderFuelDiff_(); updateReceiptVisibility_();
     /* "the vehicle description should be same": same plate, same
        vehicle, so pull its description forward, the same way the Last
@@ -595,7 +596,7 @@
       _prevRecord = null;
       var box0 = document.getElementById('svhm-prev-box');
       if (box0) box0.innerHTML = prevBoxHtml_(null);
-      checkSequence_();
+      setTypeAuto_();
       renderOdoDiff_(); renderFuelDiff_(); updateReceiptVisibility_();
       return;
     }
@@ -688,23 +689,28 @@
     if (photoWrap) photoWrap.style.display = (val === 'Personal Funds') ? 'block' : 'none';
   }
 
-  /* Rev (Issam, voice, 2026-12-27) — Handover and Takeover must alternate:
-     a Takeover only makes sense right after someone logged a Handover for
-     that same vehicle. If the last record for the plate is itself a
-     Takeover (or there's no Handover on file yet for it), the vehicle is
-     already out with someone and hasn't been handed back — block it here,
-     before the save attempt, so the guard sees why immediately. */
-  function checkSequence_(){
-    var typeSel = document.getElementById('svhm-f-type');
-    var warnEl = document.getElementById('svhm-seq-warn');
-    if (!typeSel || !warnEl) return true;
-    var type = typeSel.value;
-    var blocked = (type === 'Takeover') && _prevRecord && String(_prevRecord['Transfer Type']||'') !== 'Handover';
-    warnEl.style.display = blocked ? 'block' : 'none';
-    warnEl.textContent = blocked ? t('seqBlocked') : '';
-    return !blocked;
+  /* Rev (Issam, voice, 2026-12-28) — "it should be based on the last
+     status on the vehicle ... it should not be dependable on my own
+     definition": Handover and Takeover must alternate, and the guard no
+     longer picks which one this record is — it's derived straight from
+     the last record on file for this plate. Last record was a Handover
+     (vehicle out with someone) → this one must be a Takeover (handing it
+     back in). Last record was a Takeover, or there's no record yet for
+     this plate at all → this one must be a Handover (vehicle going out
+     fresh, or handed back already and going out again). The <select> is
+     kept (disabled) only so submitNew() and the saved record still read
+     a plain 'Handover'/'Takeover' value the same way as before. */
+  function setTypeAuto_(){
+    var sel = document.getElementById('svhm-f-type');
+    if (!sel) return;
+    var type = (_prevRecord && String(_prevRecord['Transfer Type']||'') === 'Handover') ? 'Takeover' : 'Handover';
+    sel.innerHTML = '<option value="Handover">' + t('typeOut') + '</option>'
+      + '<option value="Takeover">' + t('typeIn') + '</option>';
+    sel.value = type;
+    sel.disabled = true;
+    var noteEl = document.getElementById('svhm-type-auto-note');
+    if (noteEl) noteEl.textContent = t('transferTypeAuto');
   }
-  function onTypeChange(){ checkSequence_(); }
 
   function submitNew(){
     var errEl = document.getElementById('svhm-f-err');
@@ -716,7 +722,7 @@
     if (!plate){ errEl.textContent = t('errRequired'); errEl.style.display = 'block'; return; }
     if (!PLATE_RE.test(plate)){ errEl.textContent = t('errPlateFormat'); errEl.style.display = 'block'; return; }
     plate = normalizePlate_(plate);
-    if (!checkSequence_()){ errEl.textContent = t('seqBlocked'); errEl.style.display = 'block'; return; }
+    setTypeAuto_();
     if (!cond){ errEl.textContent = t('errCond'); errEl.style.display = 'block'; return; }
     if (flagged && !flagNote){ errEl.textContent = t('errFlagNote'); errEl.style.display = 'block'; return; }
 
@@ -820,7 +826,6 @@
     },
     onPhotoSelected: onPhotoSelected,
     onPlateBlur: onPlateBlur,
-    onTypeChange: onTypeChange,
     onFlagChange: onFlagChange,
     onFuelPick: onFuelPick,
     onOdoInput: onOdoInput,
