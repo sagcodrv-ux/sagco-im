@@ -81,6 +81,10 @@
   .svhm-btn-primary{background:var(--svhm-gold); color:#15223f}
   .svhm-btn-primary:disabled{opacity:.4; cursor:not-allowed}
   .svhm-btn-ghost{background:var(--svhm-bg3); color:var(--svhm-text); border:1px solid var(--svhm-border) !important; margin-top:8px}
+  .svhm-seg{display:flex; gap:6px}
+  .svhm-seg-opt{flex:1; text-align:center; padding:11px 2px; border-radius:8px; border:1px solid var(--svhm-border);
+    background:var(--svhm-bg3); color:var(--svhm-text-muted); font-size:13px; font-weight:700; cursor:pointer; user-select:none}
+  .svhm-seg-opt.active{background:var(--svhm-gold); color:#15223f; border-color:var(--svhm-gold)}
   .svhm-nav{display:flex; gap:10px; margin-top:16px}
   .svhm-nav button{flex:1}
   .svhm-loading{text-align:center; padding:60px 10px; color:var(--svhm-text-muted); font-size:13px}
@@ -108,6 +112,17 @@
   var REG_TAB = 'security_vehicle_handover', REG_ID = 'Handover ID';
   var ID_PREFIX = 'SVH-', ID_PAD = 4;
   var FUEL_LEVELS = ['0','25','50','75','100'];
+  /* Rev (Issam, voice, 2026-12-28) — "the car should be inside the
+     plant, not with the people": a vehicle whose last record is a
+     Takeover with nobody having logged a Handover since is out longer
+     than normal once this many hours have passed. Flagged in red,
+     here and on the office page's overdue list. */
+  var OVERDUE_HOURS = 10;
+  function hoursSince_(dateStr, timeStr){
+    var d = new Date(String(dateStr||'') + 'T' + String(timeStr||'00:00') + ':00');
+    if (isNaN(d.getTime())) return null;
+    return (Date.now() - d.getTime()) / 36e5;
+  }
   var _reg = { headers: [], rows: [] };
   var _me = '';
   var _photoLinks = {}; // odometer, fuel, front, back, left, right, abnormal
@@ -143,6 +158,7 @@
     empNameLbl:   { en:'Name (pre-filled with your login \u2014 edit it, or clear it for a guard shift change)', ar:'الاسم (معبأ مسبقًا باسم دخولك \u2014 عدّله، أو احذفه عند تغيير مناوبة الحراسة)' },
     prevTitle:    { en:'Last Record For This Vehicle', ar:'آخر سجل لهذه المركبة' },
     prevNone:     { en:'No earlier record found for this plate \u2014 this is the first one.', ar:'لا يوجد سجل سابق لهذه اللوحة \u2014 هذا هو الأول.' },
+    prevStatus:   { en:'Last Status', ar:'آخر حالة' },
     prevOdo:      { en:'Odometer', ar:'عداد المسافات' },
     prevFuel:     { en:'Fuel', ar:'الوقود' },
     prevCond:     { en:'Condition', ar:'الحالة' },
@@ -183,6 +199,12 @@
     saveBtn:      { en:'Save Record', ar:'حفظ السجل' },
     savingBtn:    { en:'Saving\u2026', ar:'جارٍ الحفظ\u2026' },
     errRequired:  { en:'Vehicle Plate / No. is required.', ar:'رقم لوحة المركبة مطلوب.' },
+    errPlateFormat: { en:'Enter the plate as 3 letters + digits (e.g. ABC-1234).', ar:'أدخل اللوحة بصيغة 3 أحرف + أرقام (مثال: ABC-1234).' },
+    verifyBtn:    { en:'Verify', ar:'تحقق' },
+    overdueAlert: { en:'This vehicle has not been handed over for {h}+ hours \u2014 it should normally be back inside the plant.', ar:'لم يتم تسليم هذه المركبة منذ {h}+ ساعة \u2014 يُفترض أن تكون داخل المصنع.' },
+    diffOdo:      { en:'Last odometer', ar:'آخر قراءة عداد' },
+    diffFuel:     { en:'Last fuel', ar:'آخر مستوى وقود' },
+    diffNow:      { en:'now', ar:'الآن' },
     errCond:      { en:'Please select the vehicle condition.', ar:'يرجى اختيار حالة المركبة.' },
     errFlagNote:  { en:'Please describe what\u2019s different.', ar:'يرجى وصف ما هو مختلف.' },
     seqBlocked:   { en:'\u26a0 This vehicle hasn\u2019t been handed over yet \u2014 the last record for it is also a Takeover. A Takeover can only be logged right after a Handover.', ar:'\u26a0 لم يتم تسليم هذه المركبة بعد \u2014 آخر سجل لها هو أيضًا استلام. لا يمكن تسجيل استلام إلا بعد تسليم.' },
@@ -195,6 +217,22 @@
   function t(key){ var e = STR[key]; if (!e) return key; return e[_lang] || e.en || key; }
 
   function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+  /* Rev (Issam, voice, 2026-12-28) — "based on the plate number you
+     will identify how much the mileage": the plate is the join key for
+     every mileage/outlier calculation, so it has to come in consistently
+     — Issam's own plate schema is 3 letters + 1-4 digits (standard Saudi
+     private-vehicle format, e.g. "ABC 1234"). Normalize to one fixed
+     shape (upper-case letters + dash + digits, no leading zeros dropped)
+     so "abc1234", "ABC 1234" and "ABC-1234" are always the same record. */
+  var PLATE_RE = /^[A-Za-z]{3}[\s-]?\d{1,4}$/;
+  function normalizePlate_(raw){
+    var s = String(raw||'').trim();
+    if (!PLATE_RE.test(s)) return s; // leave invalid input as typed; submitNew() blocks it
+    var letters = s.slice(0,3).toUpperCase();
+    var digits = s.slice(3).replace(/[\s-]/g,'');
+    return letters + '-' + digits;
+  }
   function colIdx(headers, name){ var out=-1; (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out=i; }); return out; }
   function postJSON(action, params, body){
     var qs = Object.keys(params).map(function(k){ return k+'='+encodeURIComponent(params[k]); }).join('&');
@@ -209,6 +247,30 @@
     }).catch(function(){
       root.innerHTML = '<div class="svhm-wrap"><div class="svhm-list-empty">Connection unavailable \u2014 could not reach Google Sheets.</div></div>';
     });
+  }
+
+  /* Rev (Issam, voice, 2026-12-28) — "the plate is a reference": a
+     free-typed plate field means the same vehicle can be entered as
+     "ABC-1234", "ABC 1234", lowercase, etc., which breaks matching
+     against the Last Record / sequence-check logic (that logic already
+     trims+lowercases to compare, but it can't fix a plate that's simply
+     wrong or inconsistent). Rather than lock the field to a dropdown
+     (blocking a vehicle that isn't registered yet), pull the known
+     plates from the existing 'vehicle_register' tab (already used
+     elsewhere in the IMS for Vehicle Pre-Use Inspection) and offer them
+     as autocomplete suggestions via a <datalist> — the guard still sees
+     and can type into a normal text box, but picks the exact, already-
+     registered plate text with one tap instead of retyping it by hand. */
+  var _vehicles = [];
+  function loadVehicles_(){
+    fetch(SHEETS_URL + '?tab=vehicle_register&action=read').then(function(r){ return r.json(); }).then(function(data){
+      var headers = (data && data.headers) || [], rows = (data && data.rows) || [];
+      var plateIdx = colIdx(headers, 'Vehicle / Equipment ID / Plate No.'), statusIdx = colIdx(headers, 'Record Status');
+      _vehicles = rows.filter(function(r){ return statusIdx<0 || String(r[statusIdx]||'').toLowerCase() !== 'removed'; })
+        .map(function(r){ return plateIdx>=0 ? String(r[plateIdx]||'').trim() : ''; }).filter(Boolean);
+      var dl = document.getElementById('svhm-plate-list');
+      if (dl) dl.innerHTML = _vehicles.map(function(p){ return '<option value="'+esc(p)+'">'; }).join('');
+    }).catch(function(){ /* no vehicle register yet, or offline — plate field just has no suggestions */ });
   }
 
   function rowsSorted(){
@@ -364,8 +426,19 @@
       var key = 'Photo ' + k.charAt(0).toUpperCase()+k.slice(1) + ' Link';
       return prev[key] ? '<a href="' + esc(prev[key]) + '" target="_blank">' + k.charAt(0).toUpperCase()+k.slice(1) + '</a>' : '';
     }).filter(Boolean).join('');
+    var overdueHtml = '';
+    if (String(prev['Transfer Type']||'') === 'Takeover'){
+      var hrs = hoursSince_(prev['Date'], prev['Time']);
+      if (hrs !== null && hrs >= OVERDUE_HOURS){
+        overdueHtml = '<div class="svhm-err" style="display:block;font-weight:700;margin-bottom:8px">'
+          + '\u26a0 ' + t('overdueAlert').replace('{h}', Math.floor(hrs)) + '</div>';
+      }
+    }
+    var statusLabel = prev['Transfer Type'] === 'Takeover' ? t('typeIn') : (prev['Transfer Type'] === 'Handover' ? t('typeOut') : '\u2014');
     return '<div class="svhm-prev-box">'
+      + overdueHtml
       + '<div class="svhm-prev-title">' + t('prevTitle') + ' \u2014 ' + esc(prev['Date']) + ' ' + esc(prev['Time']) + '</div>'
+      + '<div class="svhm-prev-row"><span>' + t('prevStatus') + '</span><b>' + esc(statusLabel) + '</b></div>'
       + '<div class="svhm-prev-row"><span>' + t('prevOdo') + '</span><b>' + esc(prev['Odometer Reading (km)']) + ' km</b></div>'
       + '<div class="svhm-prev-row"><span>' + t('prevFuel') + '</span><b>' + esc(prev['Fuel Level (%)']) + '%</b></div>'
       + '<div class="svhm-prev-row"><span>' + t('prevCond') + '</span><b>' + esc(prev['Vehicle Condition']) + '</b></div>'
@@ -387,7 +460,11 @@
         + '</select><div class="svhm-err" id="svhm-seq-warn" style="margin-top:6px"></div></div>'
       + '<div class="svhm-field"><label>' + t('dateLbl') + '</label><input type="date" id="svhm-f-date" value="' + now.toISOString().slice(0,10) + '"></div>'
       + '<div class="svhm-field"><label>' + t('timeLbl') + '</label><input type="time" id="svhm-f-time" value="' + now.toTimeString().slice(0,5) + '"></div>'
-      + '<div class="svhm-field"><label>' + t('plateLbl') + '</label><input type="text" id="svhm-f-plate" placeholder="' + t('platePh') + '" onblur="SVHM.onPlateBlur()"></div>'
+      + '<div class="svhm-field"><label>' + t('plateLbl') + '</label>'
+        + '<div style="display:flex;gap:8px"><input type="text" id="svhm-f-plate" list="svhm-plate-list" placeholder="' + t('platePh') + '" onblur="SVHM.onPlateBlur()" style="flex:1">'
+        + '<button type="button" class="svhm-btn svhm-btn-ghost" style="width:auto;margin-top:0;white-space:nowrap" onclick="SVHM.onPlateBlur()">' + t('verifyBtn') + '</button></div>'
+        + '<datalist id="svhm-plate-list">' + _vehicles.map(function(p){ return '<option value="'+esc(p)+'">'; }).join('') + '</datalist>'
+        + '<div class="svhm-err" id="svhm-f-plate-err" style="display:none;margin-top:6px"></div></div>'
       + '<div class="svhm-field"><label>' + t('vdescLbl') + '</label><input type="text" id="svhm-f-vdesc"></div>'
       + '<div class="svhm-field"><label>' + t('empNameLbl') + '</label><input type="text" id="svhm-f-empname" value="' + esc(_me) + '"></div>'
 
@@ -395,11 +472,15 @@
       + '<div id="svhm-prev-box">' + prevBoxHtml_(null) + '</div>'
 
       + '<div class="svhm-section-title">' + t('secReadings') + '</div>'
-      + '<div class="svhm-field"><label>' + t('odoLbl') + '</label><input type="number" id="svhm-f-odo"></div>'
+      + '<div class="svhm-field"><label>' + t('odoLbl') + '</label><input type="number" id="svhm-f-odo" oninput="SVHM.onOdoInput()"></div>'
+      + '<div class="svhm-card-meta" id="svhm-odo-diff"></div>'
       + photoBoxHtml('odometer', t('odoPhoto'), true)
-      + '<div class="svhm-field"><label>' + t('fuelLbl') + '</label><select id="svhm-f-fuel">'
-        + '<option value="">\u2014</option>' + FUEL_LEVELS.map(function(f){ return '<option value="'+f+'">'+f+'%</option>'; }).join('')
-        + '</select></div>'
+      + '<div class="svhm-field"><label>' + t('fuelLbl') + '</label>'
+        + '<input type="hidden" id="svhm-f-fuel" value="">'
+        + '<div class="svhm-seg" id="svhm-fuel-seg">' + FUEL_LEVELS.map(function(f){
+            return '<div class="svhm-seg-opt" data-val="'+f+'" onclick="SVHM.onFuelPick(\''+f+'\')">'+f+'%</div>';
+          }).join('') + '</div>'
+        + '<div class="svhm-card-meta" id="svhm-fuel-diff"></div></div>'
       + photoBoxHtml('fuel', t('fuelPhoto'), true)
 
       + '<div class="svhm-section-title">' + t('secPhotos') + '</div>'
@@ -440,16 +521,68 @@
   }
 
   function onPlateBlur(){
-    var plate = (document.getElementById('svhm-f-plate')||{}).value;
-    _prevRecord = plate ? lastRecordForPlate_(plate.trim()) : null;
+    var inp = document.getElementById('svhm-f-plate');
+    var raw = (inp||{}).value || '';
+    var errEl = document.getElementById('svhm-f-plate-err');
+    if (raw.trim() && !PLATE_RE.test(raw.trim())){
+      if (errEl){ errEl.textContent = t('errPlateFormat'); errEl.style.display = 'block'; }
+      _prevRecord = null;
+      var box0 = document.getElementById('svhm-prev-box');
+      if (box0) box0.innerHTML = prevBoxHtml_(null);
+      checkSequence_();
+      renderOdoDiff_(); renderFuelDiff_();
+      return;
+    }
+    if (errEl) errEl.style.display = 'none';
+    var plate = normalizePlate_(raw);
+    if (inp) inp.value = plate;
+    _prevRecord = plate ? lastRecordForPlate_(plate) : null;
     var box = document.getElementById('svhm-prev-box');
     if (box) box.innerHTML = prevBoxHtml_(_prevRecord);
     checkSequence_();
+    renderOdoDiff_(); renderFuelDiff_();
   }
+
+  /* Rev (Issam, voice, 2026-12-28) — "what is the last odometer, and how
+     much now": the Last Record box already shows the previous reading,
+     but Issam wants the comparison made explicit as the guard types,
+     not only later in the office Report. These two render a live
+     "Last: X → Now: Y (+diff)" line right under each reading as soon as
+     both a previous record and a current value exist. */
+  function renderOdoDiff_(){
+    var el = document.getElementById('svhm-odo-diff'); if (!el) return;
+    var now = parseFloat((document.getElementById('svhm-f-odo')||{}).value);
+    var last = _prevRecord ? parseFloat(_prevRecord['Odometer Reading (km)']) : NaN;
+    if (isNaN(last) || isNaN(now)){ el.textContent = ''; return; }
+    var diff = now - last;
+    el.innerHTML = t('diffOdo') + ': <b>' + last + ' km</b> \u2192 ' + t('diffNow') + ': <b>' + now + ' km</b>'
+      + ' (' + (diff>=0?'+':'') + diff + ' km)';
+  }
+  function renderFuelDiff_(){
+    var el = document.getElementById('svhm-fuel-diff'); if (!el) return;
+    var now = (document.getElementById('svhm-f-fuel')||{}).value;
+    var last = _prevRecord ? _prevRecord['Fuel Level (%)'] : '';
+    if (!last || !now){ el.textContent = ''; return; }
+    el.innerHTML = t('diffFuel') + ': <b>' + esc(last) + '%</b> \u2192 ' + t('diffNow') + ': <b>' + esc(now) + '%</b>';
+  }
+  function onOdoInput(){ renderOdoDiff_(); }
 
   function onFlagChange(){
     var yes = document.querySelector('input[name="svhm-f-flag"]:checked').value === 'Yes';
     document.getElementById('svhm-flag-detail').style.display = yes ? 'block' : 'none';
+  }
+
+  /* Rev (Issam, voice, 2026-12-28) — Fuel Level as a row of tap buttons
+     instead of a dropdown: tapping one selects it and un-selects every
+     other one, like a segmented control. The hidden #svhm-f-fuel input
+     still carries the chosen value, so submitNew() needs no change. */
+  function onFuelPick(val){
+    var hidden = document.getElementById('svhm-f-fuel');
+    if (hidden) hidden.value = val;
+    document.querySelectorAll('#svhm-fuel-seg .svhm-seg-opt').forEach(function(el){
+      el.classList.toggle('active', el.getAttribute('data-val') === val);
+    });
+    renderFuelDiff_();
   }
 
   /* Rev (Issam, voice, 2026-12-27) — Handover and Takeover must alternate:
@@ -478,6 +611,8 @@
     var flagged = document.querySelector('input[name="svhm-f-flag"]:checked').value === 'Yes';
     var flagNote = document.getElementById('svhm-f-flagnote').value.trim();
     if (!plate){ errEl.textContent = t('errRequired'); errEl.style.display = 'block'; return; }
+    if (!PLATE_RE.test(plate)){ errEl.textContent = t('errPlateFormat'); errEl.style.display = 'block'; return; }
+    plate = normalizePlate_(plate);
     if (!checkSequence_()){ errEl.textContent = t('seqBlocked'); errEl.style.display = 'block'; return; }
     if (!cond){ errEl.textContent = t('errCond'); errEl.style.display = 'block'; return; }
     if (flagged && !flagNote){ errEl.textContent = t('errFlagNote'); errEl.style.display = 'block'; return; }
@@ -548,6 +683,8 @@
     onPlateBlur: onPlateBlur,
     onTypeChange: onTypeChange,
     onFlagChange: onFlagChange,
+    onFuelPick: onFuelPick,
+    onOdoInput: onOdoInput,
     submitNew: submitNew,
     toggleLang: function(){ setLang(_lang === 'ar' ? 'en' : 'ar'); }
   };
@@ -559,6 +696,7 @@
   else {
     IMS_AUTH.init({ onReady: function(session){
       _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
+      loadVehicles_();
       loadAll(function(){ renderMainList(); });
     }});
   }

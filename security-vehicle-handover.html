@@ -31,6 +31,10 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0}
 .svh-kpi-card.amb::before{background:var(--svh-amb)}
 .svh-kpi-label{font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--svh-text-dim);font-weight:700}
 .svh-kpi-value{font-size:22px;font-weight:800;margin-top:4px}
+.svh-overdue-box{background:rgba(240,104,92,.1);border:1px solid var(--svh-red);border-radius:10px;padding:12px 16px;margin:0 0 14px}
+.svh-overdue-title{font-weight:800;color:var(--svh-red);font-size:13px;margin-bottom:6px}
+.svh-overdue-row{font-size:12.5px;padding:3px 0;display:flex;justify-content:space-between;gap:10px}
+.svh-overdue-row b{color:var(--svh-text)}
 .svh-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 10px}
 .svh-toolbar-left{display:flex;gap:8px;flex-wrap:wrap}
 .svh-btn{font-size:11px;font-weight:700;padding:8px 14px;border-radius:7px;border:1px solid var(--svh-border-gold);
@@ -123,6 +127,7 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
     with any use well above average flagged.
   </div>
   <div class="svh-kpi-grid" id="svh-kpi-grid"></div>
+  <div id="svh-overdue-banner"></div>
   <div class="svh-toolbar">
     <div class="svh-toolbar-left">
       <button class="svh-btn svh-btn-add" onclick="SVH.openAdd()">+ New Record</button>
@@ -163,6 +168,42 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
   var TRANSFER_TYPES = ["Handover","Takeover"];
   var FUEL_LEVELS = ["0","25","50","75","100"];
   var FLAGGED_OPTS = ["No","Yes"];
+  /* Rev (Issam, voice, 2026-12-28) — "the car should be inside the
+     plant, not with the people": once a vehicle's LATEST record is a
+     Takeover and this many hours have passed with no matching Handover
+     logged since, it's flagged here as overdue — same threshold and
+     wording as the guard page's own alert. */
+  var OVERDUE_HOURS = 10;
+  function hoursSince_(dateStr, timeStr){
+    var d = new Date(String(dateStr||'') + 'T' + String(timeStr||'00:00') + ':00');
+    if (isNaN(d.getTime())) return null;
+    return (Date.now() - d.getTime()) / 36e5;
+  }
+  /* One entry per plate, using only that plate's single latest record
+     (by Handover ID) — if that record is a Takeover past OVERDUE_HOURS,
+     the vehicle counts as overdue. */
+  function overdueVehicles_(){
+    var idIdx = colIdx(_headers, ID_FIELD), plateIdx = colIdx(_headers, 'Vehicle Plate / No.'),
+        typeIdx = colIdx(_headers, 'Transfer Type'), dateIdx = colIdx(_headers, 'Date'), timeIdx = colIdx(_headers, 'Time');
+    var latestByPlate = {};
+    activeRows_().forEach(function(r){
+      var plate = plateIdx>=0 ? String(r[plateIdx]||'').trim() : '';
+      if (!plate) return;
+      var key = plate.toLowerCase();
+      if (!latestByPlate[key] || String(r[idIdx]||'').localeCompare(String(latestByPlate[key][idIdx]||'')) > 0) latestByPlate[key] = r;
+    });
+    var out = [];
+    Object.keys(latestByPlate).forEach(function(key){
+      var r = latestByPlate[key];
+      if (typeIdx<0 || String(r[typeIdx]||'') !== 'Takeover') return;
+      var hrs = hoursSince_(r[dateIdx], r[timeIdx]);
+      if (hrs !== null && hrs >= OVERDUE_HOURS){
+        out.push({ plate: r[plateIdx], date: r[dateIdx], time: r[timeIdx], hours: Math.floor(hrs), id: r[idIdx] });
+      }
+    });
+    out.sort(function(a,b){ return b.hours - a.hours; });
+    return out;
+  }
   var FIELDS = ["Handover ID","Date","Time","Transfer Type","Vehicle Plate / No.","Vehicle Description",
     "Employee Name",
     "Odometer Reading (km)","Odometer Photo Link",
@@ -214,6 +255,25 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
     });
   }
 
+  /* Rev (Issam, voice, 2026-12-28) — "the plate is a reference": pull
+     known plates from the existing 'vehicle_register' tab (same one
+     used elsewhere in the IMS for Vehicle Pre-Use Inspection) so the
+     Add/Edit modal's plate field offers them as autocomplete, instead
+     of relying on whoever's typing to spell a plate the same way every
+     time. Still a free-text field — an unregistered vehicle can still
+     be typed in — this only adds suggestions. */
+  var _vehicles = [];
+  function loadVehicles_(){
+    fetch(SHEETS_URL + '?tab=vehicle_register&action=read').then(function(r){ return r.json(); }).then(function(data){
+      var headers = (data && data.headers) || [], rows = (data && data.rows) || [];
+      var plateIdx = colIdx(headers, 'Vehicle / Equipment ID / Plate No.'), statusIdx = colIdx(headers, 'Record Status');
+      _vehicles = rows.filter(function(r){ return statusIdx<0 || String(r[statusIdx]||'').toLowerCase() !== 'removed'; })
+        .map(function(r){ return plateIdx>=0 ? String(r[plateIdx]||'').trim() : ''; }).filter(Boolean);
+      var dl = document.getElementById('svh-plate-list');
+      if (dl) dl.innerHTML = _vehicles.map(function(p){ return '<option value="'+vEsc(p)+'">'; }).join('');
+    }).catch(function(){ /* no vehicle register yet, or offline — plate field just has no suggestions */ });
+  }
+
   function activeRows_(){
     var recStatusIdx = colIdx(_headers, 'Record Status');
     return _rows.filter(function(r){ return !(recStatusIdx>=0 && String(r[recStatusIdx]||'').trim().toLowerCase()==='removed'); });
@@ -248,12 +308,24 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
     var major = rows.filter(function(r){ return condIdx>=0 && String(r[condIdx]||'')==='Major Damage / Fault'; }).length;
     var breakdown = rows.filter(function(r){ return condIdx>=0 && String(r[condIdx]||'')==='Breakdown / Not Driveable'; }).length;
     var flagged = rows.filter(function(r){ return flagIdx>=0 && String(r[flagIdx]||'')==='Yes'; }).length;
+    var overdue = overdueVehicles_();
     document.getElementById('svh-kpi-grid').innerHTML =
       '<div class="svh-kpi-card nvy"><div class="svh-kpi-label">Total Records</div><div class="svh-kpi-value">'+total+'</div></div>'
       + '<div class="svh-kpi-card red"><div class="svh-kpi-label">Flagged Abnormal</div><div class="svh-kpi-value">'+flagged+'</div></div>'
       + '<div class="svh-kpi-card amb"><div class="svh-kpi-label">Minor Damage / Fault</div><div class="svh-kpi-value">'+minor+'</div></div>'
       + '<div class="svh-kpi-card red"><div class="svh-kpi-label">Major Damage / Fault</div><div class="svh-kpi-value">'+major+'</div></div>'
-      + '<div class="svh-kpi-card red"><div class="svh-kpi-label">Breakdown / Not Driveable</div><div class="svh-kpi-value">'+breakdown+'</div></div>';
+      + '<div class="svh-kpi-card red"><div class="svh-kpi-label">Breakdown / Not Driveable</div><div class="svh-kpi-value">'+breakdown+'</div></div>'
+      + '<div class="svh-kpi-card red"><div class="svh-kpi-label">Overdue Takeovers (10h+)</div><div class="svh-kpi-value">'+overdue.length+'</div></div>';
+
+    var banner = document.getElementById('svh-overdue-banner');
+    if (banner){
+      banner.innerHTML = !overdue.length ? '' : '<div class="svh-overdue-box">'
+        + '<div class="svh-overdue-title">\u26a0 ' + overdue.length + ' vehicle' + (overdue.length===1?'':'s') + ' not handed over \u2014 should normally be back inside the plant</div>'
+        + overdue.map(function(o){
+            return '<div class="svh-overdue-row"><span>' + vEsc(o.plate) + ' \u2014 taken over ' + vEsc(o.date) + ' ' + vEsc(o.time) + '</span><b>' + o.hours + 'h ago</b></div>';
+          }).join('')
+        + '</div>';
+    }
   }
 
   function render(){
