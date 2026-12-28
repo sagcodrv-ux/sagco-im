@@ -170,11 +170,12 @@
     fuelLbl:      { en:'Fuel Level', ar:'مستوى الوقود' },
     fuelPhoto:    { en:'Fuel Gauge Photo', ar:'صورة مؤشر الوقود' },
     fuelReceiptPhoto: { en:'Fuel Receipt / Invoice Photo (fuel level went up)', ar:'صورة فاتورة/إيصال الوقود (ارتفع مستوى الوقود)' },
-    fuelPaidByLbl: { en:'Fuel Paid By', ar:'جهة دفع الوقود' },
+    fuelPaidByLbl: { en:'Fuel Paid By (if refueled this shift)', ar:'جهة دفع الوقود (إذا تم التزود بالوقود في هذه المناوبة)' },
     fuelPaidCompany: { en:'Company', ar:'الشركة' },
     fuelPaidPersonal: { en:'Personal Funds', ar:'مبلغ شخصي' },
+    fuelPaidValueLbl: { en:'Fuel Amount Paid (SAR, if refueled)', ar:'قيمة الوقود المدفوعة (ريال، إذا تم التزود)' },
     secPhotos:    { en:'Walk-Around Photos (now)', ar:'صور الفحص الخارجي (الآن)' },
-    photosHint:   { en:'Same 5 angles every time, so it\u2019s easy to compare with the photos above.', ar:'نفس الزوايا الخمس في كل مرة، لتسهيل المقارنة مع الصور أعلاه.' },
+    photosHint:   { en:'Required \u2014 same 4 angles every time, so it\u2019s easy to compare with the photos above.', ar:'مطلوبة \u2014 نفس الزوايا الأربع في كل مرة، لتسهيل المقارنة مع الصور أعلاه.' },
     photoFront:   { en:'Front', ar:'الأمام' },
     photoBack:    { en:'Back', ar:'الخلف' },
     photoLeft:    { en:'Left Side', ar:'الجانب الأيسر' },
@@ -211,6 +212,7 @@
     diffNow:      { en:'now', ar:'الآن' },
     errCond:      { en:'Please select the vehicle condition.', ar:'يرجى اختيار حالة المركبة.' },
     errFlagNote:  { en:'Please describe what\u2019s different.', ar:'يرجى وصف ما هو مختلف.' },
+    errPhotosRequired: { en:'Please attach the missing photo(s) before saving', ar:'يرجى إرفاق الصورة/الصور الناقصة قبل الحفظ' },
     errOdoLower:  { en:'Odometer reading can\u2019t be lower than the last recorded reading ({last} km). Please check the number.', ar:'لا يمكن أن تكون قراءة العداد أقل من آخر قراءة مسجّلة ({last} كم). يرجى التحقق من الرقم.' },
     seqBlocked:   { en:'\u26a0 This vehicle hasn\u2019t been handed over yet \u2014 the last record for it is also a Takeover. A Takeover can only be logged right after a Handover.', ar:'\u26a0 لم يتم تسليم هذه المركبة بعد \u2014 آخر سجل لها هو أيضًا استلام. لا يمكن تسجيل استلام إلا بعد تسليم.' },
     errSaveFailed:{ en:'Save failed: ', ar:'فشل الحفظ: ' },
@@ -311,6 +313,30 @@
     if (!matches.length) return null;
     matches.sort(function(a,b){ return String(b[idIdx]||'').localeCompare(String(a[idIdx]||'')); });
     return rowToObj_(matches[0]);
+  }
+  /* Rev (Issam, voice, 2026-12-28) — "the Last Record box showed the
+     odometer/fuel/condition/photos fine, but the description still
+     didn't fill in": the single most recent record for a plate can
+     itself have a blank Vehicle Description (e.g. it was saved before
+     this field existed, or a guard just skipped the optional field
+     that one time) even though an earlier record for the very same
+     vehicle had it filled in. The description describes the VEHICLE,
+     not that one event, so it should carry forward from however far
+     back it was last actually entered — not only from the literal
+     latest row. Searches every record for the plate, most recent
+     first, for the first one with a non-blank description. */
+  function lastDescriptionForPlate_(plate){
+    var idIdx = colIdx(_reg.headers, REG_ID), plateIdx = colIdx(_reg.headers, 'Vehicle Plate / No.'), vdescIdx = colIdx(_reg.headers, 'Vehicle Description');
+    var statusIdx = colIdx(_reg.headers, 'Record Status');
+    if (plateIdx < 0 || vdescIdx < 0) return '';
+    var matches = _reg.rows.filter(function(r){
+      if (statusIdx>=0 && String(r[statusIdx]||'').trim().toLowerCase()==='removed') return false;
+      return String(r[plateIdx]||'').trim().toLowerCase() === String(plate).trim().toLowerCase()
+        && String(r[vdescIdx]||'').trim();
+    });
+    if (!matches.length) return '';
+    matches.sort(function(a,b){ return String(b[idIdx]||'').localeCompare(String(a[idIdx]||'')); });
+    return String(matches[0][vdescIdx]||'').trim();
   }
 
   function conditionBadge(cond){
@@ -487,12 +513,13 @@
           }).join('') + '</div>'
         + '<div class="svhm-card-meta" id="svhm-fuel-diff"></div></div>'
       + photoBoxHtml('fuel', t('fuelPhoto'), true)
-      + '<div id="svhm-receipt-wrap" style="display:none">'
+      + '<div id="svhm-receipt-wrap">'
         + '<div class="svhm-field"><label>' + t('fuelPaidByLbl') + '</label><select id="svhm-f-fuelpaidby" onchange="SVHM.onFuelPaidByChange()">'
           + '<option value="">\u2014</option>'
           + '<option value="Company">' + t('fuelPaidCompany') + '</option>'
           + '<option value="Personal Funds">' + t('fuelPaidPersonal') + '</option>'
           + '</select></div>'
+        + '<div class="svhm-field"><label>' + t('fuelPaidValueLbl') + '</label><input type="number" step="0.01" min="0" id="svhm-f-fuelpaidvalue"></div>'
         + '<div id="svhm-receipt-photo-wrap" style="display:none">' + photoBoxHtml('fuelReceipt', t('fuelReceiptPhoto'), true) + '</div>'
         + '</div>'
 
@@ -547,13 +574,16 @@
     checkSequence_();
     renderOdoDiff_(); renderFuelDiff_(); updateReceiptVisibility_();
     /* "the vehicle description should be same": same plate, same
-       vehicle, so pull its description forward from the last record
-       too, the same way the Last Record box pulls odometer/fuel/
-       condition forward. Only fills it in when the guard hasn't
-       already typed something of their own here. */
+       vehicle, so pull its description forward, the same way the Last
+       Record box pulls odometer/fuel/condition forward. Prefer the
+       exact last record's own description; if that one happens to be
+       blank, fall back to the most recent record (for this plate) that
+       actually has one. Only fills it in when the guard hasn't already
+       typed something of their own here. */
     var vdescEl = document.getElementById('svhm-f-vdesc');
-    if (vdescEl && !vdescEl.value.trim() && _prevRecord && _prevRecord['Vehicle Description']){
-      vdescEl.value = _prevRecord['Vehicle Description'];
+    if (vdescEl && !vdescEl.value.trim()){
+      var desc = (_prevRecord && _prevRecord['Vehicle Description']) || lastDescriptionForPlate_(plate);
+      if (desc) vdescEl.value = desc;
     }
   }
   function onPlateBlur(){
@@ -631,17 +661,19 @@
     renderFuelDiff_();
     updateReceiptVisibility_();
   }
-  /* Rev (Issam, voice, 2026-12-28) — "if the fuel level is increased
-     ... a photo of the petrol receipt": the car was refueled since the
-     last record, so ask for the fuel slip/invoice as evidence. Only
-     shown when the new level is higher than the last one, and not
-     required. Called both when the fuel button is tapped and when the
-     plate is (re-)verified, since either can change which is "last". */
+  /* Rev (Issam, voice, 2026-12-28) — originally this hid the whole
+     Fuel Paid By / receipt block unless the new fuel level read higher
+     than the last record. Issam then asked for it dropped: "it doesn't
+     necessarily [only apply] in case the fuel is less than the
+     previous recorded — perhaps the car went out for a long journey
+     and [used much more, then got refuelled] — keep the fields
+     available... whatever situation is." So Fuel Paid By and the Fuel
+     Amount Paid field are now always shown, not gated on the fuel
+     diff at all; only the receipt PHOTO still nests under "Personal
+     Funds" (see onFuelPaidByChange below). Kept as its own function,
+     still called from the same three places, in case this needs
+     revisiting later. */
   function updateReceiptVisibility_(){
-    var last = _prevRecord ? parseFloat(_prevRecord['Fuel Level (%)']) : NaN;
-    var now = parseFloat((document.getElementById('svhm-f-fuel')||{}).value);
-    var wrap = document.getElementById('svhm-receipt-wrap');
-    if (wrap) wrap.style.display = (!isNaN(last) && !isNaN(now) && now > last) ? 'block' : 'none';
     onFuelPaidByChange();
   }
   /* Rev (Issam, voice, 2026-12-28) — "if it's personal fund, in that
@@ -688,6 +720,26 @@
     if (!cond){ errEl.textContent = t('errCond'); errEl.style.display = 'block'; return; }
     if (flagged && !flagNote){ errEl.textContent = t('errFlagNote'); errEl.style.display = 'block'; return; }
 
+    /* Rev (Issam, voice, 2026-12-28) — "for the front, back, left side,
+       and right side, it's better to have this picture obligatory" +
+       follow-up "the odometer also, it should be required also" / "yes,
+       required" (fuel gauge photo too): all 6 photos were optional;
+       block the save until every one of them is actually attached.
+       Names specifically which ones are still missing, since 6 is a
+       lot to silently fail on. */
+    var missingPhotos = [];
+    if (!_photoLinks.odometer) missingPhotos.push(t('odoPhoto'));
+    if (!_photoLinks.fuel) missingPhotos.push(t('fuelPhoto'));
+    if (!_photoLinks.front) missingPhotos.push(t('photoFront'));
+    if (!_photoLinks.back) missingPhotos.push(t('photoBack'));
+    if (!_photoLinks.left) missingPhotos.push(t('photoLeft'));
+    if (!_photoLinks.right) missingPhotos.push(t('photoRight'));
+    if (missingPhotos.length){
+      errEl.textContent = t('errPhotosRequired') + ' (' + missingPhotos.join(', ') + ')';
+      errEl.style.display = 'block';
+      return;
+    }
+
     /* Rev (Issam, voice, 2026-12-28) — "how is the odometer 312,000 when
        the previous one was 345,000?": an odometer can never go backward,
        so block the save outright rather than just showing the diff line
@@ -723,6 +775,7 @@
       'Fuel Level (%)': document.getElementById('svhm-f-fuel').value,
       'Fuel Photo Link': _photoLinks.fuel || '',
       'Fuel Paid By': (document.getElementById('svhm-f-fuelpaidby')||{}).value || '',
+      'Fuel Paid Value (SAR)': (document.getElementById('svhm-f-fuelpaidvalue')||{}).value || '',
       'Fuel Receipt Photo Link': _photoLinks.fuelReceipt || '',
       'Photo Front Link': _photoLinks.front || '',
       'Photo Back Link': _photoLinks.back || '',

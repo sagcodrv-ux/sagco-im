@@ -207,11 +207,12 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
   var FIELDS = ["Handover ID","Date","Time","Transfer Type","Vehicle Plate / No.","Vehicle Description",
     "Employee Name",
     "Odometer Reading (km)","Odometer Photo Link",
-    "Fuel Level (%)","Fuel Photo Link",
+    "Fuel Level (%)","Fuel Photo Link","Fuel Paid By","Fuel Paid Value (SAR)","Fuel Receipt Photo Link",
     "Photo Front Link","Photo Back Link","Photo Left Link","Photo Right Link",
     "Vehicle Condition","Flagged Abnormal","Abnormal Notes","Abnormal Photo Link",
     "Damage / Fault Details","Remarks","Confirmed By"];
-  var SELECT_FIELDS = { "Vehicle Condition": CONDITIONS, "Transfer Type": TRANSFER_TYPES, "Fuel Level (%)": FUEL_LEVELS, "Flagged Abnormal": FLAGGED_OPTS };
+  var FUEL_PAID_BY_OPTS = ["Company","Personal Funds"];
+  var SELECT_FIELDS = { "Vehicle Condition": CONDITIONS, "Transfer Type": TRANSFER_TYPES, "Fuel Level (%)": FUEL_LEVELS, "Flagged Abnormal": FLAGGED_OPTS, "Fuel Paid By": FUEL_PAID_BY_OPTS };
   var STATUS_COL = "Record Status";
   var STD_PHOTO_FIELDS = ["Photo Front Link","Photo Back Link","Photo Left Link","Photo Right Link"];
 
@@ -222,6 +223,36 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
   }
   function vEsc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function colIdx(headers, name){ var out=-1; (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out=i; }); return out; }
+
+  /* Rev (Issam, voice, 2026-12-28) — "only safety management has the
+     possibility to adjust the odometer" (correcting a past record,
+     after the guard page started blocking a lower-than-last reading
+     outright): account roles here are generic tiers (editor/admin/
+     etc.), with no separate "Safety Manager" role, so this reuses the
+     same HSEEM tag injury-mobile.html already uses to find the HSE
+     Manager for CC'ing — whoever carries that exact word in their Job
+     Title or Role, in the live User Register, can edit the Odometer
+     Reading field on an existing record; everyone else with edit
+     rights can still edit the rest of the record, just not that field. */
+  var _users = [];
+  function loadUsers_(){
+    fetch(SHEETS_URL + '?tab=users&action=read').then(function(r){ return r.json(); }).then(function(data){
+      var headers = (data && data.headers) || [], rows = (data && data.rows) || [];
+      _users = rows.map(function(r){ var o={}; headers.forEach(function(h,i){ o[h]=r[i]; }); return o; });
+    }).catch(function(){ _users = []; });
+  }
+  function isSafetyManager_(){
+    var me = (typeof IMS_AUTH !== 'undefined' && IMS_AUTH.getUser) ? (IMS_AUTH.getUser()||{}) : {};
+    var myId = String(me.userId||''), myUser = String(me.username||'').trim().toLowerCase();
+    if (!myId && !myUser) return false;
+    var mine = _users.find(function(u){
+      var uid = String(u['User ID']||''), un = String(u['Username']||'').trim().toLowerCase();
+      return (myId && uid === myId) || (myUser && un === myUser);
+    });
+    if (!mine) return false;
+    var tag = /\bHSEEM\b/i;
+    return tag.test(String(mine['Job Title']||'')) || tag.test(String(mine['Role']||''));
+  }
 
   var _headers = [], _rows = [], _selected = null;
   var _photoLinks = {};
@@ -365,6 +396,7 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
     ['odometer','fuel'].concat(['front','back','left','right']).concat(['abnormal']).forEach(function(k){});
     values['Odometer Photo Link'] = _photoLinks.odometer || '';
     values['Fuel Photo Link'] = _photoLinks.fuel || '';
+    values['Fuel Receipt Photo Link'] = _photoLinks.fuelReceipt || '';
     values['Photo Front Link'] = _photoLinks.front || '';
     values['Photo Back Link'] = _photoLinks.back || '';
     values['Photo Left Link'] = _photoLinks.left || '';
@@ -444,11 +476,17 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
     });
   }
 
-  function showModal(title, initialValues, onSubmit){
+  function showModal(title, initialValues, onSubmit, isEdit){
     var root = document.getElementById('svh-modal-root');
+    /* Rev (Issam, voice, 2026-12-28) — odometer-correction lock: only
+       applies when correcting an EXISTING record (isEdit), never when
+       creating a brand-new one, where typing the actual odometer is
+       normal and required. */
+    var odoLocked = !!isEdit && !isSafetyManager_();
     _photoLinks = {
       odometer: (initialValues && initialValues['Odometer Photo Link']) || '',
       fuel: (initialValues && initialValues['Fuel Photo Link']) || '',
+      fuelReceipt: (initialValues && initialValues['Fuel Receipt Photo Link']) || '',
       front: (initialValues && initialValues['Photo Front Link']) || '',
       back: (initialValues && initialValues['Photo Back Link']) || '',
       left: (initialValues && initialValues['Photo Left Link']) || '',
@@ -457,7 +495,7 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
     };
     var headerFields = ["Handover ID","Date","Time","Transfer Type","Vehicle Plate / No.","Vehicle Description"];
     var peopleFields = ["Employee Name"];
-    var readingFields = ["Odometer Reading (km)","Fuel Level (%)"];
+    var readingFields = ["Odometer Reading (km)","Fuel Level (%)","Fuel Paid By","Fuel Paid Value (SAR)"];
     var tailFields = ["Vehicle Condition","Flagged Abnormal","Abnormal Notes","Damage / Fault Details","Remarks","Confirmed By"];
     var fullWidthFields = {"Abnormal Notes":1,"Damage / Fault Details":1, "Remarks":1};
 
@@ -475,8 +513,11 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
         return '<div class="'+cls+'"><label>'+f+'</label><textarea data-field="'+f+'">'+String(v).replace(/</g,'&lt;')+'</textarea></div>';
       }
       var fLower = f.toLowerCase();
-      var inputType = fLower.indexOf('date') > -1 ? 'date' : (fLower.indexOf('time') > -1 ? 'time' : (fLower.indexOf('km)') > -1 ? 'number' : 'text'));
-      return '<div class="'+cls+'"><label>'+f+'</label><input type="'+inputType+'" data-field="'+f+'" value="'+vEscV+'"'+(f==='Handover ID'?' readonly':'')+'></div>';
+      var inputType = fLower.indexOf('date') > -1 ? 'date' : (fLower.indexOf('time') > -1 ? 'time' : ((fLower.indexOf('km)') > -1 || fLower.indexOf('sar)') > -1) ? 'number' : 'text'));
+      var isOdo = (f === 'Odometer Reading (km)');
+      var locked = odoLocked && isOdo;
+      return '<div class="'+cls+'"><label>'+f+(locked?' \u{1F512}':'')+'</label><input type="'+inputType+'" data-field="'+f+'" value="'+vEscV+'"'+(f==='Handover ID'?' readonly':'')+(locked?' disabled title="Only Safety Management can correct this field."':'')+'></div>'
+        + (locked ? '<div class="svh-field-note" style="grid-column:1/-1;font-size:11px;color:#9a3412;margin-top:-6px;">Locked \u2014 only Safety Management can correct a saved odometer reading.</div>' : '');
     }
 
     root.innerHTML = '<div class="svh-modal-bg" id="svh-modal-bg"><div class="svh-modal wide">'
@@ -485,7 +526,7 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
       + '<div class="svh-sec-hd">Record Details</div>' + headerFields.map(fieldHtml).join('')
       + '<div class="svh-sec-hd">Employee</div>' + peopleFields.map(fieldHtml).join('')
       + '<div class="svh-sec-hd">Vehicle Readings</div>' + readingFields.map(fieldHtml).join('')
-      + '<div class="svh-photo-row">' + photoBoxHtml('odometer','Odometer Photo', _photoLinks.odometer) + photoBoxHtml('fuel','Fuel Gauge Photo', _photoLinks.fuel) + '</div>'
+      + '<div class="svh-photo-row">' + photoBoxHtml('odometer','Odometer Photo', _photoLinks.odometer) + photoBoxHtml('fuel','Fuel Gauge Photo', _photoLinks.fuel) + photoBoxHtml('fuelReceipt','Fuel Receipt / Invoice Photo (if refueled)', _photoLinks.fuelReceipt) + '</div>'
       + '<div class="svh-sec-hd">Walk-Around Photos</div>'
       + '<div class="svh-photo-row">'
         + photoBoxHtml('front','Front', _photoLinks.front) + photoBoxHtml('back','Back', _photoLinks.back) + photoBoxHtml('left','Left Side', _photoLinks.left)
@@ -511,6 +552,14 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
       if (!values['Vehicle Condition']){ alert('Please select the vehicle condition.'); return; }
       if (values['Flagged Abnormal'] === 'Yes' && !values['Abnormal Notes']){
         alert('Please describe what was flagged as abnormal.');
+        return;
+      }
+      /* Defense in depth for the odometer lock above: the field is
+         disabled in the DOM, but re-check on save too, same as every
+         other permission check on this page, in case it was ever
+         tampered with client-side. */
+      if (odoLocked && String(values['Odometer Reading (km)']) !== String((initialValues||{})['Odometer Reading (km)']||'')){
+        alert('Only Safety Management can correct a saved odometer reading.');
         return;
       }
       var saveBtn = document.getElementById('svh-modal-save');
@@ -750,7 +799,7 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
           if (res && res.status === 'error'){ alert('Save failed: ' + (res.message||'unknown error')); reenable(); return; }
           close(); loadAll();
         }).catch(function(){ alert('Could not save — check your connection.'); reenable(); });
-      });
+      }, true);
     },
     remove: function(id){
       if (!can('delete')) return alert('You do not have permission to remove this record.');
@@ -771,13 +820,16 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
 
       function colHtml(title, r){
         if (!r) return '<div class="svh-report-col"><h4>'+title+'</h4><div class="svh-empty">No earlier record for this vehicle.</div></div>';
-        var photos = STD_PHOTO_FIELDS.map(function(f){ return photoCellHtml_(f, r[f]); }).join('');
+        var photos = STD_PHOTO_FIELDS.map(function(f){ return photoCellHtml_(f, r[f]); }).join('')
+          + (r['Fuel Receipt Photo Link'] ? photoCellHtml_('Fuel Receipt Photo Link', r['Fuel Receipt Photo Link']) : '');
         return '<div class="svh-report-col"><h4>'+title+' \u2014 '+vEsc(r[ID_FIELD])+'</h4>'
           + '<div class="svh-report-row"><span>Date/Time</span><b>'+vEsc(r['Date'])+' '+vEsc(r['Time'])+'</b></div>'
           + '<div class="svh-report-row"><span>Type</span><b>'+vEsc(r['Transfer Type'])+'</b></div>'
           + '<div class="svh-report-row"><span>Employee / By</span><b>'+vEsc(r['Employee Name']||r['Confirmed By'])+'</b></div>'
           + '<div class="svh-report-row"><span>Odometer</span><b>'+vEsc(r['Odometer Reading (km)'])+' km</b></div>'
           + '<div class="svh-report-row"><span>Fuel</span><b>'+vEsc(r['Fuel Level (%)'])+'%</b></div>'
+          + (r['Fuel Paid By'] ? '<div class="svh-report-row"><span>Fuel Paid By</span><b>'+vEsc(r['Fuel Paid By'])+'</b></div>' : '')
+          + (r['Fuel Paid Value (SAR)'] ? '<div class="svh-report-row"><span>Fuel Amount Paid</span><b>'+vEsc(r['Fuel Paid Value (SAR)'])+' SAR</b></div>' : '')
           + '<div class="svh-report-row"><span>Condition</span><b>'+vEsc(r['Vehicle Condition'])+'</b></div>'
           + (r['Flagged Abnormal']==='Yes' ? '<div class="svh-report-row diff"><span>Flagged</span><b>'+vEsc(r['Abnormal Notes'])+'</b></div>' : '')
           + (r['Damage / Fault Details'] ? '<div class="svh-report-row"><span>Damage/Faults</span><b>'+vEsc(r['Damage / Fault Details'])+'</b></div>' : '')
@@ -890,7 +942,17 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
     document.getElementById('svh-tb-report').disabled = disabled;
   }
 
-  document.addEventListener('DOMContentLoaded', function(){ setTimeout(loadAll, 100); });
+  document.addEventListener('DOMContentLoaded', function(){
+    setTimeout(loadAll, 100);
+    /* Rev (Issam, voice, 2026-12-28) — loadVehicles_() and loadUsers_()
+       were never actually called from anywhere on this page (the plate
+       autocomplete this was meant to feed has been silently empty since
+       it was added); wiring both in here alongside loadAll fixes that
+       and also loads the User Register the new Odometer-edit lock
+       below needs. */
+    loadVehicles_();
+    loadUsers_();
+  });
 })();
 </script>
 </body>
