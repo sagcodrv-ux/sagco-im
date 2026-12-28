@@ -125,7 +125,7 @@
   }
   var _reg = { headers: [], rows: [] };
   var _me = '';
-  var _photoLinks = {}; // odometer, fuel, front, back, left, right, abnormal
+  var _photoLinks = {}; // odometer, fuel, fuelReceipt, front, back, left, right, abnormal
   var _prevRecord = null;
   var root = document.getElementById('svhm-root');
 
@@ -169,6 +169,10 @@
     odoPhoto:     { en:'Odometer Photo', ar:'صورة عداد المسافات' },
     fuelLbl:      { en:'Fuel Level', ar:'مستوى الوقود' },
     fuelPhoto:    { en:'Fuel Gauge Photo', ar:'صورة مؤشر الوقود' },
+    fuelReceiptPhoto: { en:'Fuel Receipt / Invoice Photo (fuel level went up)', ar:'صورة فاتورة/إيصال الوقود (ارتفع مستوى الوقود)' },
+    fuelPaidByLbl: { en:'Fuel Paid By', ar:'جهة دفع الوقود' },
+    fuelPaidCompany: { en:'Company', ar:'الشركة' },
+    fuelPaidPersonal: { en:'Personal Funds', ar:'مبلغ شخصي' },
     secPhotos:    { en:'Walk-Around Photos (now)', ar:'صور الفحص الخارجي (الآن)' },
     photosHint:   { en:'Same 5 angles every time, so it\u2019s easy to compare with the photos above.', ar:'نفس الزوايا الخمس في كل مرة، لتسهيل المقارنة مع الصور أعلاه.' },
     photoFront:   { en:'Front', ar:'الأمام' },
@@ -207,6 +211,7 @@
     diffNow:      { en:'now', ar:'الآن' },
     errCond:      { en:'Please select the vehicle condition.', ar:'يرجى اختيار حالة المركبة.' },
     errFlagNote:  { en:'Please describe what\u2019s different.', ar:'يرجى وصف ما هو مختلف.' },
+    errOdoLower:  { en:'Odometer reading can\u2019t be lower than the last recorded reading ({last} km). Please check the number.', ar:'لا يمكن أن تكون قراءة العداد أقل من آخر قراءة مسجّلة ({last} كم). يرجى التحقق من الرقم.' },
     seqBlocked:   { en:'\u26a0 This vehicle hasn\u2019t been handed over yet \u2014 the last record for it is also a Takeover. A Takeover can only be logged right after a Handover.', ar:'\u26a0 لم يتم تسليم هذه المركبة بعد \u2014 آخر سجل لها هو أيضًا استلام. لا يمكن تسجيل استلام إلا بعد تسليم.' },
     errSaveFailed:{ en:'Save failed: ', ar:'فشل الحفظ: ' },
     errNetSave:   { en:'Could not reach the server \u2014 check your connection.', ar:'تعذر الوصول إلى الخادم \u2014 تحقق من اتصالك.' },
@@ -461,7 +466,7 @@
       + '<div class="svhm-field"><label>' + t('dateLbl') + '</label><input type="date" id="svhm-f-date" value="' + now.toISOString().slice(0,10) + '"></div>'
       + '<div class="svhm-field"><label>' + t('timeLbl') + '</label><input type="time" id="svhm-f-time" value="' + now.toTimeString().slice(0,5) + '"></div>'
       + '<div class="svhm-field"><label>' + t('plateLbl') + '</label>'
-        + '<div style="display:flex;gap:8px"><input type="text" id="svhm-f-plate" list="svhm-plate-list" placeholder="' + t('platePh') + '" onblur="SVHM.onPlateBlur()" style="flex:1">'
+        + '<div style="display:flex;gap:8px"><input type="text" id="svhm-f-plate" list="svhm-plate-list" placeholder="' + t('platePh') + '" onblur="SVHM.onPlateBlur()" oninput="SVHM.onPlateInput()" style="flex:1">'
         + '<button type="button" class="svhm-btn svhm-btn-ghost" style="width:auto;margin-top:0;white-space:nowrap" onclick="SVHM.onPlateBlur()">' + t('verifyBtn') + '</button></div>'
         + '<datalist id="svhm-plate-list">' + _vehicles.map(function(p){ return '<option value="'+esc(p)+'">'; }).join('') + '</datalist>'
         + '<div class="svhm-err" id="svhm-f-plate-err" style="display:none;margin-top:6px"></div></div>'
@@ -482,6 +487,14 @@
           }).join('') + '</div>'
         + '<div class="svhm-card-meta" id="svhm-fuel-diff"></div></div>'
       + photoBoxHtml('fuel', t('fuelPhoto'), true)
+      + '<div id="svhm-receipt-wrap" style="display:none">'
+        + '<div class="svhm-field"><label>' + t('fuelPaidByLbl') + '</label><select id="svhm-f-fuelpaidby" onchange="SVHM.onFuelPaidByChange()">'
+          + '<option value="">\u2014</option>'
+          + '<option value="Company">' + t('fuelPaidCompany') + '</option>'
+          + '<option value="Personal Funds">' + t('fuelPaidPersonal') + '</option>'
+          + '</select></div>'
+        + '<div id="svhm-receipt-photo-wrap" style="display:none">' + photoBoxHtml('fuelReceipt', t('fuelReceiptPhoto'), true) + '</div>'
+        + '</div>'
 
       + '<div class="svhm-section-title">' + t('secPhotos') + '</div>'
       + '<div class="svhm-section-hint">' + t('photosHint') + '</div>'
@@ -520,6 +533,29 @@
       + '</div>';
   }
 
+  /* Rev (Issam, voice, 2026-12-28) — "once I click the vehicle plate
+     number, the vehicle description should show automatically" —
+     pulled the lookup/autofill part of onPlateBlur() out into its own
+     function so onPlateInput() (below) can fire it the instant a
+     complete, valid plate is on screen (picking a suggestion from the
+     datalist sets the value in one go), without waiting for the field
+     to lose focus or for the Verify button. */
+  function lookupPlate_(plate){
+    _prevRecord = plate ? lastRecordForPlate_(plate) : null;
+    var box = document.getElementById('svhm-prev-box');
+    if (box) box.innerHTML = prevBoxHtml_(_prevRecord);
+    checkSequence_();
+    renderOdoDiff_(); renderFuelDiff_(); updateReceiptVisibility_();
+    /* "the vehicle description should be same": same plate, same
+       vehicle, so pull its description forward from the last record
+       too, the same way the Last Record box pulls odometer/fuel/
+       condition forward. Only fills it in when the guard hasn't
+       already typed something of their own here. */
+    var vdescEl = document.getElementById('svhm-f-vdesc');
+    if (vdescEl && !vdescEl.value.trim() && _prevRecord && _prevRecord['Vehicle Description']){
+      vdescEl.value = _prevRecord['Vehicle Description'];
+    }
+  }
   function onPlateBlur(){
     var inp = document.getElementById('svhm-f-plate');
     var raw = (inp||{}).value || '';
@@ -530,17 +566,27 @@
       var box0 = document.getElementById('svhm-prev-box');
       if (box0) box0.innerHTML = prevBoxHtml_(null);
       checkSequence_();
-      renderOdoDiff_(); renderFuelDiff_();
+      renderOdoDiff_(); renderFuelDiff_(); updateReceiptVisibility_();
       return;
     }
     if (errEl) errEl.style.display = 'none';
     var plate = normalizePlate_(raw);
     if (inp) inp.value = plate;
-    _prevRecord = plate ? lastRecordForPlate_(plate) : null;
-    var box = document.getElementById('svhm-prev-box');
-    if (box) box.innerHTML = prevBoxHtml_(_prevRecord);
-    checkSequence_();
-    renderOdoDiff_(); renderFuelDiff_();
+    lookupPlate_(plate);
+  }
+  /* Fires on every keystroke, but only acts once the value already
+     forms a complete, valid plate — so it doesn't flash a format error
+     or rewrite the field while the guard is still mid-type. Selecting
+     a suggestion from the datalist sets a complete value immediately,
+     which is exactly what this is for; typing the full plate by hand
+     without ever blurring the field also benefits. Doesn't touch
+     #svhm-f-plate-err or normalize/rewrite the input — onPlateBlur()
+     still does that cleanup once the guard actually leaves the field. */
+  function onPlateInput(){
+    var inp = document.getElementById('svhm-f-plate');
+    var raw = (inp||{}).value || '';
+    if (!PLATE_RE.test(raw.trim())) return;
+    lookupPlate_(normalizePlate_(raw.trim()));
   }
 
   /* Rev (Issam, voice, 2026-12-28) — "what is the last odometer, and how
@@ -583,6 +629,31 @@
       el.classList.toggle('active', el.getAttribute('data-val') === val);
     });
     renderFuelDiff_();
+    updateReceiptVisibility_();
+  }
+  /* Rev (Issam, voice, 2026-12-28) — "if the fuel level is increased
+     ... a photo of the petrol receipt": the car was refueled since the
+     last record, so ask for the fuel slip/invoice as evidence. Only
+     shown when the new level is higher than the last one, and not
+     required. Called both when the fuel button is tapped and when the
+     plate is (re-)verified, since either can change which is "last". */
+  function updateReceiptVisibility_(){
+    var last = _prevRecord ? parseFloat(_prevRecord['Fuel Level (%)']) : NaN;
+    var now = parseFloat((document.getElementById('svhm-f-fuel')||{}).value);
+    var wrap = document.getElementById('svhm-receipt-wrap');
+    if (wrap) wrap.style.display = (!isNaN(last) && !isNaN(now) && now > last) ? 'block' : 'none';
+    onFuelPaidByChange();
+  }
+  /* Rev (Issam, voice, 2026-12-28) — "if it's personal fund, in that
+     case the photo will come for the invoice": the receipt photo is
+     only asked for when the guard says they paid for the fuel
+     themselves, not when it's filled through the company (tracked
+     separately, e.g. a fuel card) — so nest its visibility one level
+     deeper than the Fuel Paid By choice itself. */
+  function onFuelPaidByChange(){
+    var val = (document.getElementById('svhm-f-fuelpaidby')||{}).value;
+    var photoWrap = document.getElementById('svhm-receipt-photo-wrap');
+    if (photoWrap) photoWrap.style.display = (val === 'Personal Funds') ? 'block' : 'none';
   }
 
   /* Rev (Issam, voice, 2026-12-27) — Handover and Takeover must alternate:
@@ -617,6 +688,19 @@
     if (!cond){ errEl.textContent = t('errCond'); errEl.style.display = 'block'; return; }
     if (flagged && !flagNote){ errEl.textContent = t('errFlagNote'); errEl.style.display = 'block'; return; }
 
+    /* Rev (Issam, voice, 2026-12-28) — "how is the odometer 312,000 when
+       the previous one was 345,000?": an odometer can never go backward,
+       so block the save outright rather than just showing the diff line
+       in red. Equal is fine (no driving since last record); only a drop
+       is refused. */
+    var odoNow = parseFloat((document.getElementById('svhm-f-odo')||{}).value);
+    var odoLast = _prevRecord ? parseFloat(_prevRecord['Odometer Reading (km)']) : NaN;
+    if (!isNaN(odoNow) && !isNaN(odoLast) && odoNow < odoLast){
+      errEl.textContent = t('errOdoLower').replace('{last}', odoLast);
+      errEl.style.display = 'block';
+      return;
+    }
+
     var btn = document.getElementById('svhm-f-submit');
     btn.disabled = true; btn.textContent = t('savingBtn');
 
@@ -638,6 +722,8 @@
       'Odometer Photo Link': _photoLinks.odometer || '',
       'Fuel Level (%)': document.getElementById('svhm-f-fuel').value,
       'Fuel Photo Link': _photoLinks.fuel || '',
+      'Fuel Paid By': (document.getElementById('svhm-f-fuelpaidby')||{}).value || '',
+      'Fuel Receipt Photo Link': _photoLinks.fuelReceipt || '',
       'Photo Front Link': _photoLinks.front || '',
       'Photo Back Link': _photoLinks.back || '',
       'Photo Left Link': _photoLinks.left || '',
@@ -685,6 +771,8 @@
     onFlagChange: onFlagChange,
     onFuelPick: onFuelPick,
     onOdoInput: onOdoInput,
+    onFuelPaidByChange: onFuelPaidByChange,
+    onPlateInput: onPlateInput,
     submitNew: submitNew,
     toggleLang: function(){ setLang(_lang === 'ar' ? 'en' : 'ar'); }
   };
