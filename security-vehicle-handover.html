@@ -213,6 +213,11 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
     "Damage / Fault Details","Remarks","Confirmed By"];
   var FUEL_PAID_BY_OPTS = ["Company","Personal Funds"];
   var SELECT_FIELDS = { "Vehicle Condition": CONDITIONS, "Transfer Type": TRANSFER_TYPES, "Fuel Level (%)": FUEL_LEVELS, "Flagged Abnormal": FLAGGED_OPTS, "Fuel Paid By": FUEL_PAID_BY_OPTS };
+  /* Rev (Issam, voice, 2026-12-28) — "fuel arranged by, not paid by":
+     display-only relabeling. The column name in the sheet stays "Fuel
+     Paid By" (so nothing about the data/header changes) — this only
+     swaps what the modal and Report show on screen. */
+  var FIELD_LABELS = { "Fuel Paid By": "Fuel Arranged By" };
   var STATUS_COL = "Record Status";
   var STD_PHOTO_FIELDS = ["Photo Front Link","Photo Back Link","Photo Left Link","Photo Right Link"];
 
@@ -381,10 +386,12 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
         : cond === 'Under Maintenance' ? '<span class="svh-badge blu">Maintenance</span>' : '—';
       var type = typeIdx>=0 ? String(r[typeIdx]||'') : '';
       var typeBadge = type === 'Takeover' ? '<span class="svh-badge blu">Takeover</span>' : (type === 'Handover' ? '<span class="svh-badge blu">Handover</span>' : '—');
+      var gapKm = unaccountedGapKmFor_(r[vehIdx], id, type, r[odoIdx]);
+      var gapBadge = (gapKm !== null && gapKm > 0) ? ' <span class="svh-badge red" title="Vehicle moved before this Takeover with no record of who drove it">\u26a0 '+gapKm+' km unaccounted</span>' : '';
       var flagged = flagIdx>=0 && String(r[flagIdx]||'')==='Yes';
       var who = (empIdx>=0 && r[empIdx]) ? r[empIdx] : (byIdx>=0 ? r[byIdx] : '');
       return '<tr class="'+(String(id)===String(_selected)?'sel':'')+'" onclick="SVH.selectRow(\''+vEsc(id)+'\')">'
-        + '<td>'+vEsc(id)+'</td><td>'+vEsc(r[dateIdx])+'</td><td>'+vEsc(r[timeIdx])+'</td><td>'+typeBadge+'</td><td>'+vEsc(r[vehIdx])+'</td>'
+        + '<td>'+vEsc(id)+'</td><td>'+vEsc(r[dateIdx])+'</td><td>'+vEsc(r[timeIdx])+'</td><td>'+typeBadge+gapBadge+'</td><td>'+vEsc(r[vehIdx])+'</td>'
         + '<td>'+vEsc(who)+'</td><td>'+vEsc(r[odoIdx])+'</td><td>'+vEsc(r[fuelIdx])+'</td>'
         + '<td>'+condBadge+'</td><td>'+(flagged ? '<span class="svh-badge red">⚠ Yes</span>' : '—')+'</td></tr>';
     }).join('');
@@ -530,16 +537,16 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
         var opts = '<option value=""></option>' + SELECT_FIELDS[f].map(function(o){
           return '<option value="'+vEsc(o)+'"'+(o===v?' selected':'')+'>'+o+'</option>';
         }).join('');
-        return '<div class="'+cls+'"><label>'+f+'</label><select data-field="'+f+'">'+opts+'</select></div>';
+        return '<div class="'+cls+'"><label>'+(FIELD_LABELS[f]||f)+'</label><select data-field="'+f+'">'+opts+'</select></div>';
       }
       if (fullWidthFields[f]){
-        return '<div class="'+cls+'"><label>'+f+'</label><textarea data-field="'+f+'">'+String(v).replace(/</g,'&lt;')+'</textarea></div>';
+        return '<div class="'+cls+'"><label>'+(FIELD_LABELS[f]||f)+'</label><textarea data-field="'+f+'">'+String(v).replace(/</g,'&lt;')+'</textarea></div>';
       }
       var fLower = f.toLowerCase();
       var inputType = fLower.indexOf('date') > -1 ? 'date' : (fLower.indexOf('time') > -1 ? 'time' : ((fLower.indexOf('km)') > -1 || fLower.indexOf('sar)') > -1) ? 'number' : 'text'));
       var isOdo = (f === 'Odometer Reading (km)');
       var locked = odoLocked && isOdo;
-      return '<div class="'+cls+'"><label>'+f+(locked?' \u{1F512}':'')+'</label><input type="'+inputType+'" data-field="'+f+'" value="'+vEscV+'"'+(f==='Handover ID'?' readonly':'')+(locked?' disabled title="Only Safety Management can correct this field."':'')+'></div>'
+      return '<div class="'+cls+'"><label>'+(FIELD_LABELS[f]||f)+(locked?' \u{1F512}':'')+'</label><input type="'+inputType+'" data-field="'+f+'" value="'+vEscV+'"'+(f==='Handover ID'?' readonly':'')+(locked?' disabled title="Only Safety Management can correct this field."':'')+'></div>'
         + (locked ? '<div class="svh-field-note" style="grid-column:1/-1;font-size:11px;color:#9a3412;margin-top:-6px;">Locked \u2014 only Safety Management can correct a saved odometer reading.</div>' : '');
     }
 
@@ -655,6 +662,25 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
     if (!matches.length) return null;
     matches.sort(function(a,b){ return String(b[ID_FIELD]||'').localeCompare(String(a[ID_FIELD]||'')); });
     return matches[0];
+  }
+
+  /* Rev (Issam, voice, 2026-12-28) — "the handover odometer is 315,000
+     and the takeover is 330,000 — this 15,000 km, where was it done?":
+     the Kilometres-per-Use chart only measures a vehicle while someone
+     has it checked out (Takeover \u2192 Handover). It never looks at the
+     OTHER gap — Handover \u2192 next Takeover — when the vehicle should be
+     sitting in the plant, not moving at all. If the odometer at the next
+     Takeover is higher than it was at the last Handover, that distance
+     was driven with nobody's name on it. Returns the gap in km (0 means
+     checked, no discrepancy; null means this isn't a Takeover-right-
+     after-a-Handover pair at all, so there's nothing to compare). */
+  function unaccountedGapKmFor_(plate, id, type, odoVal){
+    if (String(type||'') !== 'Takeover') return null;
+    var prev = lastRecordBefore_(plate, id);
+    if (!prev || String(prev['Transfer Type']||'') !== 'Handover') return null;
+    var o1 = parseFloat(prev['Odometer Reading (km)']), o2 = parseFloat(odoVal);
+    if (isNaN(o1) || isNaN(o2)) return null;
+    return o2 - o1;
   }
 
   /* Every Takeover→Handover pair for a vehicle, in order = every
@@ -899,7 +925,7 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
           + '<div class="svh-report-row"><span>Employee / By</span><b>'+vEsc(r['Employee Name']||r['Confirmed By'])+'</b></div>'
           + '<div class="svh-report-row"><span>Odometer</span><b>'+vEsc(r['Odometer Reading (km)'])+' km</b></div>'
           + '<div class="svh-report-row"><span>Fuel</span><b>'+vEsc(r['Fuel Level (%)'])+'%</b></div>'
-          + (r['Fuel Paid By'] ? '<div class="svh-report-row"><span>Fuel Paid By</span><b>'+vEsc(r['Fuel Paid By'])+'</b></div>' : '')
+          + (r['Fuel Paid By'] ? '<div class="svh-report-row"><span>Fuel Arranged By</span><b>'+vEsc(r['Fuel Paid By'])+'</b></div>' : '')
           + (r['Fuel Paid Value (SAR)'] ? '<div class="svh-report-row"><span>Fuel Amount Paid</span><b>'+vEsc(r['Fuel Paid Value (SAR)'])+' SAR</b></div>' : '')
           + '<div class="svh-report-row"><span>Condition</span><b>'+vEsc(r['Vehicle Condition'])+'</b></div>'
           + (r['Flagged Abnormal']==='Yes' ? '<div class="svh-report-row diff"><span>Flagged</span><b>'+vEsc(r['Abnormal Notes'])+'</b></div>' : '')
@@ -916,6 +942,22 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
         if (!isNaN(f1) && !isNaN(f2) && f1 !== f2) fuelDiff = '<div class="svh-report-row diff"><span>Fuel changed since last record</span><b>'+(f2-f1>0?'+':'')+(f2-f1)+'%</b></div>';
       }
 
+      /* Rev (Issam, voice, 2026-12-28) — "the handover odometer is
+         315,000 and the takeover is 330,000 \u2014 this 15,000 km, where
+         was it done?" / "it should be mentioned that there is no
+         discrepancy between handover and takeover": a clear line either
+         way, not silence when everything checks out. */
+      var gapKm = unaccountedGapKmFor_(rec['Vehicle Plate / No.'], id, rec['Transfer Type'], rec['Odometer Reading (km)']);
+      var idleGapHtml = '';
+      if (gapKm !== null){
+        idleGapHtml = (gapKm > 0)
+          ? '<div class="svh-report-row diff" style="background:rgba(240,104,92,.12);border-radius:6px;padding:8px;margin-bottom:10px;border:none">'
+            + '<span style="font-weight:700;color:var(--svh-red)">\u26a0 Unaccounted km</span><b style="color:var(--svh-red)">'+gapKm+' km</b></div>'
+            + '<div style="font-size:11.5px;color:var(--svh-red);margin:-6px 0 10px">The vehicle moved '+gapKm+' km between the last Handover ('+vEsc(prev[ID_FIELD])+', '+vEsc(prev['Odometer Reading (km)'])+' km) and this Takeover ('+vEsc(rec['Odometer Reading (km)'])+' km), with no record of who drove it.</div>'
+          : '<div class="svh-report-row" style="background:rgba(79,203,158,.12);border-radius:6px;padding:8px;margin-bottom:10px;border:none">'
+            + '<span style="font-weight:700;color:var(--svh-grn)">\u2713 No discrepancy</span><b style="color:var(--svh-grn)">Odometer matches the last Handover ('+vEsc(prev[ID_FIELD])+')</b></div>';
+      }
+
       var statHtml = '';
       var stats = usageStatsForPlate_(rec['Vehicle Plate / No.']);
       if (stats.uses.length){
@@ -930,7 +972,6 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
             + '</div>';
         }
         statHtml = '<div class="svh-report-col" style="margin-top:12px"><h4>Kilometres per Use \u2014 '+vEsc(rec['Vehicle Plate / No.'])+'</h4>'
-          + mileageChartSvg_(stats, id)
           + summaryLine
           + '</div>';
       }
@@ -958,7 +999,6 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
             + '</div>';
         }
         dayHtml = '<div class="svh-report-col" style="margin-top:12px"><h4>Kilometres per Day \u2014 '+vEsc(rec['Vehicle Plate / No.'])+'</h4>'
-          + dayChartSvg_(dayStats, rec['Date'])
           + dayNote
           + '</div>';
       }
@@ -986,7 +1026,6 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
             + '</div>';
         }
         shiftHtml = '<div class="svh-report-col" style="margin-top:12px"><h4>Kilometres per Shift \u2014 '+vEsc(rec['Vehicle Plate / No.'])+'</h4>'
-          + shiftChartSvg_(shiftStats, thisShiftKey)
           + shiftNote
           + '</div>';
       }
@@ -994,6 +1033,7 @@ table.svh-tbl{width:100%;border-collapse:collapse;font-size:11px}
       var root = document.getElementById('svh-modal-root');
       root.innerHTML = '<div class="svh-modal-bg" id="svh-report-bg"><div class="svh-modal wide">'
         + '<h3>Report \u2014 ' + vEsc(id) + ' (' + vEsc(rec['Vehicle Plate / No.']) + ')</h3>'
+        + (idleGapHtml ? '<div style="margin-bottom:4px">' + idleGapHtml + '</div>' : '')
         + (odoDiff || fuelDiff ? '<div class="svh-report-col" style="margin-bottom:12px">' + odoDiff + fuelDiff + '</div>' : '')
         + '<div class="svh-report-cols">' + colHtml('Previous Record', prev) + colHtml('This Record', rec) + '</div>'
         + statHtml
