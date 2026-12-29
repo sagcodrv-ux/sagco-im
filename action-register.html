@@ -31,7 +31,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
   --am-text-dim:rgba(255,255,255,.35); --am-border:rgba(255,255,255,.08);
   --am-border-gold:rgba(201,168,76,.35);
   --am-blue:#5B9BD5; --am-red:#F0685C; --am-amb:#E8B339; --am-grn:#4FCB9E;
-  --am-purple:#B07CE8; /* Rev.231 (Issam, voice, 2026-12-29) — "Awaiting IMS Manager Approval" badge, kept visually distinct from severity (amber=High/red=Critical) and status (blue=Open) so it reads as its own thing */
+  --am-purple:#B07CE8; /* Rev.231/233 (Issam, voice, 2026-12-29) — "Awaiting <Closure Approver> Approval" badge, kept visually distinct from severity (amber=High/red=Critical) and status (blue=Open) so it reads as its own thing */
   background:var(--am-bg); color:var(--am-text); margin:0; padding:24px; min-height:100vh;
 }
 .am-wrap *{box-sizing:border-box}
@@ -191,12 +191,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     var idIdx = colIdx(h,'CAPA ID'), typeIdx = colIdx(h,'Type'), descIdx = colIdx(h,'Description'),
         sevIdx = colIdx(h,'Severity'), scoreIdx = colIdx(h,'Risk Score'), statusIdx = colIdx(h,'Status'),
         stageIdx = colIdx(h,'Process Stage'), ownerIdx = colIdx(h,'Owner'), dueIdx = colIdx(h,'Due Date'),
-        // Rev.231 (Issam, voice, 2026-12-29) — "it should be a visible
-        // status or badge for plan filled in, waiting for Safety
-        // Manager approval": these three, together with Severity,
-        // are what tell that state apart from "CA Plan" stage still
-        // being written — see needsApprovalBadge() below.
-        caActionIdx = colIdx(h,'Corrective Action'), caApprovedIdx = colIdx(h,'CA Plan Approved'),
+        // Rev.233 (Issam, voice, 2026-12-29) — reverted Rev.231's
+        // plan-stage badge ("approve this is not in this time... this
+        // is after executing the CAPA"): the badge now reflects F-04
+        // closure-approval instead — a Completed, Critical/Major CAPA
+        // whose effectiveness verification passed and is waiting on
+        // the named Closure Approver. See needsApprovalBadge() below.
+        caActionIdx = colIdx(h,'Corrective Action'), pendingClosureIdx = colIdx(h,'Pending Closure Confirmation'),
+        closureApproverIdx = colIdx(h,'Closure Approver'),
         srcIdx = colIdx(h,'Source'), srcIncIdx = colIdx(h,'Source Incident ID'), srcObsIdx = colIdx(h,'Source Observation Case ID'),
         // Rev.05 (Issam, 2026-10-12) — LOTO Station Audit Log hand-off,
         // same provenance pattern as Source Incident ID/Source
@@ -298,7 +300,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         'Owner': ownerIdx>=0 ? r[ownerIdx] : '',
         'Due Date': dueIdx>=0 ? r[dueIdx] : '',
         'Corrective Action': caActionIdx>=0 ? r[caActionIdx] : '',
-        'CA Plan Approved': caApprovedIdx>=0 ? r[caApprovedIdx] : '',
+        'Pending Closure Confirmation': pendingClosureIdx>=0 ? r[pendingClosureIdx] : '',
+        'Closure Approver': closureApproverIdx>=0 ? r[closureApproverIdx] : '',
         'Source': srcIdx>=0 ? r[srcIdx] : '',
         'Source Incident ID': srcIncIdx>=0 ? r[srcIncIdx] : '',
         'Source Observation Case ID': srcObsIdx>=0 ? r[srcObsIdx] : '',
@@ -377,22 +380,25 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     if (!v) return '<span class="badge b-blue">Open</span>';
     return '<span class="badge b-blue">'+escHtml(v)+'</span>';
   }
-  // Rev.231 (Issam, voice, 2026-12-29) — true only for the exact gap
-  // flagged: a Critical/Major CAPA whose owner has written real
-  // corrective-action content, isn't approved yet, and isn't already
-  // Closed. Both this state and "still being written" show Process
-  // Stage = CA Plan / Status = Open, so without this check they were
-  // indistinguishable on the register — this is what tells them apart.
+  // Rev.233 (Issam, voice, 2026-12-29) — reverted Rev.231's plan-stage
+  // condition ("approve this is not in this time... this is after
+  // executing the CAPA"): true now for the closure-stage gap instead —
+  // a Critical/Major CAPA that's Completed (effectiveness verification
+  // already passed) and flagged Pending Closure Confirmation, waiting
+  // on the named Closure Approver (capa-wizard.js's
+  // confirmCapaClosure_()/isClosureApprover_()).
   function needsApprovalBadge(r){
     var sev = String(r.Severity||'').trim().toLowerCase();
-    if (sev !== 'critical' && sev !== 'major') return false; // badgeForSeverity() displays 'Major' as 'High' — same severity tiers capa-wizard.js gates CA Plan approval on
-    if (String(r.Status||'').trim().toLowerCase() === 'closed') return false;
-    if (String(r['CA Plan Approved']||'').trim().toLowerCase() === 'yes') return false;
-    if (!String(r['Corrective Action']||'').trim()) return false;
+    if (sev !== 'critical' && sev !== 'major') return false; // badgeForSeverity() displays 'Major' as 'High' — same severity tiers capa-wizard.js gates closure approval on
+    if (String(r.Status||'').trim().toLowerCase() !== 'completed') return false;
+    if (String(r['Pending Closure Confirmation']||'').trim().toLowerCase() !== 'yes') return false;
     return true;
   }
   function processStageCell(r){
-    if (needsApprovalBadge(r)) return '<span class="badge b-purple">Awaiting Safety Manager Approval</span>';
+    if (needsApprovalBadge(r)) {
+      var approver = String(r['Closure Approver']||'').trim();
+      return '<span class="badge b-purple">Awaiting ' + (approver ? escHtml(approver) + "'s" : 'Closure') + ' Approval</span>';
+    }
     return r['Process Stage'] ? escHtml(r['Process Stage']) : '<span class="action-dim">—</span>';
   }
 

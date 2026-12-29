@@ -491,12 +491,15 @@
       score: '', severity: null,
       containment: '', containmentDate: '',
       rcaMethod: '', rcaDetail: '', rcaImmediateCause: '', rcaSystemContributor: '',
-      caAction: '', caOwner: '', caOwnerEmail: '', caDueDate: '', caApproved: false, ownerManualMode: false,
-      /* Rev.231 (Issam, voice, 2026-12-29) — true once the Safety
-         Manager has already been emailed that this CAPA's plan is
-         ready for approval, so notifyCapaReadyForApproval_() fires
-         only once per CAPA, not on every later Save & Continue Later. */
-      approvalRequested: false,
+      caAction: '', caOwner: '', caOwnerEmail: '', caDueDate: '', ownerManualMode: false,
+      /* Rev.233 (Issam, voice, 2026-12-29) — replaces Rev.231's plan-
+         approval checkbox (caApproved/approvalRequested, reverted):
+         for Critical/Major, the owner names a manager — not
+         themselves — who will later confirm this CAPA's closure. See
+         closureApproverFieldHTML(), and closureApprovalRequested below
+         for the one-time-email gate at F-04, not at the plan step. */
+      closureApprover: '', closureApproverEmail: '', closureApproverManualMode: false,
+      closureApprovalRequested: false,
       status: 'Open',
       initialEvidenceFiles: [], /* File objects pending upload, in-memory only — can't survive a page reload/resume */
       initialEvidenceUrls: [], /* already-uploaded links — restored from the sheet when resuming a CAPA that has some */
@@ -699,6 +702,22 @@
   }
   function currentUserName() {
     return (global.IMS_AUTH && IMS_AUTH.getUser()) ? IMS_AUTH.getUser().name : 'Unknown';
+  }
+  /* Rev.233 (Issam, voice, 2026-12-29) — "at least once the user
+     specify the person [who closes it]... because perhaps it can be
+     the safety manager, perhaps it can be... the plant manager...
+     or anybody else": closure approval for a Critical/Major CAPA is
+     gated to the SPECIFIC named manager the owner picked at Step 4
+     (closureApproverFieldHTML()), matched by email — not to a fixed
+     role like Safety Manager/HSEEM, since not every CAPA is a safety
+     matter. Superadmin can always confirm, same as every other
+     closing/reopening gate in this file. */
+  function isClosureApprover_(approverEmail) {
+    if (!global.IMS_AUTH) return true;
+    var session = IMS_AUTH.getUser();
+    if (!session) return true;
+    if (session.role === 'superadmin') return true;
+    return !!(approverEmail && session.email && session.email.trim().toLowerCase() === String(approverEmail).trim().toLowerCase());
   }
 
   /* ── Next real ID — read the live sheet, don't guess ─────────
@@ -1331,14 +1350,19 @@
      shown only on a CAPA that was auto-switched from an Action (never
      on one deliberately raised as a CAPA from the start — there's no
      "Action" to go back to for those), only to the Safety Manager or
-     Super Admin, and only before the corrective action plan has been
-     approved — once approved, the CAPA stays a CAPA for good, same as
-     every other approval gate in this file. A two-step reveal (banner
-     with a button → reason box with Confirm/Cancel), matching this
-     file's existing Revert/Reopen pattern of a required, logged reason
-     rather than a bare confirm(). */
+     Super Admin. A two-step reveal (banner with a button → reason box
+     with Confirm/Cancel), matching this file's existing Revert/Reopen
+     pattern of a required, logged reason rather than a bare confirm().
+     Rev.233 (Issam, voice, 2026-12-29) — the old cutoff was "before
+     the CA Plan is approved" (Rev.231's plan-approval checkbox, since
+     reverted). This function is only ever rendered from the 4-step
+     wizard's own render() (see the one call site above it), never from
+     openImplementationPanel()'s separate screen — so once a CAPA's
+     Definition Complete flips to Yes and it reopens straight into
+     Implementation & Closure instead, this block is already
+     unreachable by construction. No explicit stage check is needed. */
   function downgradeBlockHTML() {
-    if (!state.capaId || !state.autoEscalatedFromAction || state.caApproved) return '';
+    if (!state.capaId || !state.autoEscalatedFromAction) return '';
     if (!canDowngrade()) return '';
     if (!state.downgradeOpen) {
       return '<div class="cw-sev-banner neutral" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
@@ -1367,7 +1391,6 @@
   function submitDowngrade() {
     if (saving) return;
     if (!canDowngrade()) { alert('Downgrading a CAPA back to a plain Action is restricted to the Safety Manager or Super Admin.'); return; }
-    if (state.caApproved) { alert('This CAPA\'s corrective action plan is already approved — it can no longer be downgraded to a plain Action.'); return; }
     var reasonEl = document.getElementById('cw-downgrade-reason');
     var reason = (reasonEl ? reasonEl.value : state.downgradeReasonDraft || '').trim();
     if (!reason) { alert('A reason is required to downgrade this CAPA.'); return; }
@@ -1589,6 +1612,19 @@
   }
 
   /* ── Step 4: Corrective Action Plan ──────────────────────── */
+  // Rev.233 (Issam, voice, 2026-12-29) — reverted the Rev.231 plan-
+  // approval gate ("the incident form will be filled only by one
+  // person... approve this is not in this time, this is after
+  // executing the CAPA and after finishing the CAPA"): a Critical/
+  // Major CAPA has no execution step yet at THIS point (Step 4 is
+  // still just the plan), so approving here was approving nothing
+  // real — the actual approval that matters is at F-04 Effectiveness
+  // Verification & Closure, once the work is actually done. See
+  // submitVerification()/renderImplBody()'s Pending Closure
+  // Confirmation branch below. What Critical/Major still needs here
+  // is naming WHO that closure approver will be — "the owner should
+  // define who's the person that will close it... it's a
+  // responsibility" — not approving anything yet.
   function stepCAPlan() {
     var needsApproval = state.severity && (state.severity.key === 'Critical' || state.severity.key === 'Major');
     return ''
@@ -1597,12 +1633,45 @@
       + '<div class="cw-field"><label>Due date</label>'
       + '<input type="date" id="cw-ca-due" value="' + esc(state.caDueDate) + '">'
       + (state.severity ? '<div class="cw-hint">Closure target for ' + displaySeverityLabel_(state.severity.key) + ': ' + state.severity.closureDays + ' days from raise date.</div>' : '') + '</div>'
-      + (needsApproval
-        ? '<div class="cw-field"><label style="display:flex;align-items:center;gap:8px">'
-          + '<input type="checkbox" id="cw-ca-approved" style="width:auto"' + (state.caApproved ? ' checked' : '') + '> '
-          + 'Safety Manager has reviewed and approved this plan before implementation'
-          + '</label><div class="cw-hint">Required for Critical/High before this can move to Implementation, per proc-c10.html step 4. You can still save without it via Save &amp; Continue Later — the Safety Manager is emailed automatically once the plan has content.</div></div>'
-        : '');
+      + (needsApproval ? closureApproverFieldHTML(false) : '');
+  }
+
+  /* Rev.233 (Issam, voice, 2026-12-29) — "let's put the dropdown... it
+     should be on the manager position" and "the closer shouldn't be
+     the same person as the owner" (so an independent person checks
+     the work was really done, not the person who did it). Mirrors
+     ownerFieldHTML()'s registered-users/manual-entry pattern, but the
+     list is filtered to Job Title containing "Manager" and the CAPA's
+     own owner is left out of it. */
+  function closureApproverFieldHTML(locked) {
+    var dis = locked ? ' disabled' : '';
+    var users = (liveUserDirectory || []).filter(function (u) {
+      if (/manager/i.test(u.title || '')) {
+        return !(state.caOwnerEmail && u.email && u.email.toLowerCase() === state.caOwnerEmail.toLowerCase())
+          && !(state.caOwner && u.name === state.caOwner);
+      }
+      return false;
+    });
+
+    if (!state.closureApproverManualMode && users.length) {
+      var options = '<option value="">— Select a manager —</option>' + users.map(function (u) {
+        var sel = (state.closureApprover === u.name) ? ' selected' : '';
+        return '<option value="' + esc(u.name) + '" data-email="' + esc(u.email) + '"' + sel + '>' + esc(u.name) + ' — ' + esc(u.title) + '</option>';
+      }).join('');
+      return '<div class="cw-field"><label>Who will approve closure?</label>'
+        + '<select id="cw-closure-approver-select"' + dis + '>' + options + '</select>'
+        + '<div class="cw-hint">Required for Critical/High — a named manager, not the owner, confirms the work was really done before this CAPA can close. '
+        + (state.closureApproverEmail ? '<strong>' + esc(state.closureApproverEmail) + '</strong>' : 'Not selected yet.')
+        + (locked ? '' : ' <a href="#" id="cw-closure-approver-manual-toggle" style="color:#1565C0">Can\'t find them? Enter manually.</a>') + '</div></div>';
+    }
+
+    return '<div class="cw-field"><label>Closure approver (name)</label>'
+      + '<input type="text" id="cw-closure-approver"' + dis + ' value="' + esc(state.closureApprover) + '" placeholder="A manager, not the owner"></div>'
+      + '<div class="cw-field"><label>Closure approver email</label>'
+      + '<input type="email" id="cw-closure-approver-email"' + dis + ' value="' + esc(state.closureApproverEmail) + '">'
+      + '<div class="cw-hint">Required for Critical/High — emailed once the corrective action is verified effective, to confirm closure. '
+      + (locked ? '' : (users.length ? '<a href="#" id="cw-closure-approver-manual-toggle" style="color:#1565C0">Choose from registered managers instead.</a>' : '(No other manager-position user found in the registered directory — enter manually.)'))
+      + '</div></div>';
   }
 
   /* ── Event binding ────────────────────────────────────────── */
@@ -1673,6 +1742,20 @@
       state.ownerManualMode = !state.ownerManualMode;
       render();
     });
+
+    var closureApproverSelect = document.getElementById('cw-closure-approver-select');
+    if (closureApproverSelect) closureApproverSelect.addEventListener('change', function () {
+      var opt = closureApproverSelect.options[closureApproverSelect.selectedIndex];
+      state.closureApprover = closureApproverSelect.value;
+      state.closureApproverEmail = closureApproverSelect.value ? (opt.getAttribute('data-email') || '') : '';
+      render();
+    });
+    var closureApproverManualToggle = document.getElementById('cw-closure-approver-manual-toggle');
+    if (closureApproverManualToggle) closureApproverManualToggle.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      state.closureApproverManualMode = !state.closureApproverManualMode;
+      render();
+    });
   }
 
   function collectStep() {
@@ -1691,8 +1774,15 @@
       state.rcaSystemContributor = val('cw-rca-system');
     } else if (currentStep === 4) {
       state.caAction = val('cw-ca-action'); state.caDueDate = val('cw-ca-due');
-      var approvedBox = document.getElementById('cw-ca-approved');
-      state.caApproved = approvedBox ? approvedBox.checked : state.caApproved;
+      if (document.getElementById('cw-closure-approver-select')) {
+        state.closureApprover = val('cw-closure-approver-select');
+        var caOpt = document.getElementById('cw-closure-approver-select');
+        var caSel = caOpt.options[caOpt.selectedIndex];
+        state.closureApproverEmail = state.closureApprover ? (caSel.getAttribute('data-email') || '') : '';
+      } else if (document.getElementById('cw-closure-approver')) {
+        state.closureApprover = val('cw-closure-approver');
+        state.closureApproverEmail = val('cw-closure-approver-email');
+      }
     }
   }
 
@@ -1711,8 +1801,8 @@
     }
     if (currentStep === 4) {
       var needsApproval = state.severity && (state.severity.key === 'Critical' || state.severity.key === 'Major');
-      if (needsApproval && !state.caApproved) {
-        alert('Critical/High corrective action plans require Safety Manager approval before this can be marked finished. Use Save & Continue Later if approval is still pending.');
+      if (needsApproval && !state.closureApproverEmail) {
+        alert('A closure approver — a named manager, not the owner — is required for Critical/High CAPAs before this can be marked finished. Use Save & Continue Later if that\'s still pending.');
         return;
       }
       persist(true);
@@ -1758,8 +1848,8 @@
       'System Contributor': state.rcaSystemContributor,
       'Corrective Action': state.caAction,
       'Due Date': state.caDueDate,
-      'CA Plan Approved': state.caApproved ? 'Yes' : 'No',
-      'Approval Requested': state.approvalRequested ? 'Yes' : 'No',
+      'Closure Approver': state.closureApprover,
+      'Closure Approver Email': state.closureApproverEmail,
       'Evidence Required': 'Effectiveness verification pending',
       'Status': state.status || 'Open',
       'Verified': 'No',
@@ -1849,7 +1939,6 @@
       'Owner Email': state.caOwnerEmail,
       'Corrective Action': state.caAction,
       'Due Date': state.caDueDate,
-      'CA Plan Approved': 'N/A',
       'Status': state.status || 'Open',
       'Verified': 'No',
       'Process Stage': 'Action',
@@ -1870,18 +1959,17 @@
      Type (so resumeById() opens the real 4-step flow, not the
      lightweight form), Severity, Process Stage (back to the start —
      only the intake fields have been filled so far), Definition
-     Complete/CA Plan Approved (both 'No' — no approval at the point
-     of raising, only later when the plan itself is approved, same gate
-     every other CAPA already has), and the new marker column the
-     register's card and the Downgrade button both key off. The
-     officer's original action text travels into 'Corrective Action' —
-     a starting point for Step 4's plan, not the finished plan itself. */
+     Complete ('No' — the 4-step plan has yet to be filled in; closure
+     approval, if this severity needs it, only comes up much later at
+     F-04), and the new marker column the register's card and the
+     Downgrade button both key off. The officer's original action text
+     travels into 'Corrective Action' — a starting point for Step 4's
+     plan, not the finished plan itself. */
   function overlayAutoCapaFields_(row, sev) {
     row['Type'] = 'Nonconformance';
     row['Severity'] = sev.key;
     row['Process Stage'] = STAGE_NAMES[0];
     row['Definition Complete'] = 'No';
-    row['CA Plan Approved'] = 'No';
     row['Auto-Escalated From Action'] = 'Yes';
     var originLabel = actionSourceRefLabel_();
     if (originLabel) row['Description'] = '[Auto-escalated from Action — ' + originLabel + '] ' + (row['Description'] || '');
@@ -2987,17 +3075,10 @@
     saving = true;
     setButtonsSaving(true);
     var wasFirstSave = false;
-    /* Rev.231 (Issam, voice, 2026-12-29) — decided once per save, before
-       buildRow() runs, so the row written this time and the email fired
-       after it agree: this is the ONE save where the Safety Manager
-       should be told the plan is ready — a Critical/Major CAPA with
-       real corrective-action content, not yet approved, not already
-       requested on an earlier save. (If caApproved were true, onNext()
-       would have refused to reach here with needsApproval unmet, so
-       this never double-fires once approval is checked.) */
-    var sendApprovalEmailNow = !state.approvalRequested && !state.caApproved &&
-      state.severity && (state.severity.key === 'Critical' || state.severity.key === 'Major') &&
-      !!String(state.caAction || '').trim();
+    /* Rev.233 (Issam, voice, 2026-12-29) — Rev.231's sendApprovalEmailNow
+       (emailed the Safety Manager when the PLAN was saved) is reverted:
+       approval now happens at F-04 closure, not here — see
+       submitVerification()/notifyClosureReadyForApproval_() below. */
 
     function doWrite() {
       var isFirstSave = !state.capaId;
@@ -3009,7 +3090,6 @@
         state.createdByEmail = creator ? (creator.email || '') : '';
       }
       var row = buildRow(finishing);
-      if (sendApprovalEmailNow) row['Approval Requested'] = 'Yes';
 
       function afterAssignId(id) {
         state.capaId = id;
@@ -3053,14 +3133,8 @@
         } else if (state.initialEvidenceFiles.length) {
           uploadInitialEvidence(); /* not the first save — no owner-notification tied to this one */
         }
-        if (sendApprovalEmailNow) {
-          state.approvalRequested = true;
-          notifyCapaReadyForApproval_();
-        }
         if (finishing) {
           alert(state.capaId + ' saved as finished (all 4 steps complete). Implementation tracking (ML-01) and Effectiveness Verification (F-04) are now available via "Continue an Existing CAPA".');
-        } else if (sendApprovalEmailNow) {
-          alert(state.capaId + ' saved — ' + STAGE_NAMES[currentStep - 1] + ' recorded, and the Safety Manager has been emailed that the plan is ready for approval.');
         } else {
           alert(state.capaId + ' saved — ' + STAGE_NAMES[currentStep - 1] + ' recorded. You (or whoever picks this up) can continue later via "Continue an Existing CAPA".');
         }
@@ -3105,38 +3179,6 @@
         })
         .catch(function (err) {
           alert('The CAPA was saved successfully, but could not reach the server to notify the owner:\n\n' + err);
-        });
-    }
-
-    /* Rev.231 (Issam, voice, 2026-12-29) — tells the Safety Manager
-       (HSEEM) that this Critical/Major CAPA's owner has finalized the
-       corrective action plan and it's waiting for sign-off before
-       implementation — same one-time-at-the-moment-it's-ready pattern
-       as notifyNewCapaOwner() above, just a different recipient and a
-       different trigger (plan has content, not approved yet, never
-       asked before — see sendApprovalEmailNow above). CC goes to every
-       Safety Controller, server-side (notifyCapaReadyForApproval in
-       google-apps-script.js). */
-    function notifyCapaReadyForApproval_() {
-      fetch(SHEETS_URL, {
-        method: 'POST',
-        body: JSON.stringify({
-          action: 'notifyCapaReadyForApproval',
-          capaId: state.capaId,
-          ownerName: state.caOwner,
-          description: state.description,
-          severity: state.severity ? displaySeverityLabel_(state.severity.key) : '',
-          dueDate: state.caDueDate,
-        }),
-      })
-        .then(function (r) { return r.json(); })
-        .then(function (result) {
-          if (!(result && result.status === 'ok')) {
-            alert('The CAPA was saved successfully, but the Safety Manager approval-ready notification did NOT send:\n\n' + ((result && result.message) || JSON.stringify(result)));
-          }
-        })
-        .catch(function (err) {
-          alert('The CAPA was saved successfully, but could not reach the server to notify the Safety Manager:\n\n' + err);
         });
     }
 
@@ -3280,8 +3322,9 @@
     state.rcaSystemContributor = col('System Contributor');
     state.caAction = col('Corrective Action');
     state.caDueDate = col('Due Date');
-    state.caApproved = col('CA Plan Approved') === 'Yes';
-    state.approvalRequested = col('Approval Requested') === 'Yes';
+    state.closureApprover = col('Closure Approver');
+    state.closureApproverEmail = col('Closure Approver Email');
+    state.closureApprovalRequested = col('Closure Approval Requested') === 'Yes';
     state.status = col('Status') || 'Open';
     state.sourceIncidentId = col('Source Incident ID');
     state.sourceObservationCaseId = col('Source Observation Case ID');
@@ -3453,7 +3496,31 @@
     }
 
     var closureForm = '';
-    if (status === 'Completed') {
+    /* Rev.233 (Issam, voice, 2026-12-29) — a Critical/Major CAPA whose
+       F-04 verification already passed (submitVerification() set
+       'Pending Closure Confirmation'='Yes', Status stays 'Completed'
+       rather than jumping to 'Closed') waits here for the named
+       Closure Approver, not for anyone with canClose(). See
+       isClosureApprover_()/confirmCapaClosure_(). */
+    var pendingClosureConfirmation = col('Pending Closure Confirmation') === 'Yes';
+    if (status === 'Completed' && pendingClosureConfirmation) {
+      var closureApproverName = col('Closure Approver') || 'the named closure approver';
+      closureForm += '<div class="cw-sev-banner major" style="margin-top:16px">'
+        + 'Verified effective (' + esc(col('Verification Date')) + ' by ' + esc(col('Verified By')) + ') — awaiting <strong>' + esc(closureApproverName) + '</strong>\'s approval to close.'
+        + '</div>';
+      if (isClosureApprover_(col('Closure Approver Email'))) {
+        closureForm += '<div style="margin-top:12px"><button class="cw-btn primary" id="cw-confirm-closure-btn">Confirm Closure</button></div>';
+      } else {
+        closureForm += '<div class="cw-hint" style="margin-top:8px">Only ' + esc(closureApproverName) + ' or a Super Admin can confirm this closure.</div>';
+      }
+      if (canEdit()) {
+        closureForm += '<div style="margin-top:22px;padding-top:16px;border-top:1px solid #eef1f6">'
+          + '<div class="cw-field"><label>Not actually finished? Revert to In Progress</label>'
+          + '<textarea id="impl-revert-reason" placeholder="Why this isn\'t actually done yet — this is logged automatically"></textarea></div>'
+          + '<button class="cw-btn ghost" id="impl-revert-btn">↩ Revert to In Progress</button>'
+          + '</div>';
+      }
+    } else if (status === 'Completed') {
       if (canEdit()) {
         closureForm += '<div style="margin-top:22px;padding-top:16px;border-top:1px solid #eef1f6">'
           + '<div class="cw-field"><label>Not actually finished? Revert to In Progress</label>'
@@ -3477,7 +3544,7 @@
           + '<select id="impl-verif-result"><option value="Yes">Yes — close this CAPA</option><option value="No">No — reopen (back to In Progress)</option></select></div>'
           + residualSection
           + '<button class="cw-btn primary" id="impl-verify-submit">Submit Verification</button>'
-          + '<div class="cw-hint">A "No" reopens the CAPA rather than closing it — recurrence within 12 months per proc-c10.html also reopens a closed CAPA, though that check is not yet automated here.</div>'
+          + '<div class="cw-hint">A "No" reopens the CAPA rather than closing it — recurrence within 12 months per proc-c10.html also reopens a closed CAPA, though that check is not yet automated here. For Critical/Major, a "Yes" does not close immediately — it waits for the named Closure Approver\'s confirmation.</div>'
           + '</div>';
       }
       if (!canEdit() && !canClose()) {
@@ -3513,6 +3580,8 @@
     if (revertBtn) revertBtn.addEventListener('click', function () { submitRevert(capaId); });
     var reopenBtn = document.getElementById('impl-reopen-btn');
     if (reopenBtn) reopenBtn.addEventListener('click', function () { submitReopen(capaId); });
+    var confirmClosureBtn = document.getElementById('cw-confirm-closure-btn');
+    if (confirmClosureBtn) confirmClosureBtn.addEventListener('click', function () { confirmCapaClosure_(capaId, headers, row); });
   }
 
   /* Saving-lock for the Implementation panel — the earlier version had
@@ -4052,6 +4121,21 @@
       if (residual === false) return;
     }
 
+    /* Rev.233 (Issam, voice, 2026-12-29) — "approve this is not in this
+       time, this is after executing the CAPA... the closure approval
+       only": a Critical/Major CAPA whose verification just passed
+       (result='Yes') does NOT close here — it goes to 'Pending Closure
+       Confirmation' (same field/concept the Critical-Action lane
+       already uses) and waits for the named Closure Approver
+       (closureApproverFieldHTML(), Step 4) to confirm it, via
+       confirmCapaClosure_() below. Minor/no-severity CAPAs, and every
+       'No' (reopen) result, are completely unaffected — they close or
+       reopen immediately exactly as before. */
+    var severity = col('Severity');
+    var needsClosureApproval = result === 'Yes' && (severity === 'Critical' || severity === 'Major');
+    var closureApproverEmail = col('Closure Approver Email');
+    var alreadyRequested = col('Closure Approval Requested') === 'Yes';
+
     implSaving = true;
     setImplButtonsSaving(true, 'impl-verify-submit');
 
@@ -4061,9 +4145,13 @@
       'Effectiveness Result': result,
       'Verified By': currentUserName(),
       'Verification Date': new Date().toISOString().split('T')[0],
-      'Status': result === 'Yes' ? 'Closed' : 'In Progress',
+      'Status': needsClosureApproval ? 'Completed' : (result === 'Yes' ? 'Closed' : 'In Progress'),
       'Verified': result === 'Yes' ? 'Yes' : 'No',
     };
+    if (needsClosureApproval) {
+      updates['Pending Closure Confirmation'] = 'Yes';
+      if (!alreadyRequested) updates['Closure Approval Requested'] = 'Yes';
+    }
     if (residual) {
       updates['RA Residual Level'] = residual.level;
       updates['RA Residual Comment'] = residual.comment;
@@ -4078,19 +4166,25 @@
       .then(function (res) {
         implSaving = false;
         if (res && res.status === 'ok') {
-          if (result === 'Yes' && sourceIncidentId && residual) {
-            /* Point 1 (Issam, 2026-10-08) — same principle as
-               notifyIncidentActionCompleted() for the ACT lane: the
-               incident's Status only becomes CLOSED here, once this
-               CAPA's own effectiveness verification genuinely passes
-               (result==='Yes'), not back when the CAPA was first
-               raised. This block is already correctly gated on that. */
+          /* Point 1 (Issam, 2026-10-08) — same principle as
+             notifyIncidentActionCompleted() for the ACT lane: the
+             incident's Status only becomes CLOSED once this CAPA is
+             genuinely, finally Closed — for a Critical/Major CAPA
+             that's now at confirmCapaClosure_() below, not here. */
+          if (result === 'Yes' && !needsClosureApproval && sourceIncidentId && residual) {
             fetch(SHEETS_URL + '?action=update&tab=incidents&idCol=' + encodeURIComponent('Incident ID') + '&id=' + encodeURIComponent(sourceIncidentId), {
               method: 'POST',
               body: JSON.stringify({ 'RA Residual Level': residual.level, 'RA Residual Comment': residual.comment, 'Status': 'CLOSED' }),
             }).catch(function () { /* fire-and-forget, same reasoning as notifyIncidentResidual() */ });
           }
-          alert(result === 'Yes' ? capaId + ' verified effective and Closed.' : capaId + ' verification failed — reopened to In Progress.');
+          if (needsClosureApproval && !alreadyRequested) {
+            notifyClosureReadyForApproval_(capaId, closureApproverEmail, col('Closure Approver'), col('Owner'), col('Description'), severity, col('Due Date'));
+          }
+          if (needsClosureApproval) {
+            alert(capaId + ' verified effective — waiting for ' + (col('Closure Approver') || 'the named closure approver') + ' to confirm closure.');
+          } else {
+            alert(result === 'Yes' ? capaId + ' verified effective and Closed.' : capaId + ' verification failed — reopened to In Progress.');
+          }
           closeWizard();
           if (global.reloadLive) reloadLive();
         } else {
@@ -4099,6 +4193,99 @@
         }
       })
       .catch(function (err) { implSaving = false; setImplButtonsSaving(false); alert('Could not reach the live sheet: ' + err); });
+  }
+
+  /* Rev.233 (Issam, voice, 2026-12-29) — the Closure Approver's own
+     confirmation step, gated by isClosureApprover_() (that specific
+     person, matched by email — or superadmin), not a fixed role. No
+     new evidence/residual pick here; those were already captured at
+     verification — this only confirms them and flips Status to
+     Closed, mirroring confirmCriticalActionClosure() above exactly,
+     just for the CAPA F-04 lane instead of the ACT lane. */
+  function confirmCapaClosure_(capaId, headers, row) {
+    if (implSaving) return;
+    function col(name) { var i = headers.indexOf(name); return i >= 0 ? String(row[i] || '') : ''; }
+    var approverEmail = col('Closure Approver Email');
+    if (!isClosureApprover_(approverEmail)) { alert('Only ' + (col('Closure Approver') || 'the named closure approver') + ' or a Super Admin can confirm this closure.'); return; }
+    implSaving = true;
+    var btn = document.getElementById('cw-confirm-closure-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Confirming…'; }
+    var sourceIncidentId = col('Source Incident ID');
+    var residualLevel = col('RA Residual Level');
+    var residualComment = col('RA Residual Comment');
+    var logRow = {
+      'Log ID': 'LOG-' + capaId + '-' + Date.now(),
+      'CAPA ID': capaId,
+      'Date': new Date().toISOString().split('T')[0],
+      'Note': 'Closure confirmed by ' + currentUserName() + '.',
+      'Photo URL': '',
+      'Logged By': currentUserName(),
+      'Status Change': '→ Closed',
+    };
+    fetch(SHEETS_URL + '?action=write&tab=' + LOG_TAB, { method: 'POST', body: JSON.stringify([logRow]) })
+      .then(function (r) { return r.json(); })
+      .then(function () {
+        return fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(capaId), {
+          method: 'POST', body: JSON.stringify({ 'Status': 'Closed', 'Pending Closure Confirmation': '' }),
+        });
+      })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        implSaving = false;
+        if (res && res.status === 'ok') {
+          if (sourceIncidentId && residualLevel) {
+            fetch(SHEETS_URL + '?action=update&tab=incidents&idCol=' + encodeURIComponent('Incident ID') + '&id=' + encodeURIComponent(sourceIncidentId), {
+              method: 'POST',
+              body: JSON.stringify({ 'RA Residual Level': residualLevel, 'RA Residual Comment': residualComment, 'Status': 'CLOSED' }),
+            }).catch(function () { /* fire-and-forget, same reasoning as notifyIncidentResidual() */ });
+          }
+          alert(capaId + ' closure confirmed — Closed.');
+          closeWizard();
+          if (global.reloadLive) reloadLive();
+        } else {
+          if (btn) { btn.disabled = false; btn.textContent = 'Confirm Closure'; }
+          alert('Could not confirm closure: ' + JSON.stringify(res));
+        }
+      })
+      .catch(function (err) {
+        implSaving = false;
+        if (btn) { btn.disabled = false; btn.textContent = 'Confirm Closure'; }
+        alert('Could not reach the live sheet: ' + err);
+      });
+  }
+
+  /* Tells the named Closure Approver (not a fixed Safety Manager role
+     — see isClosureApprover_()) that this Critical/Major CAPA has been
+     verified effective and is waiting for their confirmation before it
+     can close. Fires once per CAPA — see alreadyRequested/'Closure
+     Approval Requested' in submitVerification() above. CC: every
+     Safety Controller, server-side (notifyCapaReadyForApproval in
+     google-apps-script.js), for awareness regardless of the CAPA's
+     actual topic. */
+  function notifyClosureReadyForApproval_(capaId, approverEmail, approverName, ownerName, description, severityKey, dueDate) {
+    if (!approverEmail) return; /* shouldn't happen — required at Step 4 for Critical/Major — but never let a missing email break the save itself */
+    fetch(SHEETS_URL, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'notifyCapaReadyForApproval',
+        capaId: capaId,
+        approverEmail: approverEmail,
+        approverName: approverName,
+        ownerName: ownerName,
+        description: description,
+        severity: severityKey ? displaySeverityLabel_(severityKey) : '',
+        dueDate: dueDate,
+      }),
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (result) {
+        if (!(result && result.status === 'ok')) {
+          alert('Verification was saved successfully, but the closure-approval notification did NOT send:\n\n' + ((result && result.message) || JSON.stringify(result)));
+        }
+      })
+      .catch(function (err) {
+        alert('Verification was saved successfully, but could not reach the server to notify the closure approver:\n\n' + err);
+      });
   }
 
   /* ══════════════════════════════════════════════════════════
