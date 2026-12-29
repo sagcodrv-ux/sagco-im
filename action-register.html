@@ -31,6 +31,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
   --am-text-dim:rgba(255,255,255,.35); --am-border:rgba(255,255,255,.08);
   --am-border-gold:rgba(201,168,76,.35);
   --am-blue:#5B9BD5; --am-red:#F0685C; --am-amb:#E8B339; --am-grn:#4FCB9E;
+  --am-purple:#B07CE8; /* Rev.231 (Issam, voice, 2026-12-29) — "Awaiting IMS Manager Approval" badge, kept visually distinct from severity (amber=High/red=Critical) and status (blue=Open) so it reads as its own thing */
   background:var(--am-bg); color:var(--am-text); margin:0; padding:24px; min-height:100vh;
 }
 .am-wrap *{box-sizing:border-box}
@@ -92,6 +93,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
 .am-wrap .badge.b-amb{background:rgba(232,179,57,.15);color:var(--am-amb)}
 .am-wrap .badge.b-blue{background:rgba(91,155,213,.15);color:var(--am-blue)}
 .am-wrap .badge.b-dim{background:var(--am-bg3);color:var(--am-text-muted)}
+.am-wrap .badge.b-purple{background:rgba(176,124,232,.15);color:var(--am-purple)}
 .am-wrap .action-dim{color:var(--am-text-muted);font-size:11px}
 .am-wrap .ref-link{color:var(--am-gold-lt);text-decoration:underline;text-underline-offset:2px}
 .am-wrap .ref-link:hover{color:var(--am-gold)}
@@ -189,6 +191,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     var idIdx = colIdx(h,'CAPA ID'), typeIdx = colIdx(h,'Type'), descIdx = colIdx(h,'Description'),
         sevIdx = colIdx(h,'Severity'), scoreIdx = colIdx(h,'Risk Score'), statusIdx = colIdx(h,'Status'),
         stageIdx = colIdx(h,'Process Stage'), ownerIdx = colIdx(h,'Owner'), dueIdx = colIdx(h,'Due Date'),
+        // Rev.231 (Issam, voice, 2026-12-29) — "it should be a visible
+        // status or badge for plan filled in, waiting for Safety
+        // Manager approval": these three, together with Severity,
+        // are what tell that state apart from "CA Plan" stage still
+        // being written — see needsApprovalBadge() below.
+        caActionIdx = colIdx(h,'Corrective Action'), caApprovedIdx = colIdx(h,'CA Plan Approved'),
         srcIdx = colIdx(h,'Source'), srcIncIdx = colIdx(h,'Source Incident ID'), srcObsIdx = colIdx(h,'Source Observation Case ID'),
         // Rev.05 (Issam, 2026-10-12) — LOTO Station Audit Log hand-off,
         // same provenance pattern as Source Incident ID/Source
@@ -289,6 +297,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         'Process Stage': stageIdx>=0 ? r[stageIdx] : '',
         'Owner': ownerIdx>=0 ? r[ownerIdx] : '',
         'Due Date': dueIdx>=0 ? r[dueIdx] : '',
+        'Corrective Action': caActionIdx>=0 ? r[caActionIdx] : '',
+        'CA Plan Approved': caApprovedIdx>=0 ? r[caApprovedIdx] : '',
         'Source': srcIdx>=0 ? r[srcIdx] : '',
         'Source Incident ID': srcIncIdx>=0 ? r[srcIncIdx] : '',
         'Source Observation Case ID': srcObsIdx>=0 ? r[srcObsIdx] : '',
@@ -366,6 +376,24 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     if (k==='closed') return '<span class="badge b-grn">Closed</span>';
     if (!v) return '<span class="badge b-blue">Open</span>';
     return '<span class="badge b-blue">'+escHtml(v)+'</span>';
+  }
+  // Rev.231 (Issam, voice, 2026-12-29) — true only for the exact gap
+  // flagged: a Critical/Major CAPA whose owner has written real
+  // corrective-action content, isn't approved yet, and isn't already
+  // Closed. Both this state and "still being written" show Process
+  // Stage = CA Plan / Status = Open, so without this check they were
+  // indistinguishable on the register — this is what tells them apart.
+  function needsApprovalBadge(r){
+    var sev = String(r.Severity||'').trim().toLowerCase();
+    if (sev !== 'critical' && sev !== 'major') return false; // badgeForSeverity() displays 'Major' as 'High' — same severity tiers capa-wizard.js gates CA Plan approval on
+    if (String(r.Status||'').trim().toLowerCase() === 'closed') return false;
+    if (String(r['CA Plan Approved']||'').trim().toLowerCase() === 'yes') return false;
+    if (!String(r['Corrective Action']||'').trim()) return false;
+    return true;
+  }
+  function processStageCell(r){
+    if (needsApprovalBadge(r)) return '<span class="badge b-purple">Awaiting Safety Manager Approval</span>';
+    return r['Process Stage'] ? escHtml(r['Process Stage']) : '<span class="action-dim">—</span>';
   }
 
   function matchesFilters(r){
@@ -567,7 +595,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
           '<td>'+badgeForSeverity(r.Severity)+'</td>'+
           '<td>'+(r['Risk Score']!=='' ? escHtml(r['Risk Score']) : '<span class="action-dim">—</span>')+'</td>'+
           '<td>'+badgeForStatus(r.Status)+'</td>'+
-          '<td>'+(r['Process Stage'] ? escHtml(r['Process Stage']) : '<span class="action-dim">—</span>')+'</td>'+
+          '<td>'+processStageCell(r)+'</td>'+
           '<td>'+escHtml(r.Owner)+'</td>'+
           '<td>'+(r['Due Date'] ? escHtml(r['Due Date']) : '<span class="action-dim">—</span>')+'</td>'+
           '<td>'+sourceCell+'</td>'+

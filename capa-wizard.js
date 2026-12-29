@@ -492,6 +492,11 @@
       containment: '', containmentDate: '',
       rcaMethod: '', rcaDetail: '', rcaImmediateCause: '', rcaSystemContributor: '',
       caAction: '', caOwner: '', caOwnerEmail: '', caDueDate: '', caApproved: false, ownerManualMode: false,
+      /* Rev.231 (Issam, voice, 2026-12-29) — true once the Safety
+         Manager has already been emailed that this CAPA's plan is
+         ready for approval, so notifyCapaReadyForApproval_() fires
+         only once per CAPA, not on every later Save & Continue Later. */
+      approvalRequested: false,
       status: 'Open',
       initialEvidenceFiles: [], /* File objects pending upload, in-memory only — can't survive a page reload/resume */
       initialEvidenceUrls: [], /* already-uploaded links — restored from the sheet when resuming a CAPA that has some */
@@ -1595,8 +1600,8 @@
       + (needsApproval
         ? '<div class="cw-field"><label style="display:flex;align-items:center;gap:8px">'
           + '<input type="checkbox" id="cw-ca-approved" style="width:auto"' + (state.caApproved ? ' checked' : '') + '> '
-          + 'IMS Manager has reviewed and approved this plan before implementation'
-          + '</label><div class="cw-hint">Required for Critical/High before this can move to Implementation, per proc-c10.html step 4. You can still save without it via Save &amp; Continue Later.</div></div>'
+          + 'Safety Manager has reviewed and approved this plan before implementation'
+          + '</label><div class="cw-hint">Required for Critical/High before this can move to Implementation, per proc-c10.html step 4. You can still save without it via Save &amp; Continue Later — the Safety Manager is emailed automatically once the plan has content.</div></div>'
         : '');
   }
 
@@ -1707,7 +1712,7 @@
     if (currentStep === 4) {
       var needsApproval = state.severity && (state.severity.key === 'Critical' || state.severity.key === 'Major');
       if (needsApproval && !state.caApproved) {
-        alert('Critical/High corrective action plans require IMS Manager approval before this can be marked finished. Use Save & Continue Later if approval is still pending.');
+        alert('Critical/High corrective action plans require Safety Manager approval before this can be marked finished. Use Save & Continue Later if approval is still pending.');
         return;
       }
       persist(true);
@@ -1754,6 +1759,7 @@
       'Corrective Action': state.caAction,
       'Due Date': state.caDueDate,
       'CA Plan Approved': state.caApproved ? 'Yes' : 'No',
+      'Approval Requested': state.approvalRequested ? 'Yes' : 'No',
       'Evidence Required': 'Effectiveness verification pending',
       'Status': state.status || 'Open',
       'Verified': 'No',
@@ -2981,6 +2987,17 @@
     saving = true;
     setButtonsSaving(true);
     var wasFirstSave = false;
+    /* Rev.231 (Issam, voice, 2026-12-29) — decided once per save, before
+       buildRow() runs, so the row written this time and the email fired
+       after it agree: this is the ONE save where the Safety Manager
+       should be told the plan is ready — a Critical/Major CAPA with
+       real corrective-action content, not yet approved, not already
+       requested on an earlier save. (If caApproved were true, onNext()
+       would have refused to reach here with needsApproval unmet, so
+       this never double-fires once approval is checked.) */
+    var sendApprovalEmailNow = !state.approvalRequested && !state.caApproved &&
+      state.severity && (state.severity.key === 'Critical' || state.severity.key === 'Major') &&
+      !!String(state.caAction || '').trim();
 
     function doWrite() {
       var isFirstSave = !state.capaId;
@@ -2992,6 +3009,7 @@
         state.createdByEmail = creator ? (creator.email || '') : '';
       }
       var row = buildRow(finishing);
+      if (sendApprovalEmailNow) row['Approval Requested'] = 'Yes';
 
       function afterAssignId(id) {
         state.capaId = id;
@@ -3035,8 +3053,14 @@
         } else if (state.initialEvidenceFiles.length) {
           uploadInitialEvidence(); /* not the first save — no owner-notification tied to this one */
         }
+        if (sendApprovalEmailNow) {
+          state.approvalRequested = true;
+          notifyCapaReadyForApproval_();
+        }
         if (finishing) {
           alert(state.capaId + ' saved as finished (all 4 steps complete). Implementation tracking (ML-01) and Effectiveness Verification (F-04) are now available via "Continue an Existing CAPA".');
+        } else if (sendApprovalEmailNow) {
+          alert(state.capaId + ' saved — ' + STAGE_NAMES[currentStep - 1] + ' recorded, and the Safety Manager has been emailed that the plan is ready for approval.');
         } else {
           alert(state.capaId + ' saved — ' + STAGE_NAMES[currentStep - 1] + ' recorded. You (or whoever picks this up) can continue later via "Continue an Existing CAPA".');
         }
@@ -3081,6 +3105,38 @@
         })
         .catch(function (err) {
           alert('The CAPA was saved successfully, but could not reach the server to notify the owner:\n\n' + err);
+        });
+    }
+
+    /* Rev.231 (Issam, voice, 2026-12-29) — tells the Safety Manager
+       (HSEEM) that this Critical/Major CAPA's owner has finalized the
+       corrective action plan and it's waiting for sign-off before
+       implementation — same one-time-at-the-moment-it's-ready pattern
+       as notifyNewCapaOwner() above, just a different recipient and a
+       different trigger (plan has content, not approved yet, never
+       asked before — see sendApprovalEmailNow above). CC goes to every
+       Safety Controller, server-side (notifyCapaReadyForApproval in
+       google-apps-script.js). */
+    function notifyCapaReadyForApproval_() {
+      fetch(SHEETS_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'notifyCapaReadyForApproval',
+          capaId: state.capaId,
+          ownerName: state.caOwner,
+          description: state.description,
+          severity: state.severity ? displaySeverityLabel_(state.severity.key) : '',
+          dueDate: state.caDueDate,
+        }),
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (result) {
+          if (!(result && result.status === 'ok')) {
+            alert('The CAPA was saved successfully, but the Safety Manager approval-ready notification did NOT send:\n\n' + ((result && result.message) || JSON.stringify(result)));
+          }
+        })
+        .catch(function (err) {
+          alert('The CAPA was saved successfully, but could not reach the server to notify the Safety Manager:\n\n' + err);
         });
     }
 
@@ -3225,6 +3281,7 @@
     state.caAction = col('Corrective Action');
     state.caDueDate = col('Due Date');
     state.caApproved = col('CA Plan Approved') === 'Yes';
+    state.approvalRequested = col('Approval Requested') === 'Yes';
     state.status = col('Status') || 'Open';
     state.sourceIncidentId = col('Source Incident ID');
     state.sourceObservationCaseId = col('Source Observation Case ID');
