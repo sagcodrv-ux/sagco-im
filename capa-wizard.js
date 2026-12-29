@@ -1829,12 +1829,86 @@
       'CAPA ID': state.capaId || 'PENDING',
       'Type': 'Nonconformance',
       'Source Incident ID': state.sourceIncidentId || '',
+      /* Rev.235 (Issam, voice, 2026-12-29) — same bug class as the
+         Likelihood/Consequence fix above: buildActionRow() (the ACT
+         lane, below) has always carried every one of these "Source X
+         ID" columns through to the sheet; this full-CAPA buildRow()
+         only ever carried 'Source Incident ID'. A CAPA (not a
+         lightweight Action) raised from an Observation, Drill, PPE
+         record, LOTO audit, OH Surveillance round, etc. had its own
+         resumeById() happily read state.sourceObservationCaseId/etc.
+         back OUT on reopen (see above) — but there was never anything
+         in the sheet for it to read, because buildRow() silently
+         dropped it on every save. Needed now specifically so a
+         Critical/High Observation escalated as a full CAPA (not just
+         an Action) keeps its link back to the originating Observation
+         Case ID — see observations-register.html's own decideRaise(). */
+      'Source Observation Case ID': state.sourceObservationCaseId || '',
+      'Source Drill ID': state.sourceDrillId || '',
+      'Source PPE Dept Record ID': state.sourcePpeDeptRecordId || '',
+      'Source PPE Stock Item Code': state.sourcePpeStockItemCode || '',
+      'Source LOTO Audit ID': state.sourceLotoAuditId || '',
+      'Source Confined Space Entry ID': state.sourceConfinedSpaceEntryId || '',
+      'Source Heat Stress Log ID': state.sourceHeatStressLogId || '',
+      'Source Scaffold Inspection ID': state.sourceScaffoldInspectionId || '',
+      'Source Fire Pump Log ID': state.sourceFirePumpLogId || '',
+      'Source Crane Lifting ID': state.sourceCraneLiftingId || '',
+      'Source Crane Inspection ID': state.sourceCraneInspectionId || '',
+      'Source First Aid Kit ID': state.sourceFirstAidKitId || '',
+      'Source Contractor Compliance ID': state.sourceContractorComplianceId || '',
+      'Source OH Surveillance ID': state.sourceOhSurveillanceId || '',
+      'Source Chemical SDS ID': state.sourceChemicalSdsId || '',
+      'Source HSE Violation ID': state.sourceViolationId || '',
+      'Source Forklift Inspection ID': state.sourceForkliftInspectionId || '',
+      'Source LOTO Job ID': state.sourceLotoJobId || '',
+      'Source Harness Inspection ID': state.sourceHarnessId || '',
+      'Source Hot Work ID': state.sourceHotWorkId || '',
+      'Source Electrical Checklist ID': state.sourceElectricalId || '',
+      'Source Painting Checklist ID': state.sourcePaintingId || '',
+      'Source Civil Work Checklist ID': state.sourceCivilWorkId || '',
+      'Source Pipeline Checklist ID': state.sourcePipelineId || '',
+      'Source Patrol ID': state.sourcePatrolId || '',
+      'Source Fire Protection ID': state.sourceFireProtectionId || '',
+      'Source Eyewash Shower ID': state.sourceEyewashShowerId || '',
+      'Source Machine Safeguard ID': state.sourceMachineSafeguardId || '',
+      'Source Compressed Gas ID': state.sourceCompressedGasId || '',
+      'Source Emergency Readiness ID': state.sourceEmergencyReadinessId || '',
+      'Source Fire Pump Mobile ID': state.sourceFirePumpMobileId || '',
+      'Source Area Inspection ID': state.sourceAreaInspectionId || '',
+      'Source Vehicle Preuse ID': state.sourceVehiclePreuseId || '',
+      /* Rev.237 (Issam, voice, 2026-12-29) — "make sure all the fields
+         are already registered on the Google datasheet and the Google
+         App Script... I don't find the continuity of the remaining
+         data." Audited every Source-* field end to end (write here ->
+         sheet column -> resumeById() restore) and these two were the
+         one genuine gap found: openFromFireExtinguisherRound()/
+         openFromVehicleGatePass() (below) both set
+         state.sourceFireExtinguisherRoundId/state.sourceVehicleGatePassId
+         on first raise, used immediately for the one-time notify-back-
+         to-source call, but NEVER written to this row and NEVER
+         restored on reopen — so an Action raised from either of those
+         two specific sources silently lost that one link (not its
+         description/owner/due date/status, which were already fine).
+         Every other Source-* field already round-trips correctly. */
+      'Source Fire Extinguisher Round ID': state.sourceFireExtinguisherRoundId || '',
+      'Source Vehicle Gate Pass ID': state.sourceVehicleGatePassId || '',
       'RA Residual Level': state.residualLevel || '',
       'RA Residual Comment': state.residualComment || '',
       'RA Residual Likelihood': state.residualLikelihood || '',
       'RA Residual Consequence': state.residualConsequence || '',
       'Severity': state.severity ? state.severity.key : '',
       'Risk Score': state.score,
+      /* Rev.235 (Issam, voice, 2026-12-29) — buildActionRow() (the ACT
+         lane, below) has always written these two; this full-CAPA
+         buildRow() never did, even though a CAPA raised from an
+         Incident/Observation DOES carry a real Likelihood/Consequence
+         in state (see the context-loading functions that set
+         state.likelihood/state.consequence on open). Risk Score itself
+         was still saved and restored correctly — only its two
+         components were silently dropped on every save, so they read
+         back blank every time the CAPA was reopened. */
+      'Likelihood': state.likelihood || '',
+      'Consequence': state.consequence || '',
       'Source': state.source,
       'Description': state.description,
       'Date Raised': state.dateRaised,
@@ -1904,6 +1978,22 @@
       'Source Fire Pump Mobile ID': state.sourceFirePumpMobileId || '',
       'Source Area Inspection ID': state.sourceAreaInspectionId || '',
       'Source Vehicle Preuse ID': state.sourceVehiclePreuseId || '',
+      /* Rev.237 (Issam, voice, 2026-12-29) — "make sure all the fields
+         are already registered on the Google datasheet and the Google
+         App Script... I don't find the continuity of the remaining
+         data." Audited every Source-* field end to end (write here ->
+         sheet column -> resumeById() restore) and these two were the
+         one genuine gap found: openFromFireExtinguisherRound()/
+         openFromVehicleGatePass() (below) both set
+         state.sourceFireExtinguisherRoundId/state.sourceVehicleGatePassId
+         on first raise, used immediately for the one-time notify-back-
+         to-source call, but NEVER written to this row and NEVER
+         restored on reopen — so an Action raised from either of those
+         two specific sources silently lost that one link (not its
+         description/owner/due date/status, which were already fine).
+         Every other Source-* field already round-trips correctly. */
+      'Source Fire Extinguisher Round ID': state.sourceFireExtinguisherRoundId || '',
+      'Source Vehicle Gate Pass ID': state.sourceVehicleGatePassId || '',
       'RA Residual Level': state.residualLevel || '',
       'RA Residual Comment': state.residualComment || '',
       'RA Residual Likelihood': state.residualLikelihood || '',
@@ -3360,6 +3450,8 @@
     state.sourceFirePumpMobileId = col('Source Fire Pump Mobile ID');
     state.sourceAreaInspectionId = col('Source Area Inspection ID');
     state.sourceVehiclePreuseId = col('Source Vehicle Preuse ID');
+    state.sourceFireExtinguisherRoundId = col('Source Fire Extinguisher Round ID'); /* Rev.237 */
+    state.sourceVehicleGatePassId = col('Source Vehicle Gate Pass ID'); /* Rev.237 */
     state.residualLevel = col('RA Residual Level');
     state.residualComment = col('RA Residual Comment');
     state.residualLikelihood = col('RA Residual Likelihood');
@@ -3463,11 +3555,54 @@
       .catch(function () { cb([]); }); /* log tab may not exist yet on the live sheet — degrade to empty, don't block the panel */
   }
 
+  /* Rev.235 (Issam, voice, 2026-12-29) — "once you return back to the
+     CAPA, you find that there is no details, the record are not
+     there": once "Finish & Save" (Definition Complete) is clicked,
+     reopening a CAPA routes straight into this Implementation &
+     Closure panel — which, until now, showed only the progress log
+     and the F-04 closure form. Everything actually DEFINED about the
+     CAPA across the 4-step raise wizard (description, containment,
+     root cause, corrective action, due date, closure approver…) is
+     written to the sheet correctly, but was never read back and shown
+     here — so it looked like the record had vanished, when it was
+     really just never displayed on this screen. This read-only
+     summary fixes that; it is never editable here (that stays in the
+     4-step wizard, which this panel is never routed back to once
+     Definition Complete='Yes' — see resumeById() above). */
+  function capaDetailsSummaryHtml_(col) {
+    function row_(label, value) {
+      if (!value) return '';
+      return '<tr><td style="padding:4px 10px 4px 0;font-size:10.5px;font-weight:700;color:#7a869a;white-space:nowrap;vertical-align:top">' + esc(label) + '</td>'
+        + '<td style="padding:4px 0;font-size:12px;color:#1B2A4A;white-space:pre-wrap">' + esc(value) + '</td></tr>';
+    }
+    var rcaMethod = col('RCA Method');
+    var rows = [
+      row_('Description', col('Description')),
+      row_('Source', col('Source')),
+      row_('Owner', col('Owner') + (col('Owner Email') ? ' (' + col('Owner Email') + ')' : '')),
+      row_('Severity / Score', [col('Severity'), col('Risk Score')].filter(function (v) { return v; }).join(' — ')),
+      row_('Immediate action', col('Immediate Action')),
+      row_('Containment date', col('Containment Date')),
+      row_('RCA method', rcaMethod),
+      row_('Root cause', col('Root Cause')),
+      row_('Immediate cause', col('Immediate Cause')),
+      row_('System contributor', col('System Contributor')),
+      row_('Corrective action', col('Corrective Action')),
+      row_('Due date', col('Due Date')),
+      row_('Closure approver', col('Closure Approver') + (col('Closure Approver Email') ? ' (' + col('Closure Approver Email') + ')' : '')),
+    ].join('');
+    return '<div style="margin-bottom:16px;padding:12px 14px;background:#fafbfc;border:1px solid #eef1f6;border-radius:8px">'
+      + '<div style="font-size:11px;font-weight:700;color:#1B2A4A;margin-bottom:8px;text-transform:uppercase;letter-spacing:.03em">CAPA details</div>'
+      + '<table style="border-collapse:collapse;width:100%">' + rows + '</table>'
+      + '</div>';
+  }
   function renderImplBody(capaId, headers, row, entries) {
     function col(name) { var i = headers.indexOf(name); return i >= 0 ? String(row[i] || '') : ''; }
     var status = col('Status') || 'Open';
     var body = document.getElementById('cw-impl-body');
     if (!body) return;
+
+    var detailsSummary = capaDetailsSummaryHtml_(col);
 
     var feed = entries.length
       ? entries.map(function (e) {
@@ -3567,7 +3702,7 @@
       }
     }
 
-    body.innerHTML = feed + addForm + closureForm;
+    body.innerHTML = detailsSummary + feed + addForm + closureForm;
 
     var logOnlyBtn = document.getElementById('impl-log-only');
     if (logOnlyBtn) logOnlyBtn.addEventListener('click', function () { submitProgress(capaId, headers, row, null); });

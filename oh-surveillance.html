@@ -308,9 +308,35 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (!_progCache || !_progCache.headers || !_progCache.rows) return [];
     return _progCache.rows.map(function(r){ return recFromRow(_progCache.headers, r); });
   }
+  /* Rev.234 (Issam, voice, 2026-12-29) — "for the next due date...
+     completed next due passed... why here it's not shown that we can
+     escalate action": a round's Status was only ever computed once,
+     at save time (evaluateRound() below), then stored as-is — so a
+     round saved as 'Completed' stayed 'Completed' forever in the
+     sheet even after its own next-due date quietly passed with nobody
+     reopening that row, and Escalate to Action correctly stayed
+     disabled against that stale stored value. Same gap Rev.159 already
+     fixed for Coverage Status (computed fresh on every render instead
+     of trusted from the sheet); this is the same fix for the round's
+     own Status. Recomputed against today's date on every read — except
+     'Closed', which is set externally once the linked Action is
+     verified and is a terminal state, left untouched here. */
+  function recomputeLogStatus_(r){
+    if (r['Status'] === 'Closed') return r['Status'];
+    if (r['Date Completed']){
+      var dNext = daysUntil(r['Next Due']);
+      return (r['Next Due'] && dNext !== null && dNext < 0) ? 'Completed – next due passed' : 'Completed';
+    }
+    var dPlan = daysUntil(r['Planned Date']);
+    return (r['Planned Date'] && dPlan !== null && dPlan < 0) ? 'Overdue' : 'Planned';
+  }
   function getLogRecs(){
     if (!_logCache || !_logCache.headers || !_logCache.rows) return [];
-    return _logCache.rows.map(function(r){ return recFromRow(_logCache.headers, r); });
+    return _logCache.rows.map(function(r){
+      var rec = recFromRow(_logCache.headers, r);
+      rec['Status'] = recomputeLogStatus_(rec);
+      return rec;
+    });
   }
   function progByRef(ref){
     var found = getProgRecs().filter(function(p){ return p['Prog Ref'] === ref; });
@@ -580,7 +606,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (!_logCache || !_logSelected) return null;
     var idIdx = colIdx(_logCache.headers, LOG.idCol);
     var row = _logCache.rows.find(function(r){ return String(r[idIdx]) === String(_logSelected); });
-    return row ? recFromRow(_logCache.headers, row) : null;
+    if (!row) return null;
+    // Rev.234 — same live Status recompute as getLogRecs(), so the
+    // Escalate to Action button (updateLogButtons(), fed by this
+    // function) and escalateLogSelected() both see today's real
+    // status, not whatever was stored the last time this round was
+    // saved.
+    var rec = recFromRow(_logCache.headers, row);
+    rec['Status'] = recomputeLogStatus_(rec);
+    return rec;
   }
 
   /* Rev.159 (Issam, voice, 2026-12-06 — "we need to add the attachment
