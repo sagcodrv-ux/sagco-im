@@ -996,6 +996,32 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     return (lvl === 'high' || lvl === 'critical') ? 'incident' : 'tracker';
   }
 
+  /* Rev.249 (Issam, voice, 2026-12-30) — "whatever the category
+     observation, if it's high priority, it will be forwarded to that
+     high risk observation. But for the remaining category, like the
+     near miss, the property damage, that one it should be forwarded to
+     the incident register": the 'incident' tier above (High/Critical)
+     used to mean ONE destination (Incident Register) no matter the
+     category. It's now split by category — Near Miss and Property
+     Damage (Damage Only) are real events that already happened, so
+     they still go to the Incident Register exactly as before; every
+     other category (Observation, Light Case, Security Patrol
+     Observation, and general-questionnaire reports, which are all
+     "hasn't happened yet" hazard reports) raises a CAPA via the Action
+     Register instead — matching high-risk-observations.html's own
+     design (see that file's identical fix, same date). Only the
+     'incident' tier's DESTINATION changes here; it's still mandatory
+     (no Close-without-Action option) either way. */
+  function incidentTierDestination_(category){
+    // Rev.249 (Issam, voice, 2026-12-30) — expanded to include 'Light
+    // Case' right after the first pass of this fix: all three (Near
+    // Miss, Property Damage, Light Case) are real events that already
+    // happened and still go to the Incident Register at High/Critical.
+    // Only a plain Observation (or patrol/general report) raises a CAPA
+    // via the Action Register instead.
+    return (category === 'Near Miss' || category === 'Property Damage (Damage Only)' || category === 'Light Case') ? 'incident' : 'tracker-mandatory';
+  }
+
   function badgeForCategory(cat){
     if (cat === 'Property Damage (Damage Only)') return '<span class="badge b-red">'+escHtml(cat)+'</span>';
     if (cat === 'Near Miss') return '<span class="badge b-amb">'+escHtml(cat)+'</span>';
@@ -1323,10 +1349,17 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
           if (tier === 'incident') {
             /* Mandatory — no Close option at this tier, by design (see
                escalationTier's doc comment): even a High/Critical case
-               that turns out to need no action gets closed *inside* the
-               Incident Register, never here, so the audit trail always
-               shows it was properly triaged. */
-            escBtn = '<button class="btn btn-gold" onclick="event.stopPropagation();OBS.openEscalate('+idx+')">Forward to Incident Register</button>';
+               that turns out to need no action gets closed *inside*
+               whichever register it's destined for, never here, so the
+               audit trail always shows it was properly triaged. Rev.249
+               — destination now depends on category (see
+               incidentTierDestination_'s doc comment): Near
+               Miss/Property Damage still go to the Incident Register;
+               everything else (plain Observation, Light Case, patrol/
+               general reports) raises a CAPA via the Action Register. */
+            escBtn = (incidentTierDestination_(r.Category) === 'incident')
+              ? '<button class="btn btn-gold" onclick="event.stopPropagation();OBS.openEscalate('+idx+')">Forward to Incident Register</button>'
+              : '<button class="btn btn-gold" onclick="event.stopPropagation();OBS.openEscalate('+idx+')">Forward to Action Register</button>';
           } else if (tier === 'tracker') {
             /* Issam, 2026-10-07 — one button on the row; Forward vs
                Close — No Escalation is a choice made INSIDE the modal
@@ -1807,7 +1840,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         '<button class="btn modal-close" onclick="OBS.toggleObsCloseComment()">Back</button>' +
         '<button class="btn btn-gold" id="obs-close-confirm-btn">Confirm Close</button>' +
       '</div>' +
-      '<div class="esc-note">Escalation is gated by HSSE\'s Raw Risk Score — Medium or below forwards to the Action Tracker, High/Critical forwards to the Incident Register. There is no free choice here, by design: only HSSE\'s risk assessment decides the path. Worker-submitted priority is never used for this gate.</div>' +
+      '<div class="esc-note">Escalation is gated by HSSE\'s Raw Risk Score — Medium or below always forwards to the Action Register. High/Critical forwards to the Incident Register for Near Miss and Property Damage (real events that already happened); for every other category (Observation, Light Case, patrol/general reports — hazards that haven\'t happened yet) it raises a CAPA via the Action Register instead. There is no free choice here, by design: only HSSE\'s risk assessment and the case\'s category decide the path. Worker-submitted priority is never used for this gate.</div>' +
     '</div></div>';
 
     /* Point (Issam, 2026-10-08): this used to re-fetch obs_main/obs_risk
@@ -1849,10 +1882,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     var scoreArg = String(score)!=='' ? ",'"+String(score).replace(/'/g, "\\'")+"'" : '';
     if (levelLower === 'high' || levelLower === 'critical'){
       /* Mandatory tier — no Close option, by design (audit-trail
-         rule): only one path is ever offered here. */
-      actionsEl.innerHTML =
-        '<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'Incident\',\''+levelEsc+'\''+scoreArg+')">Forward to Incident Register</button>' +
-        '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>';
+         rule): only one path is ever offered here. Rev.249 — the path
+         itself now depends on category (see incidentTierDestination_'s
+         doc comment on the render() side, same rule applied here). */
+      actionsEl.innerHTML = (incidentTierDestination_(r.Category) === 'incident')
+        ? ('<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'Incident\',\''+levelEsc+'\''+scoreArg+')">Forward to Incident Register</button>' +
+           '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>')
+        : ('<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'ACT\',\''+levelEsc+'\''+scoreArg+')">Forward to Action Register</button>' +
+           '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>');
     } else {
       /* Issam, 2026-10-07 — Forward and Close — No Escalation are
          offered TOGETHER inside this same modal (not as separate row
