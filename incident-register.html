@@ -385,12 +385,27 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   <button class="inc-btn" onclick="INC.clearDateRange()">Clear</button>
   <span class="inc-filter-status" id="inc-daterange-status"></span>
 </div>
-<div class="kpi-grid" style="grid-template-columns:repeat(5,1fr);margin-bottom:14px">
+<div class="kpi-grid" style="grid-template-columns:repeat(6,1fr);margin-bottom:14px">
   <div class="kpi-card kc-nvy inc-clickable" onclick="INC.cardClick('total')" title="Click to view the full Incident Register"><div class="kpi-lbl">Total Incidents</div><div class="kpi-val" id="inc-kpi-total">—</div><div class="kpi-sub">2026 — Incident Register</div></div>
   <div class="kpi-card kc-red inc-clickable" onclick="INC.cardClick('lti')" title="Click to filter the register to LTI incidents"><div class="kpi-lbl">LTI Count</div><div class="kpi-val" id="inc-kpi-lti">—</div><div class="kpi-sub" id="inc-kpi-lti-sub">Loading…</div></div>
   <div class="kpi-card kc-amb inc-clickable" onclick="INC.cardClick('fatal')" title="Click to filter the register to fatalities"><div class="kpi-lbl">Fatalities / High-Severity</div><div class="kpi-val" id="inc-kpi-fatal">—</div><div class="kpi-sub">Injury Type = Fatality</div></div>
   <div class="kpi-card kc-blue inc-clickable" onclick="INC.cardClick('risk')" title="Click to filter the register to Medium+ Risk incidents"><div class="kpi-lbl">Medium+ Risk (RA Level)</div><div class="kpi-val" id="inc-kpi-risk">—</div><div class="kpi-sub">RA Level ≥ Medium — no High/Critical on file for 2026</div></div>
   <div class="kpi-card kc-amb inc-clickable" onclick="INC.cardClick('pending')" title="Click to filter the register to incidents awaiting a CAPA/Action decision"><div class="kpi-lbl">Awaiting CAPA/Action Decision</div><div class="kpi-val" id="inc-kpi-pending">—</div><div class="kpi-sub">Not yet raised, and not yet closed without escalation</div></div>
+  <!-- Rev.248 (Issam, voice, 2026-12-30) — "two tables, incidents and
+       high-risk observations" was decided as one page each (the
+       Observation Register already does review/scoring/escalation, and
+       two full tables on one page gets crowded on a phone), with this
+       one card linking across instead of duplicating data. Kept manual
+       on purpose — Issam: "we should not raise it automatically" — a
+       CAPA needs an owner and a plan a score alone can't supply, and an
+       auto-raised CAPA from a bad score would be worse than a reminder.
+       Count comes from obs_review (Raw Risk Level) + obs_escalations
+       (Action Reference) on the MAIN IMS sheet, not the Observation
+       Register's own in-page merge of every source — see
+       loadOpenHighRiskObsKpi_ below for why that's an intentional,
+       lighter-weight approximation for a heads-up count, not the
+       Register's own authoritative figure. -->
+  <div class="kpi-card kc-red inc-clickable" onclick="INC.openHighRiskObs()" title="Click to open the Observation Register, filtered to these"><div class="kpi-lbl">Open High-Risk Observations</div><div class="kpi-val" id="inc-kpi-openhighobs">—</div><div class="kpi-sub">High/Critical, no CAPA raised yet</div></div>
 </div>
 
 <div class="chart-grid" style="grid-template-columns:1fr 1fr;margin-bottom:18px">
@@ -1080,7 +1095,48 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   }
 
   function loadAll(){
+    loadOpenHighRiskObsKpi_(); /* independent, non-blocking — see card comment above */
     return loadTab('register').then(function(){ renderDashboard(); });
+  }
+
+  /* Rev.248 — deliberately NOT a re-merge of every observation source
+     the way observations-register.html's own loadLive() does (AppSheet
+     Main/QR/Acceptance/Rejection/Risk Assessment, obs_patrol, obs_general,
+     obs_review, obs_escalations, all joined together). This card only
+     needs a count, not a full record per case, so it reads just the two
+     MAIN-sheet tabs that actually carry a Priority once a case has been
+     reviewed in-portal (obs_review: Case ID -> Raw Risk Level) and
+     whether it's already been escalated (obs_escalations: Case ID ->
+     Action Reference). A case scored only through the old AppSheet flow
+     and never reviewed here won't be counted — an accepted gap for a
+     lightweight heads-up badge, not the Observation Register's own
+     authoritative figure (which the linked page still shows in full). */
+  function loadOpenHighRiskObsKpi_(){
+    var el = document.getElementById('inc-kpi-openhighobs');
+    Promise.all([
+      fetch(SHEETS_URL + '?action=read&tab=obs_review').then(function(r){ return r.json(); }).catch(function(){ return { headers:[], rows:[] }; }),
+      fetch(SHEETS_URL + '?action=read&tab=obs_escalations').then(function(r){ return r.json(); }).catch(function(){ return { headers:[], rows:[] }; })
+    ]).then(function(results){
+      var review = (results[0] && !results[0].error) ? results[0] : { headers:[], rows:[] };
+      var esc = (results[1] && !results[1].error) ? results[1] : { headers:[], rows:[] };
+      var rvCid = colIdx(review.headers, 'Case ID'), rvLevel = colIdx(review.headers, 'Raw Risk Level');
+      var eCid = colIdx(esc.headers, 'Case ID'), eActRef = colIdx(esc.headers, 'Action Reference');
+      if (rvCid < 0 || rvLevel < 0){ if (el) el.textContent = '—'; return; }
+      var hasActionRef = {};
+      if (eCid >= 0 && eActRef >= 0){
+        esc.rows.forEach(function(r){ if (String(r[eActRef]||'').trim()) hasActionRef[r[eCid]] = true; });
+      }
+      var count = 0;
+      review.rows.forEach(function(r){
+        var lvl = String(r[rvLevel]||'').trim().toLowerCase();
+        if ((lvl === 'high' || lvl === 'critical') && !hasActionRef[r[rvCid]]) count++;
+      });
+      if (el) el.textContent = count;
+    }).catch(function(){ if (el) el.textContent = '—'; });
+  }
+
+  function openHighRiskObs(){
+    window.open('observations-register.html?filter=openHighRisk', '_blank');
   }
 
   function reloadTabAndDashboard(tKeyName){
@@ -2946,6 +3002,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
   });
 
   window.INC = {
+    openHighRiskObs: openHighRiskObs,
     toggleColumns: toggleColumns,
     onDateRangeChange: function(){
       var s = document.getElementById('inc-date-start');
