@@ -80,6 +80,9 @@
   .rc-field input,.rc-field select,.rc-field textarea{width:100%; padding:11px 12px; font-size:14px; border-radius:8px;
     border:1px solid var(--rc-border); background:var(--rc-bg3); color:inherit; font-family:inherit}
   .rc-field input::placeholder,.rc-field textarea::placeholder{color:var(--rc-text-dim)}
+  .rc-att-row{display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px;
+    color:var(--rc-text-muted); background:rgba(255,255,255,.04); border-radius:6px; padding:6px 10px; margin-top:6px}
+  .rc-att-remove{background:none; border:none; color:var(--rc-red); font-size:13px; cursor:pointer; padding:0 2px; font-family:inherit}
   .rc-field textarea{min-height:70px; resize:vertical}
   .rc-cb-row{display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--rc-text-muted); margin:-4px 0 14px}
   .rc-cb-row input{width:auto}
@@ -528,6 +531,26 @@
     };
   }
 
+  /* Rev.248 (Issam, voice, 2026-12-30) — two problems reported from a
+     live test: (1) going Back from this step and then Next again, WITHOUT
+     re-picking a file, silently dropped whatever photos/document had
+     already been chosen — a plain <input type="file"> always shows "no
+     file chosen" on every re-render (the browser never lets a script
+     restore its displayed selection), and the old code read the input's
+     (now-empty) .files and overwrote _new.photoFiles/_new.docFile with
+     nothing. (2) the photo picker appeared to only take one photo at a
+     time — on many phones, each tap of a file input opens one picker
+     session (camera, or gallery with its own multi-select), so picking
+     photos across more than one tap used to just replace the previous
+     set rather than add to it. Both are fixed the same way: _new.photoFiles
+     now only grows (each newly chosen batch is APPENDED, never replaces
+     the list) and is rendered back as a visible, removable list every
+     time this step is shown — so the person can tap the photo input
+     repeatedly to add more, see exactly what's attached so far, pull one
+     back out if needed, and Back/Next no longer loses anything even
+     though the <input> itself always looks empty again. The document
+     field stays single-file (replacing on a new pick is correct there),
+     but is now shown back the same way instead of silently vanishing. */
   function renderStepWhatHappened(){
     var T0 = t();
     root.innerHTML = header()
@@ -536,22 +559,61 @@
       + '<div class="rc-q">' + esc(T0.whatHappened) + '</div>'
       + '<div class="rc-note">' + esc(isObservation() ? T0.obsNote : T0.incNote) + '</div>'
       + '<div class="rc-field"><label>' + esc(isObservation() ? T0.describeObs : T0.describeInc) + '</label><textarea id="rc-desc" placeholder="' + esc(isObservation() ? T0.describeObsPh : T0.describeIncPh) + '">' + esc(_new.desc) + '</textarea></div>'
-      + '<div class="rc-field"><label>' + esc(T0.photo) + '</label><input type="file" id="rc-photo" accept="image/*" multiple></div>'
-      + '<div class="rc-field"><label>' + esc(T0.document) + '</label><input type="file" id="rc-doc"></div>'
+      + '<div class="rc-field"><label>' + esc(T0.photo) + '</label><input type="file" id="rc-photo" accept="image/*" multiple>'
+        + '<div id="rc-photo-list"></div></div>'
+      + '<div class="rc-field"><label>' + esc(T0.document) + '</label><input type="file" id="rc-doc">'
+        + '<div id="rc-doc-list"></div></div>'
       + (isObservation()
         ? '<div class="rc-cb-row"><input type="checkbox" id="rc-urgent"' + (_new.urgent?' checked':'') + '><label for="rc-urgent">' + esc(T0.urgent) + '</label></div>'
         : '')
       + '<div class="rc-err" id="rc-err2">' + esc(T0.err2) + '</div>'
       + '<div class="rc-step-nav"><button type="button" class="rc-btn-back" id="rc-prev">' + esc(T0.back) + '</button><button type="button" class="rc-btn-next" id="rc-to-review">' + esc(T0.next) + '</button></div>';
     wireLangToggle_();
+
+    function renderPhotoList(){
+      var el = document.getElementById('rc-photo-list');
+      el.innerHTML = _new.photoFiles.map(function(f, i){
+        return '<div class="rc-att-row">' + esc(f.name) + ' <button type="button" class="rc-att-remove" data-i="'+i+'">\u2715</button></div>';
+      }).join('');
+      el.querySelectorAll('.rc-att-remove').forEach(function(btn){
+        btn.onclick = function(){ _new.photoFiles.splice(parseInt(btn.getAttribute('data-i'), 10), 1); renderPhotoList(); };
+      });
+    }
+    function renderDocList(){
+      var el = document.getElementById('rc-doc-list');
+      el.innerHTML = _new.docFile
+        ? '<div class="rc-att-row">' + esc(_new.docFile.name) + ' <button type="button" class="rc-att-remove" id="rc-doc-remove">\u2715</button></div>'
+        : '';
+      var rm = document.getElementById('rc-doc-remove');
+      if (rm) rm.onclick = function(){ _new.docFile = null; renderDocList(); };
+    }
+    renderPhotoList();
+    renderDocList();
+
+    document.getElementById('rc-photo').onchange = function(){
+      var input = document.getElementById('rc-photo');
+      if (input.files && input.files.length) {
+        _new.photoFiles = _new.photoFiles.concat(Array.prototype.slice.call(input.files));
+        input.value = ''; /* clear so the same tap can be repeated to add more */
+        renderPhotoList();
+      }
+    };
+    document.getElementById('rc-doc').onchange = function(){
+      var input = document.getElementById('rc-doc');
+      if (input.files && input.files[0]) {
+        _new.docFile = input.files[0];
+        input.value = '';
+        renderDocList();
+      }
+    };
+
     document.getElementById('rc-back').onclick = function(){ _step = 0; renderStep(); };
     document.getElementById('rc-prev').onclick = function(){ _step = 0; renderStep(); };
     document.getElementById('rc-to-review').onclick = function(){
       _new.desc = document.getElementById('rc-desc').value.trim();
-      var photoInput = document.getElementById('rc-photo');
-      _new.photoFiles = photoInput.files && photoInput.files.length ? Array.prototype.slice.call(photoInput.files) : [];
-      var docInput = document.getElementById('rc-doc');
-      _new.docFile = (docInput.files && docInput.files[0]) || null;
+      /* photoFiles/docFile are kept up to date live by the onchange
+         handlers above, not re-read from the (always-empty-looking)
+         inputs here. */
       if (isObservation()) _new.urgent = document.getElementById('rc-urgent').checked;
       if (!_new.desc){ document.getElementById('rc-err2').style.display = 'block'; return; }
       _step = 2; renderStep();
