@@ -4,111 +4,244 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Report a Case — SAGCO IMS</title>
-<script src="auth.js"></script>
 <script src="data.js"></script>
 <style>
-  /* Rev.236 (Issam, voice, 2026-12-29) — new shop-floor front door: "a
-     questionnaire that can provide exactly the classification of the
-     incident... Damage Only, Injury, Glass Leak, Environmental Near
-     Miss, Property Damage... or simple Observation." Modeled directly
-     on injury-mobile.html (same .im- shapes, same palette) so this
-     reads as the SAME family of simple mobile doors, not a new design
-     language — this page is just the dispatcher that sits in front of
-     them. An Injury pick hands straight off to injury-mobile.html
-     (full nurse->SUI->Manager->HSE chain lives there, never duplicated
-     here); every other classification writes directly into the
-     Incident Register's own 'incidents' tab, exactly as a plain Add
-     there would, just without the desktop dashboard around it; an
-     Observation pick writes into the new obs_general tab, which
-     observations-register.html now merges in alongside obs_main/
-     obs_patrol (see that file's own buildRecords()/buildPatrolRecords_
-     reuse) — Safety reviews and risk-scores it from there, same as
-     every other observation source. */
+  /* Rev.238 (Issam, voice, 2026-12-29) — "it should be a public web
+     page... that any worker on the company could report whatever
+     observation", "same concept... same layout and same architecture
+     of the PTW", and "the stages... it will be based on the
+     questionnaire, that it will finally define what is the report
+     type." Rebuilt on ptw-mobile.html's own pattern on purpose — same
+     .rc-/dot/step-nav shapes as that file's .pm-/pm-dot/pm-step-nav
+     (renamed, not copied verbatim, so this stays this page's own
+     file), same idea: header, a landing screen, a dot-stepped flow
+     with Back/Next, a Review screen before the final Submit. Two
+     deliberate differences from PTW, both because this page is public:
+     no auth.js/IMS_AUTH gate at all (anyone with the link can use it,
+     logged in or not — most shop-floor workers reporting a hazard
+     won't have a portal account), and no "My Permits"-style home list
+     of past reports (a public, unauthenticated page has no safe way to
+     show anyone their own past submissions back, let alone everyone
+     else's — reviewing what's been reported stays on
+     observations-register.html/incident-register.html, which ARE
+     behind a login). Submission logic itself (nextId_/uploadPhoto_/
+     postJSON/compressImageFile_, the obs_general and incidents tabs)
+     is unchanged from the previous version of this page — only the
+     screen flow and the public/no-login change are new here.
+
+     Rev.239 (Issam, voice, 2026-12-29) — correction: "the reporter
+     will not by himself define what is the type of the report...
+     it will be based on the questionnaire... with the reply yes or
+     no, then things will converge to a specific type." The old
+     Step-0 chip grid (reporter taps their own classification) is
+     replaced here with a yes/no question tree (Q/CLASS_MAP below):
+     the reporter answers one question at a time, and the answers
+     alone — never a tap on a type's name — walk the tree down to one
+     of the same 6 classifications (or the Injury hand-off), which is
+     then carried into Your Details/What Happened/Review exactly as
+     before.
+
+     Rev.240 (Issam, voice, 2026-12-29) — "make the report case as
+     Arabic also." Every UI string (questions, labels, buttons,
+     notes, errors, success screen) now comes from the T.en/T.ar
+     table below instead of being hardcoded, with a small toggle in
+     the header (switches language in place, no reload, no lost
+     progress). Arabic flips the page to dir="rtl" via applyDir_().
+     What's stored in the sheet (the Classification value itself,
+     'Status', 'Record Status', etc.) is untouched — only the on-screen
+     words change; a Description/Name typed in Arabic is written to
+     the sheet exactly as typed, same as any other text field. */
   :root{
-    --im-bg:#0D1B35; --im-bg2:#142140; --im-bg3:#1a2a50;
-    --im-gold:#C9A84C; --im-gold-lt:#E8C97A;
-    --im-text:rgba(255,255,255,.92); --im-text-muted:rgba(255,255,255,.55);
-    --im-text-dim:rgba(255,255,255,.35); --im-border:rgba(255,255,255,.08);
-    --im-border-gold:rgba(201,168,76,.35);
-    --im-blue:#5B9BD5; --im-red:#F0685C; --im-amb:#E8B339; --im-grn:#4FCB9E;
+    --rc-bg:#0D1B35; --rc-bg2:#142140; --rc-bg3:#1a2a50;
+    --rc-gold:#C9A84C; --rc-gold-lt:#E8C97A;
+    --rc-text:rgba(255,255,255,.92); --rc-text-muted:rgba(255,255,255,.55);
+    --rc-text-dim:rgba(255,255,255,.35); --rc-border:rgba(255,255,255,.08);
+    --rc-border-gold:rgba(201,168,76,.35);
+    --rc-blue:#5B9BD5; --rc-red:#F0685C; --rc-amb:#E8B339; --rc-grn:#4FCB9E;
   }
   *{box-sizing:border-box}
-  body{background:var(--im-bg); color:var(--im-text); margin:0; min-height:100vh;
-    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;}
-  .im-wrap{max-width:480px; margin:0 auto; padding:16px 16px 40px}
-  .im-header{display:flex; align-items:center; justify-content:space-between; padding:6px 2px 16px}
-  .im-header h1{font-size:16px; margin:0; color:var(--im-gold-lt); font-weight:700}
-  .im-header .im-sub{font-size:10.5px; color:var(--im-text-muted); margin-top:2px}
-  .im-full-link{font-size:10.5px; color:var(--im-gold-lt); text-decoration:none; border:1px solid var(--im-border-gold);
-    padding:5px 9px; border-radius:6px; white-space:nowrap}
-  .im-back{display:inline-flex; align-items:center; gap:5px; color:var(--im-gold-lt); font-size:12px; font-weight:600;
+  body{background:var(--rc-bg); color:var(--rc-text); margin:0; min-height:100vh;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Tahoma,'Geeza Pro',Arial,system-ui,sans-serif;}
+  .rc-wrap{max-width:480px; margin:0 auto; padding:16px 16px 40px}
+  .rc-header{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:6px 2px 16px}
+  .rc-header h1{font-size:16px; margin:0; color:var(--rc-gold-lt); font-weight:700}
+  .rc-header .rc-sub{font-size:10.5px; color:var(--rc-text-muted); margin-top:2px}
+  .rc-lang-btn{font-size:11px; font-weight:700; color:var(--rc-gold-lt); background:none;
+    border:1px solid var(--rc-border-gold); padding:6px 11px; border-radius:20px; cursor:pointer;
+    font-family:inherit; white-space:nowrap; flex:0 0 auto}
+  .rc-back{display:inline-flex; align-items:center; gap:5px; color:var(--rc-gold-lt); font-size:12px; font-weight:600;
     text-decoration:none; background:none; border:none; padding:6px 0 14px; cursor:pointer; font-family:inherit}
-  .im-q{font-size:14px; font-weight:700; margin:4px 0 14px}
-  .im-chip-grid{display:flex; flex-direction:column; gap:10px}
-  .im-chip{display:flex; align-items:center; gap:14px; width:100%; background:var(--im-bg2); border:1px solid var(--im-border);
-    border-radius:14px; padding:16px; color:inherit; text-align:left; font-family:inherit; cursor:pointer}
-  .im-chip:active{background:var(--im-bg3)}
-  .im-chip .im-icon{font-size:24px; flex:0 0 auto}
-  .im-chip .im-label{font-size:14px; font-weight:700}
-  .im-chip .im-desc{font-size:11px; color:var(--im-text-muted); margin-top:2px}
-  .im-chip.im-primary{background:linear-gradient(135deg,var(--im-gold) 0%, #B08F3A 100%); color:#15223f; border:none}
-  .im-chip.im-primary .im-desc{color:rgba(21,34,63,.7)}
-  .im-field{margin-bottom:14px}
-  .im-field label{display:block; font-size:12px; font-weight:600; margin-bottom:5px; color:var(--im-text-muted)}
-  .im-field input,.im-field select,.im-field textarea{width:100%; padding:11px 12px; font-size:14px; border-radius:8px;
-    border:1px solid var(--im-border); background:var(--im-bg3); color:inherit; font-family:inherit}
-  .im-field input::placeholder,.im-field textarea::placeholder{color:var(--im-text-dim)}
-  .im-field textarea{min-height:70px; resize:vertical}
-  .im-cb-row{display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--im-text-muted); margin:-4px 0 14px}
-  .im-cb-row input{width:auto}
-  .im-btn{display:block; width:100%; padding:13px; border-radius:10px; border:none; font-size:14px; font-weight:700;
-    font-family:inherit; cursor:pointer; margin-top:4px}
-  .im-btn-primary{background:var(--im-gold); color:#1a1200}
-  .im-btn-primary:disabled{opacity:.5}
-  .im-btn-ghost{background:var(--im-bg2); color:var(--im-text); border:1px solid var(--im-border); margin-top:10px}
-  .im-note{font-size:11px; line-height:1.6; padding:10px 12px; background:var(--im-bg2); border-radius:8px;
-    border-left:3px solid var(--im-gold); color:var(--im-text-muted); margin-bottom:16px}
-  .im-success{text-align:center; padding:30px 10px}
-  .im-success .im-s-icon{font-size:40px; margin-bottom:10px}
-  .im-success .im-s-id{font-size:18px; font-weight:800; color:var(--im-gold-lt); margin-bottom:6px}
-  .im-success .im-s-sub{font-size:12.5px; color:var(--im-text-muted); margin-bottom:22px}
-  .im-error{color:var(--im-red); font-size:12px; margin-top:8px}
+  .rc-q{font-size:14px; font-weight:700; margin:4px 0 14px}
+  .rc-step-dots{display:flex; gap:6px; justify-content:center; margin-bottom:18px}
+  .rc-dot{width:8px; height:8px; border-radius:50%; background:var(--rc-border)}
+  .rc-dot.rc-active{background:var(--rc-gold)}
+  .rc-field{margin-bottom:14px}
+  .rc-field label{display:block; font-size:12px; font-weight:600; margin-bottom:5px; color:var(--rc-text-muted)}
+  .rc-field input,.rc-field select,.rc-field textarea{width:100%; padding:11px 12px; font-size:14px; border-radius:8px;
+    border:1px solid var(--rc-border); background:var(--rc-bg3); color:inherit; font-family:inherit}
+  .rc-field input::placeholder,.rc-field textarea::placeholder{color:var(--rc-text-dim)}
+  .rc-field textarea{min-height:70px; resize:vertical}
+  .rc-cb-row{display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--rc-text-muted); margin:-4px 0 14px}
+  .rc-cb-row input{width:auto}
+  .rc-step-nav{display:flex; gap:10px; margin-top:8px}
+  .rc-step-nav button{flex:1; padding:13px; border-radius:9px; border:none; font-size:14px; font-weight:700; cursor:pointer; font-family:inherit}
+  .rc-btn-next{background:var(--rc-gold); color:#15223f}
+  .rc-btn-next:disabled{opacity:.5}
+  .rc-btn-back{background:var(--rc-bg2); color:var(--rc-text); border:1px solid var(--rc-border) !important}
+  .rc-note{font-size:11px; line-height:1.6; padding:10px 12px; background:var(--rc-bg2); border-radius:8px;
+    border-left:3px solid var(--rc-gold); color:var(--rc-text-muted); margin-bottom:16px}
+  [dir="rtl"] .rc-note{border-left:none; border-right:3px solid var(--rc-gold)}
+  .rc-review-row{display:flex; justify-content:space-between; gap:10px; padding:9px 0; border-bottom:1px solid var(--rc-border); font-size:13px}
+  .rc-review-row span:first-child{color:var(--rc-text-muted)}
+  .rc-review-row span:last-child{font-weight:600; text-align:right}
+  [dir="rtl"] .rc-review-row span:last-child{text-align:left}
+  .rc-success{text-align:center; padding:30px 10px}
+  .rc-success .rc-s-icon{font-size:40px; margin-bottom:10px}
+  .rc-success .rc-s-id{font-size:18px; font-weight:800; color:var(--rc-gold-lt); margin-bottom:6px}
+  .rc-success .rc-s-sub{font-size:12.5px; color:var(--rc-text-muted); margin-bottom:22px}
+  .rc-err{font-size:12px; color:var(--rc-red); margin-top:6px; display:none}
+  .rc-loading{text-align:center; padding:60px 10px; color:var(--rc-text-muted); font-size:13px}
 </style>
 </head>
 <body>
-<div class="im-wrap" id="rc-root"></div>
+<div class="rc-wrap" id="rc-root"></div>
 <script>
 (function(){
   var SHEETS_URL = window.SHEETS_URL;
-  var _me = '';
+  var root = document.getElementById('rc-root');
+
   var INC_TAB = 'incidents', INC_ID_COL = 'Incident ID', INC_ID_PREFIX = 'INC-2026-', INC_ID_PAD = 3;
   var OBS_TAB = 'obs_general', OBS_ID_PREFIX = 'GEN-', OBS_ID_PAD = 4;
   var _incCache = { headers: [], rows: [] };
   var _obsCache = { headers: [], rows: [] };
 
-  /* Classification options, in the order Issam asked for them. Every
-     one except Injury and Observation writes straight into the
-     Incident Register's own 'incidents' tab with this exact
-     Classification value (see incident-register.html's own cats[]/
-     colors{} — 'Near Miss' and 'Property Damage' were added there
-     alongside the existing Damage-Only/Glass Leak/Environmental set
-     for this). Injury hands off to injury-mobile.html entirely —
-     this page never writes an injury record itself. Observation
-     writes into obs_general instead, for Safety's review queue on
-     observations-register.html. */
-  var CLASSIFICATIONS = [
-    { key: 'injury', icon: '🩹', label: 'Injury / First Aid', desc: 'Someone was hurt, or needed first aid — hands off to the full Incident Reporting (nurse) form.' },
-    { key: 'Damage-Only', icon: '💥', label: 'Damage Only', desc: 'Equipment or property damaged — nobody hurt.' },
-    { key: 'Near Miss', icon: '⚠️', label: 'Near Miss', desc: 'Could have caused injury or damage, but didn\u2019t this time.' },
-    { key: 'Environmental', icon: '🌿', label: 'Environmental', desc: 'Spill, emission, or other environmental event.' },
-    { key: 'Glass Leak', icon: '🔥', label: 'Glass Leak', desc: 'Molten glass leak from the furnace or forming line.' },
-    { key: 'Property Damage', icon: '🏚️', label: 'Property Damage', desc: 'Damage to a building, vehicle, or other company property.' },
-    { key: 'observation', icon: '👁️', label: 'Simple Observation', desc: 'A hazard, unsafe act or condition you noticed — not an event that already happened.' }
-  ];
+  /* All on-screen text, English and Arabic. Keys in T.en and T.ar
+     must match 1:1. langToggle is the label shown for SWITCHING TO
+     that language (so T.en.langToggle reads "العربية" — tapped while
+     English is showing — and T.ar.langToggle reads "English"). */
+  var T = {
+    en: {
+      title: 'Report a Case', subtitle: 'SAGCO IMS \u2014 open to anyone on site, no login needed',
+      langToggle: '\u0627\u0644\u0639\u0631\u0628\u064a\u0629',
+      introHeading: 'Report a Case',
+      introNote: 'A few quick yes/no questions decide what kind of report this is \u2014 you don\u2019t need to pick a category yourself. Answer as best you can; you can always go back and change an answer.',
+      start: 'Start', back: 'Back', next: 'Next',
+      loggedAs: 'Based on your answers, this is being logged as:',
+      yourDetails: 'Your Details', name: 'Your Name', namePh: 'So we can follow up if needed',
+      mobile: 'Mobile (optional)', mobilePh: '05xxxxxxxx',
+      employeeId: 'Employee ID (optional)', employeeIdPh: 'e.g. 12345', date: 'Date',
+      location: 'Location', locationPh: 'e.g. Unit 3 forming line',
+      err1: 'Please enter your name and the location.',
+      whatHappened: 'What Happened',
+      obsNote: 'Safety reviews every observation and scores it for risk \u2014 a High/Critical one is escalated to the Incident Register, a CAPA, or an Action from there.',
+      incNote: 'Date, location and a short description are enough to get this on the record \u2014 everything else (root cause, corrective action, cost) is filled in later by whoever reviews it.',
+      describeObs: 'What did you notice', describeObsPh: 'Describe the hazard, unsafe act or condition',
+      describeInc: 'Describe what happened', describeIncPh: 'Describe what happened',
+      photo: 'Photos (optional \u2014 you can attach more than one)',
+      document: 'Document (optional)',
+      urgent: 'Urgent \u2014 needs attention right away (emails Safety immediately)',
+      err2: 'Please add a short description.',
+      review: 'Review', rReporting: 'Reporting', rName: 'Name', rMobile: 'Mobile', rEmployeeId: 'Employee ID', rDate: 'Date',
+      rLocation: 'Location', rDescription: 'Description', rPhoto: 'Photos', rPhotoNone: 'None attached',
+      rDocument: 'Document', rDocumentNone: 'None attached',
+      rUrgent: 'Urgent', yes: 'Yes', no: 'No',
+      submit: 'Submit Report', submitting: 'Submitting\u2026',
+      submitErr: 'Could not save \u2014 check your connection and try again.',
+      savedTo: 'Saved to the', thanks: 'Thank you for reporting this.', another: 'Report Another Case',
+      classLabels: { 'observation':'Simple Observation', 'Glass Leak':'Glass Leak', 'Environmental':'Environmental',
+        'Near Miss':'Near Miss', 'Property Damage':'Property Damage', 'Damage-Only':'Damage Only' },
+      destObs: 'Observation Register', destInc: 'Incident Register',
+      q: {
+        injury: 'Did anyone get injured, or need first aid \u2014 even minor first aid?',
+        happened: 'Has this already happened \u2014 or are you reporting a hazard or unsafe condition you noticed, before anything went wrong?',
+        glass: 'Was there a glass leak \u2014 molten glass escaping its containment?',
+        env: 'Was there an environmental release \u2014 a spill, emission, or similar?',
+        damage: 'Was any equipment, vehicle, or property damaged?',
+        propertyType: 'Was it a building, vehicle, or other company property \u2014 rather than process or production equipment?'
+      },
+      qYesLabel: { happened: 'It already happened' },
+      qNoLabel: { happened: 'Just a hazard I noticed' }
+    },
+    ar: {
+      title: '\u0627\u0644\u0625\u0628\u0644\u0627\u063a \u0639\u0646 \u062d\u0627\u0644\u0629', subtitle: '\u0646\u0638\u0627\u0645 \u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u0633\u0644\u0627\u0645\u0629 \u0628\u0634\u0631\u0643\u0629 \u0633\u062c\u0643\u0648 \u2014 \u0645\u062a\u0627\u062d \u0644\u0623\u064a \u0634\u062e\u0635 \u0641\u064a \u0627\u0644\u0645\u0648\u0642\u0639\u060c \u062f\u0648\u0646 \u062a\u0633\u062c\u064a\u0644 \u062f\u062e\u0648\u0644',
+      langToggle: 'English',
+      introHeading: '\u0627\u0644\u0625\u0628\u0644\u0627\u063a \u0639\u0646 \u062d\u0627\u0644\u0629',
+      introNote: '\u0628\u0636\u0639 \u0623\u0633\u0626\u0644\u0629 \u0633\u0631\u064a\u0639\u0629 \u0628\u0646\u0639\u0645 \u0623\u0648 \u0644\u0627 \u062a\u062d\u062f\u062f \u0646\u0648\u0639 \u0627\u0644\u0628\u0644\u0627\u063a \u2014 \u0644\u0633\u062a \u0628\u062d\u0627\u062c\u0629 \u0644\u0627\u062e\u062a\u064a\u0627\u0631 \u0627\u0644\u0641\u0626\u0629 \u0628\u0646\u0641\u0633\u0643. \u0623\u062c\u0628 \u0642\u062f\u0631 \u0627\u0633\u062a\u0637\u0627\u0639\u062a\u0643\u060c \u064a\u0645\u0643\u0646\u0643 \u062f\u0627\u0626\u0645\u064b\u0627 \u0627\u0644\u0631\u062c\u0648\u0639 \u0648\u062a\u063a\u064a\u064a\u0631 \u0625\u062c\u0627\u0628\u062a\u0643.',
+      start: '\u0627\u0628\u062f\u0623', back: '\u0631\u062c\u0648\u0639', next: '\u0627\u0644\u062a\u0627\u0644\u064a',
+      loggedAs: '\u0628\u0646\u0627\u0621\u064b \u0639\u0644\u0649 \u0625\u062c\u0627\u0628\u0627\u062a\u0643\u060c \u0633\u064a\u062a\u0645 \u062a\u0633\u062c\u064a\u0644 \u0647\u0630\u0627 \u0627\u0644\u0628\u0644\u0627\u063a \u0643\u0640:',
+      yourDetails: '\u0628\u064a\u0627\u0646\u0627\u062a\u0643', name: '\u0627\u0633\u0645\u0643', namePh: '\u062d\u062a\u0649 \u0646\u062a\u0645\u0643\u0646 \u0645\u0646 \u0627\u0644\u062a\u0648\u0627\u0635\u0644 \u0645\u0639\u0643 \u0625\u0630\u0627 \u0644\u0632\u0645 \u0627\u0644\u0623\u0645\u0631',
+      mobile: '\u0627\u0644\u062c\u0648\u0627\u0644 (\u0627\u062e\u062a\u064a\u0627\u0631\u064a)', mobilePh: '05xxxxxxxx',
+      employeeId: '\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0648\u0638\u064a\u0641\u064a (\u0627\u062e\u062a\u064a\u0627\u0631\u064a)', employeeIdPh: '\u0645\u062b\u0627\u0644: 12345', date: '\u0627\u0644\u062a\u0627\u0631\u064a\u062e',
+      location: '\u0627\u0644\u0645\u0648\u0642\u0639', locationPh: '\u0645\u062b\u0627\u0644: \u062e\u0637 \u0627\u0644\u062a\u0634\u0643\u064a\u0644 \u0628\u0627\u0644\u0648\u062d\u062f\u0629 3',
+      err1: '\u064a\u0631\u062c\u0649 \u0625\u062f\u062e\u0627\u0644 \u0627\u0633\u0645\u0643 \u0648\u0627\u0644\u0645\u0648\u0642\u0639.',
+      whatHappened: '\u0645\u0627\u0630\u0627 \u062d\u062f\u062b',
+      obsNote: '\u062a\u0642\u0648\u0645 \u0627\u0644\u0633\u0644\u0627\u0645\u0629 \u0628\u0645\u0631\u0627\u062c\u0639\u0629 \u0643\u0644 \u0645\u0644\u0627\u062d\u0638\u0629 \u0648\u062a\u0642\u064a\u064a\u0645 \u062f\u0631\u062c\u0629 \u062e\u0637\u0648\u0631\u062a\u0647\u0627 \u2014 \u0627\u0644\u0645\u0644\u0627\u062d\u0638\u0629 \u0639\u0627\u0644\u064a\u0629 \u0623\u0648 \u062d\u0631\u062c\u0629 \u0627\u0644\u062e\u0637\u0648\u0631\u0629 \u064a\u062a\u0645 \u062a\u0635\u0639\u064a\u062f\u0647\u0627 \u0625\u0644\u0649 \u0633\u062c\u0644 \u0627\u0644\u062d\u0648\u0627\u062f\u062b \u0623\u0648 \u0625\u062c\u0631\u0627\u0621 \u062a\u0635\u062d\u064a\u062d\u064a \u0623\u0648 \u0625\u062c\u0631\u0627\u0621 \u0645\u0646 \u0647\u0646\u0627\u0643.',
+      incNote: '\u0627\u0644\u062a\u0627\u0631\u064a\u062e \u0648\u0627\u0644\u0645\u0648\u0642\u0639 \u0648\u0648\u0635\u0641 \u0645\u062e\u062a\u0635\u0631 \u0643\u0627\u0641\u064a\u0629 \u0644\u062a\u0633\u062c\u064a\u0644 \u0647\u0630\u0627 \u0627\u0644\u0628\u0644\u0627\u063a \u2014 \u0623\u0645\u0627 \u0627\u0644\u0628\u0627\u0642\u064a (\u0627\u0644\u0633\u0628\u0628 \u0627\u0644\u062c\u0630\u0631\u064a\u060c \u0627\u0644\u0625\u062c\u0631\u0627\u0621 \u0627\u0644\u062a\u0635\u062d\u064a\u062d\u064a\u060c \u0627\u0644\u062a\u0643\u0644\u0641\u0629) \u0641\u064a\u062a\u0645 \u0625\u062f\u062e\u0627\u0644\u0647 \u0644\u0627\u062d\u0642\u064b\u0627 \u0645\u0646 \u0642\u0628\u0644 \u0645\u0646 \u064a\u0631\u0627\u062c\u0639 \u0627\u0644\u0628\u0644\u0627\u063a.',
+      describeObs: '\u0645\u0627\u0630\u0627 \u0644\u0627\u062d\u0638\u062a', describeObsPh: '\u0635\u0641 \u0627\u0644\u062e\u0637\u0631 \u0623\u0648 \u0627\u0644\u062a\u0635\u0631\u0641 \u0623\u0648 \u0627\u0644\u062d\u0627\u0644\u0629 \u063a\u064a\u0631 \u0627\u0644\u0622\u0645\u0646\u0629',
+      describeInc: '\u0635\u0641 \u0645\u0627 \u062d\u062f\u062b', describeIncPh: '\u0635\u0641 \u0645\u0627 \u062d\u062f\u062b',
+      photo: '\u0635\u0648\u0631 (\u0627\u062e\u062a\u064a\u0627\u0631\u064a \u2014 \u064a\u0645\u0643\u0646\u0643 \u0625\u0631\u0641\u0627\u0642 \u0623\u0643\u062b\u0631 \u0645\u0646 \u0635\u0648\u0631\u0629)',
+      document: '\u0645\u0633\u062a\u0646\u062f (\u0627\u062e\u062a\u064a\u0627\u0631\u064a)',
+      urgent: '\u0639\u0627\u062c\u0644 \u2014 \u064a\u062d\u062a\u0627\u062c \u0625\u0644\u0649 \u0627\u0647\u062a\u0645\u0627\u0645 \u0641\u0648\u0631\u064a (\u064a\u0631\u0633\u0644 \u0628\u0631\u064a\u062f\u064b\u0627 \u0641\u0648\u0631\u064a\u064b\u0627 \u0644\u0641\u0631\u064a\u0642 \u0627\u0644\u0633\u0644\u0627\u0645\u0629)',
+      err2: '\u064a\u0631\u062c\u0649 \u0625\u0636\u0627\u0641\u0629 \u0648\u0635\u0641 \u0645\u062e\u062a\u0635\u0631.',
+      review: '\u0627\u0644\u0645\u0631\u0627\u062c\u0639\u0629', rReporting: '\u0646\u0648\u0639 \u0627\u0644\u0628\u0644\u0627\u063a', rName: '\u0627\u0644\u0627\u0633\u0645', rMobile: '\u0627\u0644\u062c\u0648\u0627\u0644', rEmployeeId: '\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0648\u0638\u064a\u0641\u064a', rDate: '\u0627\u0644\u062a\u0627\u0631\u064a\u062e',
+      rLocation: '\u0627\u0644\u0645\u0648\u0642\u0639', rDescription: '\u0627\u0644\u0648\u0635\u0641', rPhoto: '\u0627\u0644\u0635\u0648\u0631', rPhotoNone: '\u0644\u0627 \u062a\u0648\u062c\u062f \u0635\u0648\u0631 \u0645\u0631\u0641\u0642\u0629',
+      rDocument: '\u0627\u0644\u0645\u0633\u062a\u0646\u062f', rDocumentNone: '\u0644\u0627 \u064a\u0648\u062c\u062f \u0645\u0633\u062a\u0646\u062f \u0645\u0631\u0641\u0642',
+      rUrgent: '\u0639\u0627\u062c\u0644', yes: '\u0646\u0639\u0645', no: '\u0644\u0627',
+      submit: '\u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0628\u0644\u0627\u063a', submitting: '\u062c\u0627\u0631\u064d \u0627\u0644\u0625\u0631\u0633\u0627\u0644\u2026',
+      submitErr: '\u062a\u0639\u0630\u0631 \u0627\u0644\u062d\u0641\u0638 \u2014 \u064a\u0631\u062c\u0649 \u0627\u0644\u062a\u062d\u0642\u0642 \u0645\u0646 \u0627\u0644\u0627\u062a\u0635\u0627\u0644 \u0648\u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629 \u0645\u0631\u0629 \u0623\u062e\u0631\u0649.',
+      savedTo: '\u062a\u0645 \u0627\u0644\u062d\u0641\u0638 \u0641\u064a', thanks: '\u0634\u0643\u0631\u064b\u0627 \u0644\u0625\u0628\u0644\u0627\u063a\u0643 \u0639\u0646 \u0647\u0630\u0627.', another: '\u0627\u0644\u0625\u0628\u0644\u0627\u063a \u0639\u0646 \u062d\u0627\u0644\u0629 \u0623\u062e\u0631\u0649',
+      classLabels: { 'observation':'\u0645\u0644\u0627\u062d\u0638\u0629 \u0628\u0633\u064a\u0637\u0629', 'Glass Leak':'\u062a\u0633\u0631\u0628 \u0632\u062c\u0627\u062c', 'Environmental':'\u0628\u064a\u0626\u064a',
+        'Near Miss':'\u062d\u0627\u062f\u062b \u0648\u0634\u064a\u0643', 'Property Damage':'\u0623\u0636\u0631\u0627\u0631 \u0628\u0627\u0644\u0645\u0645\u062a\u0644\u0643\u0627\u062a', 'Damage-Only':'\u0623\u0636\u0631\u0627\u0631 \u0641\u0642\u0637' },
+      destObs: '\u0633\u062c\u0644 \u0627\u0644\u0645\u0644\u0627\u062d\u0638\u0627\u062a', destInc: '\u0633\u062c\u0644 \u0627\u0644\u062d\u0648\u0627\u062f\u062b',
+      q: {
+        injury: '\u0647\u0644 \u0623\u0635\u064a\u0628 \u0623\u062d\u062f\u060c \u0623\u0648 \u0627\u062d\u062a\u0627\u062c \u0625\u0644\u0649 \u0625\u0633\u0639\u0627\u0641\u0627\u062a \u0623\u0648\u0644\u064a\u0629 \u2014 \u062d\u062a\u0649 \u0644\u0648 \u0643\u0627\u0646\u062a \u0628\u0633\u064a\u0637\u0629\u061f',
+        happened: '\u0647\u0644 \u062d\u062f\u062b \u0647\u0630\u0627 \u0628\u0627\u0644\u0641\u0639\u0644\u061f \u0623\u0645 \u0623\u0646\u0643 \u062a\u0628\u0644\u063a \u0639\u0646 \u062e\u0637\u0631 \u0623\u0648 \u062d\u0627\u0644\u0629 \u063a\u064a\u0631 \u0622\u0645\u0646\u0629 \u0644\u0627\u062d\u0638\u062a\u0647\u0627 \u0642\u0628\u0644 \u0648\u0642\u0648\u0639 \u0623\u064a \u0636\u0631\u0631\u061f',
+        glass: '\u0647\u0644 \u062d\u062f\u062b \u062a\u0633\u0631\u0628 \u0632\u062c\u0627\u062c \u2014 \u062a\u0633\u0631\u0628 \u0627\u0644\u0632\u062c\u0627\u062c \u0627\u0644\u0645\u0646\u0635\u0647\u0631 \u0645\u0646 \u0627\u062d\u062a\u0648\u0627\u0626\u0647\u061f',
+        env: '\u0647\u0644 \u062d\u062f\u062b \u0627\u0646\u0628\u0639\u0627\u062b \u0628\u064a\u0626\u064a \u2014 \u062a\u0633\u0631\u0628 \u0623\u0648 \u0627\u0646\u0628\u0639\u0627\u062b \u0623\u0648 \u0645\u0627 \u0634\u0627\u0628\u0647\u061f',
+        damage: '\u0647\u0644 \u062a\u0636\u0631\u0631\u062a \u0623\u064a \u0645\u0639\u062f\u0627\u062a \u0623\u0648 \u0645\u0631\u0643\u0628\u0627\u062a \u0623\u0648 \u0645\u0645\u062a\u0644\u0643\u0627\u062a\u061f',
+        propertyType: '\u0647\u0644 \u0643\u0627\u0646\u062a \u0645\u0628\u0646\u0649\u064b \u0623\u0648 \u0645\u0631\u0643\u0628\u0629 \u0623\u0648 \u0645\u0645\u062a\u0644\u0643\u0627\u062a \u0623\u062e\u0631\u0649 \u0644\u0644\u0634\u0631\u0643\u0629 \u2014 \u0648\u0644\u064a\u0633\u062a \u0645\u0639\u062f\u0627\u062a \u0625\u0646\u062a\u0627\u062c \u0623\u0648 \u062a\u0634\u063a\u064a\u0644\u061f'
+      },
+      qYesLabel: { happened: '\u062d\u062f\u062b \u0628\u0627\u0644\u0641\u0639\u0644' },
+      qNoLabel: { happened: '\u0644\u0627\u062d\u0638\u062a \u062e\u0637\u0631\u064b\u0627 \u0641\u0642\u0637' }
+    }
+  };
 
+  /* The question tree. 'yes'/'no' point to the next node's key, or
+     to 'ROUTE_INJURY' (hand off to injury-mobile.html) or a
+     'CLASS_*' leaf (the tree has converged on a classification —
+     CLASS_MAP below maps it to the same classification value used
+     everywhere else on this page and on
+     incident-register.html/observations-register.html). The
+     question TEXT and yes/no button labels come from T[_lang].q /
+     qYesLabel / qNoLabel above — this tree only holds the branching. */
+  var Q = {
+    injury: { yes: 'ROUTE_INJURY', no: 'happened' },
+    happened: { yes: 'glass', no: 'CLASS_OBSERVATION' },
+    glass: { yes: 'CLASS_GLASS', no: 'env' },
+    env: { yes: 'CLASS_ENV', no: 'damage' },
+    damage: { yes: 'propertyType', no: 'CLASS_NEARMISS' },
+    propertyType: { yes: 'CLASS_PROPERTY', no: 'CLASS_DAMAGEONLY' }
+  };
+  var CLASS_MAP = {
+    CLASS_OBSERVATION: 'observation', CLASS_GLASS: 'Glass Leak', CLASS_ENV: 'Environmental',
+    CLASS_NEARMISS: 'Near Miss', CLASS_PROPERTY: 'Property Damage', CLASS_DAMAGEONLY: 'Damage-Only'
+  };
+
+  var _lang = 'en';
+  var _renderCurrent = function(){ renderLanding(); };
+  var _new = { classification: '', name: '', mobile: '', employeeId: '', date: '', loc: '', desc: '', urgent: false, photoFiles: [], docFile: null };
+  var _step = 0; /* 0=Your Details, 1=What Happened, 2=Review */
+  var _qStack = []; /* keys of questions answered so far, for Back */
+  var _qLastKey = ''; /* the question whose answer produced the classification */
+
+  function t(){ return T[_lang]; }
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function todayISO(){ return new Date().toISOString().slice(0,10); }
   function colIdx(headers, name){ var out=-1; (headers||[]).forEach(function(h,i){ if(String(h).trim().toLowerCase()===String(name).toLowerCase()) out=i; }); return out; }
+  function applyDir_(){
+    document.documentElement.lang = _lang;
+    document.documentElement.dir = _lang === 'ar' ? 'rtl' : 'ltr';
+  }
   function postJSON(action, params, body){
     var qs = Object.keys(params).map(function(k){ return k+'='+encodeURIComponent(params[k]); }).join('&');
     return fetch(SHEETS_URL + '?action=' + action + (qs?('&'+qs):''), { method:'POST', body: JSON.stringify(body) }).then(function(r){ return r.json(); });
@@ -128,7 +261,6 @@
     while (numStr.length < pad) numStr = '0' + numStr;
     return prefix + numStr;
   }
-
   function compressImageFile_(file){
     return new Promise(function(resolve, reject){
       var reader = new FileReader();
@@ -150,173 +282,346 @@
       reader.readAsDataURL(file);
     });
   }
-  function uploadPhoto_(caseId, file){
-    if (!file) return Promise.resolve('');
-    return compressImageFile_(file).then(function(entry){
-      var comma = entry.dataUrl.indexOf(',');
-      var base64 = comma >= 0 ? entry.dataUrl.slice(comma+1) : entry.dataUrl;
-      return postJSON('uploadFileToDrive', {}, {
-        docId: caseId, fileName: entry.name, mimeType: entry.mime, base64Data: base64,
-        uploadedBy: _me, attachmentType: 'photo'
-      }).then(function(res){ return (res && res.ok) ? res.webViewLink : ''; }).catch(function(){ return ''; });
-    }).catch(function(){ return ''; });
+  /* Rev.242 (Issam, voice, 2026-12-29) — "whatever field required
+     from the observation register... should be matching with this
+     report... it should be like a new record for the observation
+     register, but just only with the mobile profile." Checked this
+     against the ONE other place a new obs_patrol-shaped record is
+     actually raised today, security-hub.html's saveObservations_(),
+     which is the Observation Register's own real intake form
+     (observations-register.html itself has no "Add" form of its
+     own — it only reviews what's already in obs_main/obs_patrol/
+     obs_general). Two things that form does that this one didn't
+     yet: it also takes an optional DOCUMENT (not just photos), and
+     on an Urgent case it sends the actual photo/document bytes in
+     the alert email, not just Drive links (its own comment: "whatever
+     is enclosed should even be enclosed on the email, not only on
+     the Observation Register"). Both are matched below: an optional
+     document field next to Photos, and the real compressed entries
+     (not just their links) are kept so sendUrgentObservationAlert
+     can attach them the same way. */
+  function readFileAsDataUrl_(file){
+    return new Promise(function(resolve, reject){
+      var reader = new FileReader();
+      reader.onerror = function(){ reject(new Error('read failed')); };
+      reader.onload = function(){ resolve({ name:file.name, mime:file.type||'application/octet-stream', dataUrl:reader.result }); };
+      reader.readAsDataURL(file);
+    });
+  }
+  function uploadEntry_(caseId, entry, reporterName, attachmentType){
+    var comma = entry.dataUrl.indexOf(',');
+    var base64 = comma >= 0 ? entry.dataUrl.slice(comma+1) : entry.dataUrl;
+    return postJSON('uploadFileToDrive', {}, {
+      docId: caseId, fileName: entry.name, mimeType: entry.mime, base64Data: base64,
+      uploadedBy: reporterName || '', attachmentType: attachmentType
+    }).then(function(res){ return (res && res.ok) ? res.webViewLink : ''; }).catch(function(){ return ''; });
+  }
+  /* Compresses every photo File up front (so the same compressed
+     entries can be reused for the Urgent email below, instead of
+     re-reading the files), then uploads them one at a time — not
+     Promise.all — so a slow mobile connection doesn't fire them all
+     at once. Each is its own uploadFileToDrive call under the SAME
+     caseId, exactly the pattern incident-register.html's/
+     observations-register.html's own Photos button already reads
+     multiple attachments back from. Returns { entries, links } —
+     links drops any upload that failed; entries keeps every photo
+     that compressed successfully, failed-upload or not, since the
+     email fallback below still wants the bytes even if Drive upload
+     didn't go through. */
+  function uploadPhotos_(caseId, files, reporterName){
+    return Promise.all((files || []).map(function(f){ return compressImageFile_(f).catch(function(){ return null; }); })).then(function(entries){
+      entries = entries.filter(function(e){ return e; });
+      var links = [];
+      var chain = Promise.resolve();
+      entries.forEach(function(entry){
+        chain = chain.then(function(){
+          return uploadEntry_(caseId, entry, reporterName, 'photo').then(function(link){ if (link) links.push(link); });
+        });
+      });
+      return chain.then(function(){ return { entries: entries, links: links }; });
+    });
+  }
+  /* The optional single document (not compressed/resized — a PDF or
+     similar isn't an image), same two-purpose return as above. */
+  function uploadDocument_(caseId, file, reporterName){
+    if (!file) return Promise.resolve({ entry: null, link: '' });
+    return readFileAsDataUrl_(file).then(function(entry){
+      return uploadEntry_(caseId, entry, reporterName, 'document').then(function(link){ return { entry: entry, link: link }; });
+    }).catch(function(){ return { entry: null, link: '' }; });
+  }
+  function entryToBase64Payload_(entry){
+    var comma = entry.dataUrl.indexOf(',');
+    return { fileName: entry.name, mimeType: entry.mime, base64Data: comma >= 0 ? entry.dataUrl.slice(comma+1) : entry.dataUrl };
   }
 
-  function render(body){ document.getElementById('rc-root').innerHTML =
-    '<div class="im-header"><div><h1>Report a Case</h1><div class="im-sub">SAGCO IMS — Incident / Observation Reporting</div></div>'
-    + '<a class="im-full-link" href="index.html">Portal</a></div>' + body;
+  function dots(activeIdx){
+    var html = '<div class="rc-step-dots">';
+    for (var i=0;i<3;i++) html += '<div class="rc-dot' + (i===activeIdx?' rc-active':'') + '"></div>';
+    return html + '</div>';
+  }
+  function header(){
+    var T0 = t();
+    return '<div class="rc-header"><div><h1>'+esc(T0.title)+'</h1><div class="rc-sub">'+esc(T0.subtitle)+'</div></div>'
+      + '<button type="button" class="rc-lang-btn" id="rc-lang">'+esc(T0.langToggle)+'</button></div>';
+  }
+  function wireLangToggle_(){
+    var btn = document.getElementById('rc-lang');
+    if (btn) btn.onclick = function(){ _lang = (_lang === 'en') ? 'ar' : 'en'; applyDir_(); _renderCurrent(); };
+  }
+  function isObservation(){ return _new.classification === 'observation'; }
+
+  function renderLanding(){
+    _renderCurrent = renderLanding;
+    _qStack = [];
+    var T0 = t();
+    root.innerHTML = header()
+      + '<div class="rc-q">' + esc(T0.introHeading) + '</div>'
+      + '<div class="rc-note">' + esc(T0.introNote) + '</div>'
+      + '<div class="rc-step-nav"><button type="button" class="rc-btn-next" id="rc-start">' + esc(T0.start) + '</button></div>';
+    wireLangToggle_();
+    document.getElementById('rc-start').onclick = function(){ renderQuestion('injury'); };
   }
 
-  function renderStep1(){
-    render(
-      '<div class="im-q">What are you reporting?</div>'
-      + '<div class="im-chip-grid">' + CLASSIFICATIONS.map(function(c, i){
-          return '<button type="button" class="im-chip' + (i===0?' im-primary':'') + '" data-k="'+c.key+'">'
-            + '<span class="im-icon">'+c.icon+'</span><span><div class="im-label">'+esc(c.label)+'</div><div class="im-desc">'+esc(c.desc)+'</div></span></button>';
-        }).join('') + '</div>'
-    );
-    CLASSIFICATIONS.forEach(function(c){
-      var btn = document.querySelector('[data-k="'+c.key+'"]');
-      if (btn) btn.onclick = function(){
-        if (c.key === 'injury'){ window.location.href = 'injury-mobile.html'; return; }
-        if (c.key === 'observation'){ renderObservationForm(); return; }
-        renderIncidentForm(c.key);
-      };
+  function renderQuestion(key){
+    _renderCurrent = function(){ renderQuestion(key); };
+    var T0 = t();
+    var yesLabel = T0.qYesLabel[key] || T0.yes;
+    var noLabel = T0.qNoLabel[key] || T0.no;
+    root.innerHTML = header()
+      + '<button type="button" class="rc-back" id="rc-back">' + esc(T0.back) + '</button>'
+      + '<div class="rc-q">' + esc(T0.q[key]) + '</div>'
+      + '<div class="rc-step-nav"><button type="button" class="rc-btn-back" id="rc-no">' + esc(noLabel) + '</button><button type="button" class="rc-btn-next" id="rc-yes">' + esc(yesLabel) + '</button></div>';
+    wireLangToggle_();
+    document.getElementById('rc-back').onclick = function(){
+      var prev = _qStack.pop();
+      if (prev) renderQuestion(prev); else renderLanding();
+    };
+    document.getElementById('rc-yes').onclick = function(){ answerQuestion(key, true); };
+    document.getElementById('rc-no').onclick = function(){ answerQuestion(key, false); };
+  }
+
+  function answerQuestion(key, val){
+    _qStack.push(key);
+    var dest = val ? Q[key].yes : Q[key].no;
+    if (dest === 'ROUTE_INJURY'){ window.location.href = 'injury-mobile.html'; return; }
+    if (dest.indexOf('CLASS_') === 0){
+      _new = { classification: CLASS_MAP[dest], name:'', mobile:'', employeeId:'', date: todayISO(), loc:'', desc:'', urgent:false, photoFiles:[], docFile:null };
+      _qLastKey = key;
+      _step = 0;
+      renderStep();
+      return;
+    }
+    renderQuestion(dest);
+  }
+
+  /* Back from Step 0 (Your Details) re-opens the last question so the
+     reporter can change that answer, rather than restarting the
+     whole tree from the top. The one entry answerQuestion() already
+     pushed for that question is popped first so it isn't duplicated
+     once they answer again. */
+  function backToQuestionnaire(){
+    if (_qStack.length && _qStack[_qStack.length - 1] === _qLastKey) _qStack.pop();
+    renderQuestion(_qLastKey);
+  }
+
+  function renderStep(){
+    _renderCurrent = renderStep;
+    if (_step === 0) return renderStepDetails();
+    if (_step === 1) return renderStepWhatHappened();
+    return renderStepReview();
+  }
+
+  function renderStepDetails(){
+    var T0 = t();
+    root.innerHTML = header()
+      + '<button type="button" class="rc-back" id="rc-back">' + esc(T0.back) + '</button>'
+      + dots(0)
+      + '<div class="rc-note">' + esc(T0.loggedAs) + ' <b>' + esc(T0.classLabels[_new.classification] || _new.classification) + '</b></div>'
+      + '<div class="rc-q">' + esc(T0.yourDetails) + '</div>'
+      + '<div class="rc-field"><label>' + esc(T0.name) + '</label><input type="text" id="rc-name" placeholder="' + esc(T0.namePh) + '" value="'+esc(_new.name)+'"></div>'
+      + '<div class="rc-field"><label>' + esc(T0.mobile) + '</label><input type="tel" id="rc-mobile" placeholder="' + esc(T0.mobilePh) + '" value="'+esc(_new.mobile)+'"></div>'
+      + '<div class="rc-field"><label>' + esc(T0.employeeId) + '</label><input type="text" id="rc-empid" placeholder="' + esc(T0.employeeIdPh) + '" value="'+esc(_new.employeeId)+'"></div>'
+      + (isObservation() ? '' : '<div class="rc-field"><label>' + esc(T0.date) + '</label><input type="date" id="rc-date" value="'+esc(_new.date || todayISO())+'"></div>')
+      + '<div class="rc-field"><label>' + esc(T0.location) + '</label><input type="text" id="rc-loc" placeholder="' + esc(T0.locationPh) + '" value="'+esc(_new.loc)+'"></div>'
+      + '<div class="rc-err" id="rc-err1">' + esc(T0.err1) + '</div>'
+      + '<div class="rc-step-nav"><button type="button" class="rc-btn-next" id="rc-to-step2">' + esc(T0.next) + '</button></div>';
+    wireLangToggle_();
+    document.getElementById('rc-back').onclick = backToQuestionnaire;
+    document.getElementById('rc-to-step2').onclick = function(){
+      _new.name = document.getElementById('rc-name').value.trim();
+      _new.mobile = document.getElementById('rc-mobile').value.trim();
+      _new.employeeId = document.getElementById('rc-empid').value.trim();
+      if (!isObservation()) _new.date = document.getElementById('rc-date').value.trim();
+      _new.loc = document.getElementById('rc-loc').value.trim();
+      if (!_new.name || !_new.loc){ document.getElementById('rc-err1').style.display = 'block'; return; }
+      _step = 1; renderStep();
+    };
+  }
+
+  function renderStepWhatHappened(){
+    var T0 = t();
+    root.innerHTML = header()
+      + '<button type="button" class="rc-back" id="rc-back">' + esc(T0.back) + '</button>'
+      + dots(1)
+      + '<div class="rc-q">' + esc(T0.whatHappened) + '</div>'
+      + '<div class="rc-note">' + esc(isObservation() ? T0.obsNote : T0.incNote) + '</div>'
+      + '<div class="rc-field"><label>' + esc(isObservation() ? T0.describeObs : T0.describeInc) + '</label><textarea id="rc-desc" placeholder="' + esc(isObservation() ? T0.describeObsPh : T0.describeIncPh) + '">' + esc(_new.desc) + '</textarea></div>'
+      + '<div class="rc-field"><label>' + esc(T0.photo) + '</label><input type="file" id="rc-photo" accept="image/*" multiple></div>'
+      + '<div class="rc-field"><label>' + esc(T0.document) + '</label><input type="file" id="rc-doc"></div>'
+      + (isObservation()
+        ? '<div class="rc-cb-row"><input type="checkbox" id="rc-urgent"' + (_new.urgent?' checked':'') + '><label for="rc-urgent">' + esc(T0.urgent) + '</label></div>'
+        : '')
+      + '<div class="rc-err" id="rc-err2">' + esc(T0.err2) + '</div>'
+      + '<div class="rc-step-nav"><button type="button" class="rc-btn-back" id="rc-prev">' + esc(T0.back) + '</button><button type="button" class="rc-btn-next" id="rc-to-review">' + esc(T0.next) + '</button></div>';
+    wireLangToggle_();
+    document.getElementById('rc-back').onclick = function(){ _step = 0; renderStep(); };
+    document.getElementById('rc-prev').onclick = function(){ _step = 0; renderStep(); };
+    document.getElementById('rc-to-review').onclick = function(){
+      _new.desc = document.getElementById('rc-desc').value.trim();
+      var photoInput = document.getElementById('rc-photo');
+      _new.photoFiles = photoInput.files && photoInput.files.length ? Array.prototype.slice.call(photoInput.files) : [];
+      var docInput = document.getElementById('rc-doc');
+      _new.docFile = (docInput.files && docInput.files[0]) || null;
+      if (isObservation()) _new.urgent = document.getElementById('rc-urgent').checked;
+      if (!_new.desc){ document.getElementById('rc-err2').style.display = 'block'; return; }
+      _step = 2; renderStep();
+    };
+  }
+
+  function renderStepReview(){
+    var T0 = t();
+    var rows = [
+      [T0.rReporting, T0.classLabels[_new.classification] || _new.classification],
+      [T0.rName, _new.name],
+      [T0.rMobile, _new.mobile || '\u2014'],
+      [T0.rEmployeeId, _new.employeeId || '\u2014'],
+    ];
+    if (!isObservation()) rows.push([T0.rDate, _new.date]);
+    rows.push([T0.rLocation, _new.loc]);
+    rows.push([T0.rDescription, _new.desc]);
+    rows.push([T0.rPhoto, _new.photoFiles.length ? _new.photoFiles.map(function(f){ return f.name; }).join(', ') : T0.rPhotoNone]);
+    rows.push([T0.rDocument, _new.docFile ? _new.docFile.name : T0.rDocumentNone]);
+    if (isObservation()) rows.push([T0.rUrgent, _new.urgent ? T0.yes : T0.no]);
+    root.innerHTML = header()
+      + '<button type="button" class="rc-back" id="rc-back">' + esc(T0.back) + '</button>'
+      + dots(2)
+      + '<div class="rc-q">' + esc(T0.review) + '</div>'
+      + rows.map(function(r){ return '<div class="rc-review-row"><span>'+esc(r[0])+'</span><span>'+esc(r[1])+'</span></div>'; }).join('')
+      + '<div class="rc-err" id="rc-err3"></div>'
+      + '<div class="rc-step-nav" style="margin-top:14px"><button type="button" class="rc-btn-back" id="rc-prev2">' + esc(T0.back) + '</button><button type="button" class="rc-btn-next" id="rc-submit">' + esc(T0.submit) + '</button></div>';
+    wireLangToggle_();
+    document.getElementById('rc-back').onclick = function(){ _step = 1; renderStep(); };
+    document.getElementById('rc-prev2').onclick = function(){ _step = 1; renderStep(); };
+    document.getElementById('rc-submit').onclick = submitReport_;
+  }
+
+  function submitReport_(){
+    var T0 = t();
+    var btn = document.getElementById('rc-submit');
+    var errEl = document.getElementById('rc-err3');
+    btn.disabled = true; btn.textContent = T0.submitting;
+    if (isObservation()) submitObservation_(btn, errEl); else submitIncident_(btn, errEl);
+  }
+
+  function submitIncident_(btn, errEl){
+    var T0 = t();
+    fetch(SHEETS_URL + '?action=read&tab=' + INC_TAB).then(function(r){ return r.json(); }).then(function(data){
+      _incCache = (data && !data.error) ? data : { headers: [], rows: [] };
+      var id = nextId_(_incCache, INC_ID_COL, INC_ID_PREFIX, INC_ID_PAD);
+      return Promise.all([
+        uploadPhotos_(id, _new.photoFiles, _new.name),
+        uploadDocument_(id, _new.docFile, _new.name)
+      ]).then(function(){
+        var values = {};
+        values[INC_ID_COL] = id;
+        values['Date'] = _new.date;
+        values['Classification'] = _new.classification;
+        values['Location'] = _new.loc;
+        values['Description'] = _new.desc;
+        values['Reported By'] = _new.name;
+        values['Reported By Mobile'] = _new.mobile;
+        values['Reported By Employee ID'] = _new.employeeId;
+        values['Injury?'] = 'No';
+        values['Status'] = 'OPEN';
+        values['Record Status'] = 'Active';
+        /* Photos, if any, are already uploaded above (uploadPhotos_),
+           one at a time, each logged against this Incident ID via its
+           own uploadFileToDrive Attachments-sheet record (docId=id)
+           — the SAME mechanism incident-register.html's own Photos
+           button (managePhotosModal/listFiles) reads multiple photos
+           back from. There is no 'Initial Evidence' column on the
+           incidents tab itself (that name belongs to the CAPA sheet,
+           not this one), so nothing further needs writing onto this
+           row for the photos to show up there. Note: Classification/
+           Status/Record Status are always written in English
+           regardless of UI language, so this record reads the same
+           way on incident-register.html whichever language the
+           reporter used here. */
+        return postJSON('write', {tab: INC_TAB}, [values]).then(function(){ renderSuccess(id, T0.destInc); });
+      });
+    }).catch(function(){
+      btn.disabled = false; btn.textContent = T0.submit;
+      errEl.textContent = T0.submitErr; errEl.style.display = 'block';
     });
   }
 
-  function renderIncidentForm(classification){
-    render(
-      '<button class="im-back" id="rc-back">\u2039 Back</button>'
-      + '<div class="im-q">' + esc(classification) + '</div>'
-      + '<div class="im-note">Date, location and a short description are enough to get this on the record — everything else (root cause, corrective action, cost) is filled in later by whoever reviews it.</div>'
-      + '<div class="im-field"><label>Date</label><input type="date" id="rc-date" value="'+todayISO()+'"></div>'
-      + '<div class="im-field"><label>Location</label><input type="text" id="rc-loc" placeholder="e.g. Unit 3 forming line"></div>'
-      + '<div class="im-field"><label>What happened</label><textarea id="rc-desc" placeholder="Describe what happened"></textarea></div>'
-      + '<div class="im-field"><label>Photo (optional)</label><input type="file" id="rc-photo" accept="image/*"></div>'
-      + '<button class="im-btn im-btn-primary" id="rc-submit">Submit Report</button>'
-      + '<div class="im-error" id="rc-err"></div>'
-    );
-    document.getElementById('rc-back').onclick = renderStep1;
-    document.getElementById('rc-submit').onclick = function(){
-      var date = document.getElementById('rc-date').value.trim();
-      var loc = document.getElementById('rc-loc').value.trim();
-      var desc = document.getElementById('rc-desc').value.trim();
-      var errEl = document.getElementById('rc-err');
-      if (!date || !desc){ errEl.textContent = 'Date and description are required.'; return; }
-      errEl.textContent = '';
-      var btn = document.getElementById('rc-submit');
-      btn.disabled = true; btn.textContent = 'Submitting\u2026';
-      var file = document.getElementById('rc-photo').files[0];
-      fetch(SHEETS_URL + '?action=read&tab=' + INC_TAB).then(function(r){ return r.json(); }).then(function(data){
-        _incCache = (data && !data.error) ? data : { headers: [], rows: [] };
-        var id = nextId_(_incCache, INC_ID_COL, INC_ID_PREFIX, INC_ID_PAD);
-        return uploadPhoto_(id, file).then(function(photoLink){
-          var values = {};
-          values[INC_ID_COL] = id;
-          values['Date'] = date;
-          values['Classification'] = classification;
-          values['Location'] = loc;
-          values['Description'] = desc;
-          values['Injury?'] = 'No';
-          values['Status'] = 'OPEN';
-          values['Record Status'] = 'Active';
-          /* Photo, if any, is already uploaded above (uploadPhoto_) and
-             logged against this Incident ID via uploadFileToDrive's own
-             Attachments-sheet record (docId=id) — the SAME mechanism
-             incident-register.html's own Photos button
-             (managePhotosModal/listFiles) reads from. There is no
-             'Initial Evidence' column on the incidents tab itself (that
-             name belongs to the CAPA sheet, not this one), so nothing
-             further needs writing onto this row for the photo to show
-             up there. */
-          return postJSON('write', {tab: INC_TAB}, [values]).then(function(){ renderSuccess(id, 'Incident Register'); });
+  function submitObservation_(btn, errEl){
+    var T0 = t();
+    var now = new Date();
+    var dateStr = now.toISOString().slice(0,10);
+    var timeStr = String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+    fetch(SHEETS_URL + '?action=read&tab=' + OBS_TAB).then(function(r){ return r.json(); }).then(function(data){
+      _obsCache = (data && !data.error) ? data : { headers: [], rows: [] };
+      var id = nextId_(_obsCache, 'Case ID', OBS_ID_PREFIX, OBS_ID_PAD);
+      return Promise.all([
+        uploadPhotos_(id, _new.photoFiles, _new.name),
+        uploadDocument_(id, _new.docFile, _new.name)
+      ]).then(function(results){
+        var photoResult = results[0], docResult = results[1];
+        var rec = {
+          'Case ID': id, 'Date Reported': dateStr + ' ' + timeStr,
+          'Location': _new.loc, 'Category': 'General Report', 'Description': _new.desc,
+          'Reported By': _new.name, 'Reported By Employee ID': _new.employeeId, 'Patrol Reference': '', 'Urgent': _new.urgent ? 'Yes' : 'No',
+          'Photo Links': photoResult.links.join(', '), 'Document Link': docResult.link || '', 'Record Status': 'Active'
+        };
+        return postJSON('write', {tab: OBS_TAB}, [rec]).then(function(){
+          if (_new.urgent){
+            /* Same as security-hub.html's saveObservations_(): send the
+               actual compressed photo/document bytes along with the
+               links, so google-apps-script.js can attach the real
+               files to the alert email (with its own size-guard
+               fallback to the links when something's too large). */
+            postJSON('sendUrgentObservationAlert', {}, {
+              caseId: id, reportedBy: _new.name, area: _new.loc, date: dateStr, time: timeStr, description: _new.desc,
+              photos: photoResult.entries.map(entryToBase64Payload_),
+              document: docResult.entry ? entryToBase64Payload_(docResult.entry) : null,
+              photoLinks: photoResult.links, documentLink: docResult.link || ''
+            }).catch(function(){});
+          }
+          renderSuccess(id, T0.destObs);
         });
-      }).catch(function(){
-        btn.disabled = false; btn.textContent = 'Submit Report';
-        errEl.textContent = 'Could not save \u2014 check your connection and try again.';
       });
-    };
-  }
-
-  function renderObservationForm(){
-    render(
-      '<button class="im-back" id="rc-back">\u2039 Back</button>'
-      + '<div class="im-q">Simple Observation</div>'
-      + '<div class="im-note">Safety reviews every observation and scores it for risk \u2014 a High/Critical one is escalated to the Incident Register, a CAPA, or an Action from there.</div>'
-      + '<div class="im-field"><label>Location</label><input type="text" id="rc-loc" placeholder="e.g. Unit 3 forming line"></div>'
-      + '<div class="im-field"><label>What did you notice</label><textarea id="rc-desc" placeholder="Describe the hazard, unsafe act or condition"></textarea></div>'
-      + '<div class="im-field"><label>Photo (optional)</label><input type="file" id="rc-photo" accept="image/*"></div>'
-      + '<div class="im-cb-row"><input type="checkbox" id="rc-urgent"><label for="rc-urgent">Urgent \u2014 needs attention right away (emails Safety immediately)</label></div>'
-      + '<button class="im-btn im-btn-primary" id="rc-submit">Submit Observation</button>'
-      + '<div class="im-error" id="rc-err"></div>'
-    );
-    document.getElementById('rc-back').onclick = renderStep1;
-    document.getElementById('rc-submit').onclick = function(){
-      var loc = document.getElementById('rc-loc').value.trim();
-      var desc = document.getElementById('rc-desc').value.trim();
-      var urgent = document.getElementById('rc-urgent').checked;
-      var errEl = document.getElementById('rc-err');
-      if (!desc){ errEl.textContent = 'Please describe what you noticed.'; return; }
-      errEl.textContent = '';
-      var btn = document.getElementById('rc-submit');
-      btn.disabled = true; btn.textContent = 'Submitting\u2026';
-      var file = document.getElementById('rc-photo').files[0];
-      var now = new Date();
-      var dateStr = now.toISOString().slice(0,10);
-      var timeStr = String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
-      fetch(SHEETS_URL + '?action=read&tab=' + OBS_TAB).then(function(r){ return r.json(); }).then(function(data){
-        _obsCache = (data && !data.error) ? data : { headers: [], rows: [] };
-        var id = nextId_(_obsCache, 'Case ID', OBS_ID_PREFIX, OBS_ID_PAD);
-        return uploadPhoto_(id, file).then(function(photoLink){
-          var rec = {
-            'Case ID': id, 'Date Reported': dateStr + ' ' + timeStr,
-            'Location': loc, 'Category': 'General Report', 'Description': desc,
-            'Reported By': _me, 'Patrol Reference': '', 'Urgent': urgent ? 'Yes' : 'No',
-            'Photo Links': photoLink || '', 'Document Link': '', 'Record Status': 'Active'
-          };
-          return postJSON('write', {tab: OBS_TAB}, [rec]).then(function(){
-            if (urgent){
-              postJSON('sendUrgentObservationAlert', {}, {
-                caseId: id, reportedBy: _me, area: loc, date: dateStr, time: timeStr, description: desc,
-                photos: [], document: null, photoLinks: photoLink ? [photoLink] : [], documentLink: ''
-              }).catch(function(){});
-            }
-            renderSuccess(id, 'Observation Register');
-          });
-        });
-      }).catch(function(){
-        btn.disabled = false; btn.textContent = 'Submit Observation';
-        errEl.textContent = 'Could not save \u2014 check your connection and try again.';
-      });
-    };
+    }).catch(function(){
+      btn.disabled = false; btn.textContent = T0.submit;
+      errEl.textContent = T0.submitErr; errEl.style.display = 'block';
+    });
   }
 
   function renderSuccess(id, destination){
-    render(
-      '<div class="im-success"><div class="im-s-icon">\u2705</div>'
-      + '<div class="im-s-id">'+esc(id)+'</div>'
-      + '<div class="im-s-sub">Saved to the '+esc(destination)+'. Thank you for reporting this.</div>'
-      + '<button class="im-btn im-btn-primary" id="rc-another">Report Another Case</button>'
-      + '<a class="im-btn im-btn-ghost" href="index.html" style="display:block;text-align:center;text-decoration:none">Back to Portal</a>'
-      + '</div>'
-    );
-    document.getElementById('rc-another').onclick = renderStep1;
+    _renderCurrent = function(){ renderSuccess(id, destination); };
+    var T0 = t();
+    root.innerHTML = header()
+      + '<div class="rc-success"><div class="rc-s-icon">\u2705</div>'
+      + '<div class="rc-s-id">'+esc(id)+'</div>'
+      + '<div class="rc-s-sub">' + esc(T0.savedTo) + ' ' + esc(destination) + '. ' + esc(T0.thanks) + '</div>'
+      + '<div class="rc-step-nav"><button type="button" class="rc-btn-next" id="rc-another">' + esc(T0.another) + '</button></div>'
+      + '</div>';
+    wireLangToggle_();
+    document.getElementById('rc-another').onclick = renderLanding;
   }
 
-  function blockPage(){
-    document.getElementById('rc-root').innerHTML = '<div class="im-wrap" style="text-align:center;padding-top:60px">'
-      +'<div style="font-size:15px;font-weight:600;margin-bottom:8px;color:#E06060">Access Restricted</div>'
-      +'<div style="font-size:12px;color:rgba(255,255,255,.6);max-width:300px;margin:0 auto 18px">Please sign in to use Report a Case.</div>'
-      +'<a href="index.html" style="color:#C9A84C;font-size:12px;text-decoration:none;border:1px solid rgba(201,168,76,.4);padding:7px 16px;border-radius:6px">Return to Portal</a></div>';
-  }
-  if (typeof IMS_AUTH === 'undefined'){ blockPage(); }
-  else {
-    IMS_AUTH.init({ onReady: function(session){
-      _me = (IMS_AUTH.getCurrentUserName && IMS_AUTH.getCurrentUserName()) || '';
-      renderStep1();
-    }});
-  }
+  applyDir_();
+  renderLanding();
 })();
 </script>
 </body>
