@@ -789,23 +789,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     var eOutcome = colIdx(esc.headers, 'Outcome');
     var eIncRef = colIdx(esc.headers, 'Incident Reference');
     var eActRef = colIdx(esc.headers, 'Action Reference');
-    /* Rev.255 (Issam, voice, 2026-12-31) — 'Outcome' alone can't gate
-       this page's own list (isHighRisk_() below): it gets overwritten
-       to 'Action Tracker' once a CAPA is raised from here, which would
-       make a case vanish from this page's own list the moment its
-       CAPA is created — the opposite of what's wanted. 'Forwarded To
-       HRO' is written once, by observations-register.html's
-       forwardToHighRisk(), and never touched again by anything
-       downstream — see that function's doc comment for the full
-       reasoning. */
-    var eHro = colIdx(esc.headers, 'Forwarded To HRO');
     if (eCid >= 0){
       esc.rows.forEach(function(r){
         escLookup[r[eCid]] = {
           outcome: eOutcome >= 0 ? r[eOutcome] : '',
           incidentRef: eIncRef >= 0 ? r[eIncRef] : '',
           actionRef: eActRef >= 0 ? r[eActRef] : '',
-          forwardedToHro: eHro >= 0 ? r[eHro] : '',
         };
       });
     }
@@ -942,7 +931,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         })(),
         'Incident Reference': (escLookup[cid] || {}).incidentRef || '',
         'Action Reference': (escLookup[cid] || {}).actionRef || '',
-        'Forwarded To HRO': (escLookup[cid] || {}).forwardedToHro || '',
         'Employee Num': iEmp >= 0 ? normalizeEmployeeNum(r[iEmp]) : '',
       };
     }).concat(buildPatrolRecords_(patrol, reviewLookup, escLookup))
@@ -1015,7 +1003,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         })(),
         'Incident Reference': (escLookup[cid] || {}).incidentRef || '',
         'Action Reference': (escLookup[cid] || {}).actionRef || '',
-        'Forwarded To HRO': (escLookup[cid] || {}).forwardedToHro || '',
         'Employee Num': '',
         // Extra keys, not part of the shared shape above — read only
         // by openPhotoModal to tell a patrol-sourced case (direct
@@ -1126,7 +1113,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     return '<span class="badge b-blue">'+escHtml(label)+'</span>';
   }
 
-  /* Rev.253/255 (Issam, voice, 2026-12-31) — this page's hard rule is
+  /* Rev.253 (Issam, voice, 2026-12-31) — this page's hard rule is
      narrower than "High/Critical": "the high risk observation, it
      should include only the category observation with the high
      risk." Near Miss, Property Damage (Damage Only) and Light Case
@@ -1137,47 +1124,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
      page's own escalate modal (see escBtn/openEscalate() above,
      unchanged). This page is for the OTHER path: a plain Observation
      (or patrol/general report) that hasn't happened yet, where Safety
-     raises a CAPA from here.
-
-     Rev.255 — and even then, NOT automatically: "it should not be
-     automatically... whatever observation with the high risk, direct,
-     it will be put on the high risk observation." A case must also
-     have actually been forwarded — observations-register.html's
-     forwardToHighRisk() writes 'Forwarded To HRO'='Yes' onto
-     obs_escalations the moment someone clicks its "Forward to
-     High-Risk Observations" button, and that's the one and only gate
-     this checks for that (never 'Outcome' — see the join's own doc
-     comment above for why).
-
-     Rev.256 (Issam, voice, 2026-12-31) — a plain Observation can still
-     carry an obs_escalations 'Outcome'='Incident Register' from BEFORE
-     this category-based routing existed (legacy data, back when every
-     High/Critical case — any category — went to the Incident
-     Register). "On the high risk observation register, remove
-     whatever case redirected to incident register" — Issam's explicit
-     call: those old cases stay recorded on the Incident Register
-     itself untouched (Safety decides later whether to remove them
-     there), but must never also show up here. 'Forwarded To HRO'
-     alone wouldn't exclude one of these on its own (a legacy case was
-     never run through forwardToHighRisk(), so it wouldn't have that
-     field set either, and would already fail the last line below) —
-     this is a second, explicit, belt-and-suspenders check for the
-     same thing, since "already in the Incident Register" is the
-     clearer rule to read in the code and can't be defeated by any
-     future change to how 'Forwarded To HRO' gets set.
-
-     So a row only belongs on this page when ALL FOUR are true:
-     Priority is High/Critical, its category is not one of the three
-     Incident-Register categories, it has actually been forwarded here,
-     AND it was never itself redirected to the Incident Register.
-     Applied once, in loadLive, to DATA itself (see the comment there)
-     rather than as just another matchesFilters() condition. */
+     raises a CAPA from here. So a row only belongs on this page when
+     BOTH are true: Priority is High/Critical, AND its category is not
+     one of the three Incident-Register categories. Applied once, in
+     loadLive, to DATA itself (see the comment there) rather than as
+     just another matchesFilters() condition. */
   function isHighRisk_(r){
     var lvl = String(r.Priority || '').trim().toLowerCase();
     if (lvl !== 'high' && lvl !== 'critical') return false;
-    if (incidentTierDestination_(r.Category) === 'incident') return false;
-    if (r.Escalated === 'Incident Register') return false;
-    return r['Forwarded To HRO'] === 'Yes';
+    return incidentTierDestination_(r.Category) !== 'incident';
   }
 
   /* Rev.249 (Issam, voice, 2026-12-30) — joins each observation to its
