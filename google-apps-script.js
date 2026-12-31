@@ -11,9 +11,14 @@
    - callClaude()       — proxies Anthropic API (key in Script Properties)
    - doGet/doPost       — new routing for all 4 functions
 
-   SETUP FOR callClaude():
+   SETUP FOR callClaude() (Rev.115 — Gemini key moved out of source):
    Apps Script editor → Project Settings → Script Properties
-   Add:  ANTHROPIC_API_KEY  =  sk-ant-api03-...your key...
+   Add:  ANTHROPIC_API_KEY  =  sk-ant-api03-...your key...   (unused by
+         the current Gemini-backed implementation — kept here in case
+         callClaude is ever switched back to Anthropic directly)
+   Add:  GEMINI_API_KEY     =  AIza...your Gemini key...     (required —
+         callClaude() reads this one; it errors with a clear message
+         if it's missing instead of silently failing)
 
    DEPLOYMENT INSTRUCTIONS:
 
@@ -36,6 +41,22 @@
 
 /* ── Google Drive folder for IMS attachments ────────────────── */
 var DRIVE_FOLDER_ID = '1PZQ2VLPg8548BIgbrfqg4mcojKE7J7lU';
+
+/* Rev.112 (Issam, live phone test, 2026-12-02) — SAGCO's real business
+   timezone, used everywhere this script turns a Date object into a
+   date/time STRING (readSheet() below, and every "now" timestamp such
+   as Submitted Date / Approved Date). This script's own Apps Script
+   project "Time Zone" setting turned out to be something other than
+   Asia/Riyadh (that mismatch is exactly what made the new Reinstatement-
+   vs-Verification safety gate misfire on live data: Verification Date /
+   Time came back from the server as "2026-12-03 04:23" for a value
+   that was actually typed as 17:23 on Dec 2 — an 11-hour skew). Using
+   Utilities.formatDate() with THIS explicit zone, instead of the plain
+   Date.getHours()/getDate() accessors (which follow the ambiguous
+   project Time Zone setting) or TZ, makes
+   every date string this script emits correct regardless of what the
+   project's own Time Zone setting is or ever gets changed to. */
+var TZ = 'Asia/Riyadh';
 
 /* ── Observations (AppSheet) — external spreadsheet ─────────────
    This is a SEPARATE Google Sheet, owned by the same Google account
@@ -73,6 +94,14 @@ var IMS_MANAGER_EMAILS = ['imsmanager@sagco.com.sa']; /* TODO: confirm/replace w
 /* ── Sheet name map ─────────────────────────────────────────── */
 var TABS = {
 
+  /* Rev.248 (Issam, voice, 2026-12-30) — report-case.html's Location
+     question is being split into Unit then Location (two dropdowns
+     instead of one free-text box). This tab is the shared source for
+     both: QR Code ID, Unit, Location (125 rows, one per site QR
+     sticker). Read generically via ?action=read&tab=locations, same
+     as any other TABS entry — no special-case endpoint needed. */
+  'locations':       'locations',
+
   /* Document Management + Admin */
   'documents':       'Document Register',
   'users':           'User Register',
@@ -104,6 +133,19 @@ var TABS = {
   'bribery_risk':    ' Bribery Risk',
   'ghg_inventory':   ' GHG Inventory',
   'scope3':          ' Scope 3',
+  /* Rev (Issam, voice, 2026-12-10) — the new GHG Inventory build.
+     'ghg_factors' is the single editable settings list (one row per
+     factor: Factor Key, Category, Label, Unit, Value, Source, Year,
+     To Be Confirmed, Record Status) that ghg-inventory.html's
+     calculation reads — change one number here and every Scope 1/2/3
+     total on that page updates, per Issam's explicit "no programmer
+     needed" requirement. 'ghg_travel' is the small optional CEO
+     business-travel table (Scope 3 Cat. 6): Record ID, Date,
+     Passenger, From, To, Class, Distance (km), Remarks, Record
+     Status. ⚠ Neither tab exists yet in the live Google Sheet —
+     create both (header rows as above) before these tabKeys work. */
+  'ghg_factors':     'GHG Factors',
+  'ghg_travel':      'GHG Travel',
 
   /* Clause 7 */
   'competency':      ' Competency',
@@ -126,6 +168,46 @@ var TABS = {
      elsewhere in this map. */
   'ptw_area_managers': 'ptw_area_managers',
   'ptw_controllers':   'ptw_controllers',
+  // Rev.107 (Issam, voice, 2026-12-02) — PDF attachments (method
+  // statement / risk assessment / JSA, etc.) linked to a permit.
+  // One metadata row per file; the file bytes themselves live in
+  // Drive (see uploadPtwAttachmentFile_ / getPtwAttachmentFile_
+  // below), since a real PDF doesn't fit in a sheet cell.
+  'ptw_attachments':   'ptw_attachments',
+  // CONFIRMED root cause (Issam voice walkthrough, PTW-0791,
+  // 2026-12-02): the Toolbox Talk table in the Permit Pack showed
+  // First/Family name merged into one cell and ID/Signature/Signed-At
+  // all blank. 'toolbox_talk_attendees' (the attendee list) is
+  // read/written by both ptw-register.html and ptw-mobile.html
+  // identically — First Name/Family Name/Attendee ID/Signature/Signed
+  // At all match on both sides, so this was never a field-name bug.
+  // It had no entry in this TABS map in the script you pasted, so
+  // every write to it failed server-side ("Sheet not found" /
+  // "Unknown tabKey") and was swallowed by the front end's silent
+  // .catch() — the attendee rows were never actually saved, only the
+  // joined-names summary kept on the permit record itself. The Pack's
+  // fallback path for a permit with no attendee rows on file is
+  // exactly what you saw: names squeezed into one merged cell, with
+  // no ID/signature/time to show because none was ever persisted.
+  // This TABS line fixes it going forward — but the matching Google
+  // Sheet tab named exactly toolbox_talk_attendees must also exist
+  // (see the delivered toolbox_talk_attendees_tab.xlsx template);
+  // writeRows()/readSheet() do not auto-create a missing tab. Toolbox
+  // Talks already recorded before both the tab and this line exist
+  // cannot be recovered — their per-attendee detail was never stored
+  // anywhere to recover from.
+  'toolbox_talk_attendees': 'toolbox_talk_attendees',
+  // Rev.111 (Issam, voice walkthrough, 2026-12-02): the Electrical Work
+  // Checklist (electrical-checklist.html / checklist-mobile.html's
+  // 'electrical' config) uses the key 'electrical_checklist', but no
+  // TABS entry and no sheet tab existed for it — same class of bug as
+  // toolbox_talk_attendees above, confirmed before any data was lost.
+  // User confirmed no existing tab under another name: this is a new
+  // tab (see the delivered electrical_checklist_tab.xlsx template,
+  // headers matching electrical-checklist.html's own REQUIRED_COLUMNS
+  // exactly: Checklist ID, PTW Number, Date, Checked By, the 8 item
+  // columns verbatim, Result, Remarks, Action Reference, Record Status).
+  'electrical_checklist': 'electrical_checklist',
   'location_zones':  'Locations - Zones (Tier 1)',
   'emergency':       '34b – Emergency Response',
   'contractor':      '35 – Contractor Register',
@@ -174,6 +256,14 @@ var TABS = {
   // second PTW checklist.
   'machine_safeguarding':      'Machine Safeguarding Inspection',
   'compressed_gas_inspection': 'Compressed Gas Inspection',
+  // Rev.118 (Issam, voice, 2026-12-16) — Emergency Preparedness Monthly
+  // Readiness Check: routine-checklist-mobile.html's hub has always
+  // linked to this (key 'emerg', type 'emergencyreadiness'), but no
+  // matching sheet, TABS entry, or checklist-mobile.html CFG block
+  // ever existed — tapping it just showed "Unknown checklist type".
+  // See ensureEmergencyReadinessSheet() below, which creates this
+  // sheet with the right header row the first time it's run.
+  'emergency_readiness':       'Emergency Readiness Checklist',
   // Rev.41 (Issam, voice, 2026-11-16) — two more standalone periodic
   // registers, picked from the CAMP01 gap list as genuine shop-floor
   // checks rather than office paperwork.
@@ -192,16 +282,236 @@ var TABS = {
   // the MAIN IMS sheet (not the external AppSheet Observations source
   // obs_main reads from) — observations-register.html reads this
   // alongside obs_main so Safety reviews everything in one place; see
-  // that file's own loadAll() for the merge. Does not exist yet on the
-  // live Google Sheet — needs creating, header row 3: Case ID, Date
-  // Reported, Location, Category, Description, Reported By, Patrol
-  // Reference, Urgent, Photo Links, Document Link, Record Status.
-  'obs_patrol':                'Security Patrol Observations',
+  // that file's own loadAll() for the merge.
+  //
+  // Rev.243 (Issam, voice, 2026-12-29) — CORRECTION, found by reading
+  // the actual exported live sheet (SAGCO_IMS_Google_Sheets_Database
+  // Rev18.xlsx) after Issam said this tab "doesn't exist": it DOES
+  // exist, already with exactly the right 11-column header row — but
+  // under the plain name 'Security Patrol Observation', not 'Security
+  // Patrol Observation Register' as this entry had it (one word off:
+  // no trailing "Register"). findSheet()'s fuzzy match (see that
+  // function, near the bottom of this file) only strips punctuation
+  // and collapses whitespace/case — it does NOT ignore an extra word,
+  // so 'Security Patrol Observation Register' never matched the real
+  // tab, neither by exact name nor by the fuzzy fallback. Every write
+  // to this tab (security-hub.html's own Patrol "Add Observation" flow)
+  // was therefore hitting writeRows()'s "Sheet not found" error branch
+  // silently — security-hub.html never checks the response and just
+  // moves on as if it had saved — so Patrol's observations had every
+  // appearance of saving while actually going nowhere. This is now
+  // corrected to the real, exact live tab name; no new tab is needed,
+  // and no header-row change is needed either, since the live one
+  // already matches what every reader of this tab expects.
+  'obs_patrol':                'Security Patrol Observation',
+  // Rev.236 (Issam, voice, 2026-12-29) — NEW tab, holding observations
+  // submitted through the new general reporting questionnaire
+  // (report-case.html's "Observation" branch) — anyone on site logging
+  // a hazard/near-miss straight from the portal, not just a patrol
+  // guard or the external AppSheet QR system. SAME shape as obs_patrol
+  // immediately above on purpose: observations-register.html's existing
+  // buildPatrolRecords_() is reused unmodified for this tab too (see
+  // that file's own loadLive()/buildRecords()) — one function, two
+  // sources, no new merge logic needed. Lives on the MAIN IMS sheet.
+  // Does not exist yet on the live Google Sheet — needs creating,
+  // header row 3 (identical to obs_patrol's, PLUS one extra column —
+  // see Rev.241 below): Case ID, Date Reported, Location, Category,
+  // Description, Reported By, Patrol Reference, Urgent, Photo Links,
+  // Document Link, Record Status. ('Patrol Reference' is simply left
+  // blank on every row written from here — keeping the exact same
+  // header row means one shared tab schema, no per-source
+  // special-casing anywhere that reads it.)
+  // Rev.241 (Issam, voice, 2026-12-29) — report-case.html (the
+  // public reporting page) now also asks for an optional Employee ID
+  // and lets more than one photo be attached. The extra photos need
+  // no schema change — each is its own uploadFileToDrive Attachments
+  // record under the same Case ID, same as obs_patrol already does,
+  // and 'Photo Links' here just holds every resulting link joined
+  // with ', '. The Employee ID DOES need one more column: add
+  // 'Reported By Employee ID' to this header row (12th column,
+  // after 'Reported By').
+  // Rev.249 (Issam, voice, 2026-12-30) — this entry named the sheet
+  // 'General Observation Reports' (the name originally specced), but
+  // the tab the user actually created on the live Google Sheet is
+  // literally named 'obs_general' — confirmed directly from the live
+  // workbook earlier in this session (its header row was read from a
+  // tab by that exact name). findSheet() only matches a sheet name
+  // exactly (after normalizing punctuation/case), never by substring,
+  // so with the old value here it was silently never finding the real
+  // tab at all — every read/write to 'obs_general' (including every
+  // report submitted through report-case.html) was failing against a
+  // sheet name that doesn't exist, which is why a submitted case (e.g.
+  // GEN0001) wasn't showing up anywhere. Corrected to the real, exact
+  // live tab name — same fix already applied to obs_patrol above for
+  // the identical reason.
+  'obs_general':               'obs_general',
+  // Rev.249 (Issam, voice, 2026-12-30) — NEW tab, holding the two
+  // investigation fields Issam asked for on high-risk-observations.html
+  // ("just perhaps the root cause factor, the corrective action, yes —
+  // no more than, no need for investigated by/verified by/reviewed
+  // by/further investigation"), editable there by the Safety Manager
+  // (or Super Admin) only — see high-risk-observations.html's own
+  // isSafetyManagerOrAdmin_(). Keyed by Case ID, same
+  // upsert:'1'/idCol pattern obs_review/obs_escalations already use —
+  // this is a genuine write tab on the MAIN IMS sheet, not the
+  // read-only AppSheet Observations spreadsheet. Does not exist yet on
+  // the live Google Sheet — needs creating, header row 3: Case ID,
+  // Root Cause Factors, Corrective Action, Logged By, Logged Date.
+  // ('Logged By'/'Logged Date' are written automatically on every
+  // save for an audit trail, even though Issam didn't ask for them as
+  // visible fields — they're the same courtesy every other
+  // write-tab in this file already gets, e.g. obs_review's 'Decided
+  // By'/'Decided Date'.)
+  'obs_investigation':         'obs_investigation',
+  // Rev.171 (Issam, voice, 2026-12-07/08) — new Vehicle Gate Pass
+  // register for the Security Pack (vehicle-gate-pass.html): one row
+  // per truck movement, covering request, manager/deputy approval, QR
+  //
+  // Rev (Issam, 2026-12-19): a later session had rebuilt
+  // vehicle-gate-pass.html from scratch without finding this exact
+  // comment, using its own reconstructed (and DIFFERENT) column names,
+  // and had added a second, duplicate 'gate_pass' TABS entry right
+  // after 'fire_pump_log' with that wrong schema. That duplicate entry
+  // has been removed and vehicle-gate-pass.html corrected to match
+  // THIS header row — the one actually below — exactly. This is now
+  // the single source of truth for this tab.
+  // code, gate-in, weighbridge in/out with a tolerance check, gate-out,
+  // and the security inspection checks. This is a BRAND NEW tab — it
+  // does not exist on the live sheet yet. Please create it (any name
+  // is fine, update the value on the right to match) with this exact
+  // header row 3 (readSheet()/writeRows() match columns by header text,
+  // so the spelling must be exact): Pass ID, Direction, Movement Type,
+  // Load Type, Pre-Approved, Valid Until, Material Description,
+  // Quantity, Unit, Smart Tracker Reference, Delivery Note / PO Number,
+  // Truck Plate Number, Driver Name, Transport Company, Created By,
+  // Created At, Approval Required, Approval Status, Approved By,
+  // Approved At, Approved As Deputy, QR Token, Stage, Gate In At,
+  // Gate In Guard, Weighed In At, Weight In (kg), Weighed In By,
+  // Weigh In Photo, Weighed Out At, Weight Out (kg), Weighed Out By,
+  // Weigh Out Photo, Net Weight (kg), Weight Tolerance %, Weight Check
+  // Result, Weight Override By, Weight Override Reason, Gate Out At,
+  // Gate Out Guard, Cargo Matches Paperwork, Seals Intact, No
+  // Unauthorized Items, Remarks, Action Reference, Record Status.
+  'gate_pass':                 'Vehicle Gate Pass',
+  // Rev (Issam, voice, 2026-12-25) — Delivery Orders: a supplier
+  // sending many trucks against one PO gets one shared link instead of
+  // one pass at a time; each driver who opens it creates his own trip
+  // on the 'gate_pass' tab above (tagged back here via Order ID). This
+  // is a BRAND NEW tab, created on the live sheet exactly as instructed
+  // — named "gate_pass_orders" itself (no separate display name), so
+  // the TABS value below is the same literal string as the key. If the
+  // tab was actually named something else, change the value on the
+  // right to match it exactly. Header row 3: Order ID, Material
+  // Description, Delivery Note / PO Number, Total PO Quantity, Unit,
+  // Transport Company, Max Trucks, Order Link Token, Order Link
+  // Expires At, Created By, Created At, Record Status.
+  'gate_pass_orders':          'gate_pass_orders',
   'eyewash_shower_testing':    'Eyewash Shower Flush Testing',
   'vehicle_preuse_inspection': 'Vehicle Pre-Use Inspection',
+  // Rev.141 (Issam, voice, 2026-12-05) — new vehicle register so the
+  // Plate/Equipment ID field on Vehicle Pre-Use Inspection can filter
+  // its suggestions by the chosen Vehicle/Equipment Type from day one,
+  // instead of growing only from past-inspection history. This is a
+  // BRAND NEW tab — it does not exist on the live sheet yet. Please
+  // create it (any name is fine, update the value on the right to
+  // match) with these three columns on row 3, same header-row
+  // convention as every other tab:
+  //   Vehicle / Equipment Type | Vehicle / Equipment ID / Plate No. | Record Status
+  // It fills itself in automatically the first time each vehicle is
+  // inspected (vehicle-preuse-mobile.html upserts a row on save), so it
+  // does not need to be pre-populated — though you can add known
+  // vehicles to it directly any time.
+  'vehicle_register': 'Vehicle Register',
+  // Rev.138 fix (Claude, 2026-12-05) — emergency-readiness-check.html
+  // (Rev.133, "Emergency Preparedness — Monthly Readiness Check") and
+  // its capa-wizard.js escalate hand-off (sourceEmergencyReadinessId /
+  // notifySourceEmergencyReadiness, writing 'Action Reference' to tab
+  // emergency_readiness_check idCol 'Check ID') were both built and
+  // delivered, but this TABS entry was never added — every save/update
+  // against this tabKey was failing with 'Unknown tabKey:
+  // emergency_readiness_check', silently swallowed by the front end's
+  // .catch(). Exact same bug class as toolbox_talk_attendees and
+  // electrical_checklist above. Sheet name guessed as the literal
+  // tabKey per that same precedent — CONFIRM with Issam that the live
+  // Google Sheet tab is actually named this, or update the value below
+  // to match its real tab name.
+  'emergency_readiness_check': 'emergency_readiness_check',
   'fe_master':        'FE Master Inventory',
+  // Rev.110 (Issam, voice, 2026-12-01) — both logs below need new
+  // columns added for the OK/Not OK checklist + round/escalation
+  // feature. fe_inspection_log: Finding Status, Anti-Tamper Seal Note,
+  // Pin Note, Hose Note, Pressure Note, Body Note, Handle Note.
+  // fe_service_log: Finding Status, Pre-Service Pin Note, Pre-Service
+  // Hose Note, Pre-Service Pressure Note, Pre-Service Body Note, and
+  // Supplier Finding Note (set by fire-extinguisher-supplier-
+  // portal.html's "Issue Found" toggle on return — kept separate from
+  // the Pre-Service-* notes, which describe the unit's condition on
+  // the way OUT, not what the supplier found on return). Finding
+  // Status is one of: blank (OK), 'Open' (needs a Close Round
+  // decision), 'Dismissed' (fixed on the spot, no escalation),
+  // 'Escalated' (included in a Round's Action — see 'fe_rounds' tab
+  // below). Existing columns (Round ID / Batch ID) are unchanged —
+  // this feature just stamps a round's ID into them automatically.
+  //
+  // Rev.114 (Issam, voice, 2026-12-01) — fe_inspection_log needs two
+  // more columns: Entry Method ('Scanned' or 'Manual' — set by
+  // fire-extinguisher-mobile.html depending on whether the inspector
+  // reached the form by scanning the unit's own QR label or by typing/
+  // searching instead) and Damaged Label Photo (a Drive link, written
+  // only when Entry Method is 'Manual' — required proof the label was
+  // actually damaged/unreadable, uploaded through the same
+  // 'uploadFilePicker' Drive endpoint already used by violation-
+  // register.html and capa-wizard.js's evidence attachments).
   'fe_inspection_log': 'FE Monthly Inspection Log',
   'fe_service_log':    'FE Annual Service Log',
+  /* Rev.104 (Issam, voice, 2026-11-30) — single authoritative location
+     list backing fire-extinguisher-mobile.html's Relocate/Assign to
+     Location/Replacement location picker (validated against this list,
+     typed location must match exactly or the save is refused). Title
+     rows 1-2, header row 3 like the rest of this workbook: Location,
+     Location Code, Plant, Unit. Live on the sheet since 2026-11-30.
+     Rev.108 (Issam, voice, 2026-12-01) — needs a 5th header, "Record
+     Status", added to row 3 (existing 274 rows can be left blank —
+     blank reads the same as "Active" everywhere else on this portal).
+     This backs the new Locations tab on fire-extinguisher-log.html,
+     whose Remove button sets it to "Removed" the same way every other
+     table on that page already works; the Add Location button on the
+     mobile page is unaffected, it just leaves this column blank. */
+  'fe_locations':      'FE Locations Register',
+  /* Rev.107 (Issam, voice, 2026-12-01) — one time-limited link per
+     group of units sent for third-party annual service, so the
+     contractor can record their own results without an IMS login.
+     Title rows 1-2, header row 3: Token, Service IDs, Supplier Name,
+     Created Date, Expiry Date, Status. "Service IDs" is a comma-
+     separated list of fe_service_log's own Service ID values — Rev.109
+     (2026-12-01) replaced the original "Batch ID" column with this,
+     once Annual Service stopped being batch-grouped: the coordinator
+     now ticks individual open units when generating a link, instead
+     of picking one pre-existing batch. Written by
+     fire-extinguisher-log.html's "Generate Supplier Link" (Service
+     tab), read by fire-extinguisher-supplier-portal.html. If Issam
+     already created this tab with a "Batch ID" header, rename that
+     one header to "Service IDs" — nothing else changes. */
+  'fe_service_links':  'FE Service Links',
+  /* Rev.110 (Issam, voice, 2026-12-01) — one row per Monthly Inspection
+     or Annual Service ROUND: the inspector/coordinator taps "Start
+     Round" (writes this row, Status 'In Progress'), inspects/services
+     units one at a time as before (each saved record is quietly
+     stamped with this Round ID in its own existing Round ID / Batch
+     ID column), then taps "Close Round". Close Round fills Closed
+     Date and the three counts below; if any unit in the round had a
+     finding (Finding Status 'Open' on its row), it opens one Action
+     Register record for the whole round (see capa-wizard.js's
+     "fromFireExtinguisherRound" hand-off) and this row's Status
+     becomes 'Escalated' until that Action reaches Closed, at which
+     point capa-wizard.js writes 'Closed' back here itself. A round
+     with zero findings is marked 'Closed' directly by Close Round,
+     with no Action created. Needs creating on the sheet — title rows
+     1-2, header row 3: Round ID, Register, Status, Started By,
+     Started Date, Closed Date, Units Checked, Units OK, Units
+     Defective, Action Reference. Register is 'Inspection' or
+     'Service' so the two logs' rounds never mix. */
+  'fe_rounds':         'FE Rounds',
   'fire_pump':       '41 – Fire Pump Test Log',
   /* Rev.13 (Issam, 2026-10-15) — 'oh_surveillance' below is now the
      round-by-round SURVEILLANCE LOG for oh-surveillance.html (one row
@@ -288,6 +598,18 @@ var TABS = {
   'capa_log':        'CAPA Progress Log', /* NEW — must be created as a real tab on the live sheet; row 3 headers: Log ID, CAPA ID, Date, Note, Photo URL, Logged By, Status Change */
   'notifications':  'Notifications', /* NEW — must be created as a real tab; row 3 headers: Notification ID, Recipient Email, CAPA ID, Message, Date Created, Read */
   'incidents':       ' Incidents',
+  // Rev.213 (Issam, voice, 2026-12-25) — "could not save, unknown
+  // error" on the Nurse Clinic Log. Root cause: clinic-log.html
+  // (Rev.194) was built against a 'clinic_cases' tab that was never
+  // added here to TABS, so every readSheet/writeRows('clinic_cases',
+  // ...) call hit the "Unknown tabKey" guard and failed — even after
+  // Issam created the real sheet tab, since this map is what resolves
+  // a tabKey to an actual sheet name, and the sheet existing on its
+  // own was never enough. Row 3 headers: Case ID, Date, Time, Employee
+  // Name, Card No., Employee ID, Department, Reason for Visit,
+  // Diagnosis/Treatment Given, Nurse Name, Follow-up Required,
+  // Remarks, Record Status.
+  'clinic_cases':    'clinic_cases',
 
   /* ESG */
   'supplier_esg':    ' Supplier ESG',
@@ -400,6 +722,23 @@ var TABS = {
      ID, same pattern as Confined Space / LOTO / crane_checklist. */
   'hot_work':          '56 – Hot Work Log',
   'hot_work_checklist': 'Hot Work Checklist',
+  // Rev.108 (Issam, voice, 2026-12-02) — checklist-mobile.html's own
+  // Hot Work config uses the tab key 'hotwork_checklist' (no
+  // underscore between 'hot' and 'work'), a different literal key
+  // than 'hot_work_checklist' above — that mismatch is exactly why
+  // saving the Hot Work checklist from the phone failed with
+  // "Unknown tabKey: hotwork_checklist". Both keys now point at the
+  // same real sheet tab; nothing new needs creating.
+  'hotwork_checklist': 'Hot Work Checklist',
+  // Rev.111 (Issam, voice walkthrough, 2026-12-02) — the Hot Work
+  // checklist rework added 5 new columns this tab now writes to:
+  // 'Authorized Personnel Signature', 'Authorized Personnel Signed At',
+  // 'Work Completed Time', 'Inspector Signature', 'Inspector Signed At'.
+  // Same silent-drop risk as every other new-column change this
+  // session — add these 5 exact header names to row 3 of the live
+  // 'Hot Work Checklist' sheet tab, or anything saved to them is lost
+  // with no error shown. hot-work.html's own checkRequiredColumns()
+  // now warns on the page itself if they're still missing.
   // Rev.27 (Issam, voice, 2026-11-12) — three new short checklists,
   // each linked to the PTW Register by Permit ID, same pattern as
   // crane_checklist / hot_work_checklist / scaffold_inspection above.
@@ -415,6 +754,23 @@ var TABS = {
   'visitor_register':  '61 – Visitor Register',
   'speak_up':          '62 – Speak-Up Register',
   'obs_escalations':   '63 – Observation Escalations', /* NEW — must be created as a real tab on the live sheet; row 3 headers: Case ID, Outcome, Incident Reference, Action Reference, Close Reason, Decided By, Decided Date. Durable record of what happened to each Observation Register case (Forwarded to Incident Register / Forwarded to Action Tracker / Closed - No Escalation) — on the MAIN IMS sheet (read/write via the standard readSheet/writeRows/updateRowById), NOT the separate read-only AppSheet Observations spreadsheet. Observation Register, Incident Register, and the CAPA wizard all read/write this tab by Case ID. */
+  /* Point (Issam, voice, 2026-12-22) — "could not save: unknown tab
+     obs_review." observations-register.html has been reading/writing
+     a tab called obs_review since 2026-10-09 (its own Accept/Reject +
+     Likelihood/Severity evaluation wizard, see openReviewDecision /
+     submitReviewDecision there) via the standard action=read/update —
+     same MAIN IMS sheet pattern as obs_escalations directly above —
+     but this tabKey was never added here, so every save has been
+     silently failing since the feature was built. NEW — must be
+     created as a real tab on the live sheet named exactly obs_review;
+     row 3 headers: Case ID, Decision, Decision Comments, Likelihood,
+     Likelihood Label, Severity, Severity Label, Raw Risk Score, Raw
+     Risk Level, Decided By, Decided Date (see the delivered
+     SAGCO_obs_review_Tab_To_Add.xlsx template). One row per Case ID,
+     upserted — the portal treats this as the authoritative source for
+     Accepted/Rejected/Raw Risk Score/Raw Risk Level once a case has a
+     row here. */
+  'obs_review':        'obs_review',
   /* Rev.30 (Issam, 2026-11-01, voice) — Furnace Energy Consumption
      (OC-02 Environment & Energy), separate from 'furnace_monitor'
      (Sh.47, temperatures/process readings) — this tab is fuel-to-
@@ -430,6 +786,27 @@ var TABS = {
      Sheet — create it (header row matching the fields
      furnace-energy.html writes) before this tabKey will work. */
   'furnace_energy':    'Furnace Energy Consumption',
+  /* Rev (Issam, voice, 2026-12-10, updated 2026-12-11) — Batch Plant
+     Consumption (raw materials actually melted, per furnace per
+     month), feeding the GHG Inventory's light Scope 3 Category 1
+     (purchased goods). Same furnace+month key as 'furnace_energy'
+     above, one row per furnace-month, columns: Record ID, Furnace,
+     Month, Silica Sand, Soda Ash, Limestone, Cullet, Other Materials
+     (JSON), Remarks, Record Status.
+     'Other Materials (JSON)' (renamed 2026-12-11, was two separate
+     columns 'Other Materials (t)' + 'Other Materials Name') holds a
+     JSON array, one entry per extra material: [{"name":"Dolomite",
+     "tonnes":5,"factor":12}, ...] — tonnes consumed AND its own
+     emission factor (kgCO2e/t), since there's no central published
+     factor for an arbitrary material; the user supplies it, always
+     tagged estimated. If a 'batch_plant' tab was already created with
+     the old two-column header, rename/replace those two columns with
+     this single 'Other Materials (JSON)' column — no data existed yet,
+     so nothing is lost. ⚠ If this tab does not exist at all yet in the
+     live Google Sheet, create it (header row matching
+     furnace-energy.html's Batch Plant Consumption section) before this
+     tabKey will work. */
+  'batch_plant':       'Batch Plant Consumption',
   /* Rev.31 (Issam, 2026-11-01, voice; Water section added 2026-11-02)
      — Energy Invoices (OC-02 Environment & Energy). Collects every
      energy AND water invoice — Electricity, LPG, Diesel, Fuel Oil
@@ -514,6 +891,27 @@ var TABS = {
      row matching the fields water-quality.html writes) before this
      feature will work. */
   'water_quality':     'Water Quality Lab Register',
+  /* Rev.174 (Issam, text chat, 2026-12-08) — the two REDA-derived
+     Water Quality registers built alongside the Attachment feature.
+     Tab names below match Issam's own live Google Sheet tabs exactly
+     (same sheet names as the two delivered xlsx seed files), header
+     row in row 3 same as every other tab, data from row 4 down. */
+  'cooling_process_water':  'Cooling_Process_Water_Log',
+  'drinking_water_reda':    'Drinking_Water_REDA_ALS',
+  /* Rev.176 (Issam, voice, 2026-12-09) — spec-limit overrides for the
+     two REDA-derived Water Quality registers above. REDA/ALS's own
+     reports print no min/max, so water-quality.html ships international/
+     industry-practice defaults in its own code and only writes HERE when
+     an Admin+ user changes one via "⚙ Spec Limits" — an override row
+     always wins over the code default from then on, for every user.
+     ⚠ This tab does not exist yet in the live Google Sheet — create it
+     (header row in row 3) with these columns before any limit is
+     changed: Record ID | Register | Parameter | Min | Max | Source |
+     Updated By | Updated Date | Record Status. Record ID is
+     "<register>::<parameter>", e.g. "cpw::pH @ 25 C" — this tab starts
+     EMPTY; a row only appears once someone actually edits that
+     parameter's limit. */
+  'water_quality_specs':    'Water_Quality_Spec_Limits',
   /* Rev.35 (Issam, 2026-11-02) — Forklift Inspection Register (OC-01
      Safety & Emergency). Built from scaffold-inspection.html's own
      template — same one-table, one-record-per-inspection design and
@@ -563,6 +961,20 @@ var TABS = {
   'stack_emissions':      'Stack Emissions',
   'boundary_air_quality': 'Boundary Air Quality',
   'noise_monitoring':     'Noise Monitoring',
+  // Rev (Issam, voice, 2026-12-28) — Vehicle Handover register
+  // (security-vehicle-handover.html / security-vehicle-handover-mobile.html).
+  // Same class of bug as 'toolbox_talk_attendees' and 'electrical_checklist'
+  // above: both pages have been reading/writing the tabKey
+  // 'security_vehicle_handover' for this entire build, but it had NO entry
+  // in this TABS map — every save was hitting "Unknown tabKey" server-side,
+  // which is why the save only failed visibly now, on Issam's first real
+  // save attempt, rather than at build time. This line fixes it going
+  // forward. The matching Google Sheet tab must exist with exactly this
+  // name (or change the value on the right to match whatever Issam actually
+  // named it) and header row 3 matching the headers in
+  // security_vehicle_handover_headers.xlsx. Nothing saved before this line
+  // was added was ever persisted — there is nothing to recover.
+  'security_vehicle_handover': 'security_vehicle_handover',
 };
 
 /* ══════════════════════════════════════════════════════════════
@@ -615,12 +1027,31 @@ function doGet(e) {
         result = readExternalSheet(e.parameter.tab);
         break;
 
+      /* Rev.244 (Issam, voice, 2026-12-29) — one-time (re-runnable) copy
+         of the Observations (AppSheet) spreadsheet's data onto this, the
+         main IMS sheet. See migrateObsDataToMainSheet() below for the
+         full explanation. Hit once from a browser: ?action=migrateObsData */
+      case 'migrateObsData':
+        result = migrateObsDataToMainSheet();
+        break;
+
       /* Observations photo — fetches the worker-submitted photo(s) for
          one case_id from the shared AppSheet images folder, inline as
          a base64 data URI (see getObsPhotos() for why).
          e.g. ?action=getObsPhotos&caseId=CASE-20251124-9bf10002 */
       case 'getObsPhotos':
         result = getObsPhotos(e.parameter.caseId);
+        break;
+
+      // Rev.107 (Issam, voice, 2026-12-02) — reads an attached PDF's
+      // bytes back from Drive, base64-encoded. Used only by the Permit
+      // Pack's Annexes section (ptw-register.html), which rasterizes
+      // the pages client-side with pdf.js. Routed through this script
+      // (rather than a direct Drive link) so the browser never hits a
+      // cross-origin/sharing wall — this reads the file with the
+      // script's own access regardless of its sharing setting.
+      case 'getPtwAttachmentFile':
+        result = getPtwAttachmentFile_(e.parameter.fileId);
         break;
 
       case 'readDoc':          result = readDocument(e.parameter.docId);          break;
@@ -635,11 +1066,40 @@ function doGet(e) {
         result = deleteAttachmentFromSheet(e.parameter.fileId, e.parameter.docId);
         break;
 
+      // Rev.2026-12-23 (Issam, voice) — lets an already-uploaded
+      // photo's caption/date be corrected after the fact (e.g. the
+      // Safety Manager fixing a typo, or the person who logged the
+      // drill adjusting a time) instead of only ever being set once at
+      // upload. Called the same GET-style way as deleteAttachment
+      // above (mock-drill-register.html's editPhotoEntry()).
+      case 'updateAttachment':
+        result = updateAttachmentInSheet(e.parameter.fileId, e.parameter.docId,
+                                          e.parameter.caption, e.parameter.capturedAt);
+        break;
+
       case 'uploadFilePicker':
         result = uploadFileFromPicker(
           e.parameter.docId, e.parameter.fileName,
           e.parameter.mimeType, e.parameter.b64, e.parameter.username
         );
+        break;
+
+      // Rev (Issam, voice, 2026-12-27) — "I'm not comfortable with
+      // this" (the Google-account sign-in wall on a photo/delivery-note
+      // link). uploadFileFromPicker() already shares every file
+      // ANYONE_WITH_LINK/VIEW, but SAGCO's Workspace very likely blocks
+      // external link sharing org-wide, which silently overrides a
+      // single file's own sharing setting and forces a sign-in wall for
+      // anyone without an active Google session (e.g. a guard's phone,
+      // or any private/incognito window). The fix used here is the
+      // same one getObsPhotos() already relies on elsewhere in this
+      // file: read the file's bytes server-side (this script's account
+      // owns the file, so it always has access regardless of Workspace
+      // sharing policy) and hand them back as a data URL, so the
+      // viewing browser never talks to Google Drive or Google sign-in
+      // at all. GET ?action=getAttachmentBytes&fileId=<id>
+      case 'getAttachmentBytes':
+        result = getAttachmentBytes(e.parameter.fileId);
         break;
 
       case 'logAudit':
@@ -740,6 +1200,22 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
+    // Rev.191 (Issam, voice, 2026-12-24) — "for each step, please send
+    // an email, not only to notify through the page — I need to send
+    // emails." Incident Register's injury sign-off chain (nurse → SUI
+    // acknowledges/investigates → Unit Manager verifies → HSE reviews):
+    // incident-register.html / injury-mobile.html both call this right
+    // after they save that step's own Workflow Stage change with the
+    // ordinary 'update' (or 'write', for a brand-new report) action —
+    // this call only sends the email. Same shape as sendPtwStageEmail
+    // above.
+    if (pAction === 'sendIncidentStageEmail') {
+      var bodyInc = JSON.parse(e.postData ? e.postData.contents : '{}');
+      return ContentService
+        .createTextOutput(JSON.stringify(sendIncidentStageEmail(bodyInc)))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
     // Rev.31 (Issam, voice, 2026-11-24) — Security Operations Hub: a
     // patrol more than 2 hours overdue. security-hub.html calls this
     // once it has already computed the overdue state client-side —
@@ -748,6 +1224,16 @@ function doPost(e) {
       var bodyPatrol = JSON.parse(e.postData ? e.postData.contents : '{}');
       return ContentService
         .createTextOutput(JSON.stringify(sendOverduePatrolAlert(bodyPatrol)))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // Rev.121 (Issam, voice+text, 2026-12-04/05) — capa-wizard.js's ACT
+    // lane calls this right after a Critical-rated Action already
+    // saved successfully — this call only sends the email.
+    if (pAction === 'sendCriticalActionAlert') {
+      var bodyCrit = JSON.parse(e.postData ? e.postData.contents : '{}');
+      return ContentService
+        .createTextOutput(JSON.stringify(sendCriticalActionAlert(bodyCrit)))
         .setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -772,6 +1258,18 @@ function doPost(e) {
       var bodyUpload = JSON.parse(e.postData ? e.postData.contents : '{}');
       return ContentService
         .createTextOutput(JSON.stringify(uploadFileToDrive(bodyUpload)))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // Rev.107 (Issam, voice, 2026-12-02) — PDF attachments on a permit
+    // (method statement / risk assessment / JSA). Stores the file in
+    // Drive and returns its id/link; ptw-register.html and
+    // ptw-mobile.html then write the metadata row themselves via the
+    // ordinary 'write' action above, into the new ptw_attachments tab.
+    if (pAction === 'uploadPtwAttachmentFile') {
+      var bodyPtwAtt = JSON.parse(e.postData ? e.postData.contents : '{}');
+      return ContentService
+        .createTextOutput(JSON.stringify(uploadPtwAttachmentFile_(bodyPtwAtt)))
         .setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -813,14 +1311,41 @@ function doPost(e) {
     var result;
 
     if (action === 'uploadFilePicker') {
+      // Rev.2026-12-23 (Issam, voice) — caption + capturedAt added so
+      // each uploaded photo can carry its own comment and an editable
+      // date/time, instead of mock-drill-register.html's old approach
+      // of a separate free-text log matched to files by upload order.
+      // Both optional/undefined for every other existing caller of
+      // this same action (violation register, PTW, Document Register,
+      // etc.) — uploadFileFromPicker() below defaults them harmlessly.
       result = uploadFileFromPicker(
-        params.docId, params.fileName, params.mimeType, params.b64, params.username);
+        params.docId, params.fileName, params.mimeType, params.b64, params.username,
+        params.caption, params.capturedAt);
     } else if (action === 'login') {
       result = serverLogin(params.username, params.password);
     } else if (action === 'setUser') {
       result = serverSetUser(params);
     } else if (action === 'notifyNewCapa') {
       result = notifyNewCapaOwner(params);
+    } else if (action === 'notifyCapaReadyForApproval') {
+      // Rev.231 (Issam, voice, 2026-12-29) — the owner has filled in the
+      // corrective action plan (Step 4) for a Critical/Major CAPA and
+      // saved via Save & Continue Later with the approval box still
+      // unchecked; this tells the Safety Manager it's ready for their
+      // sign-off, same moment the register's own "Awaiting Safety
+      // Manager Approval" badge switches on. Fired once per CAPA by
+      // capa-wizard.js (not on every later save) — see
+      // notifyCapaReadyForApproval_() there.
+      result = notifyCapaReadyForApproval(params);
+    } else if (action === 'notifyNewAction') {
+      // Rev.122 (Issam, voice, 2026-12-17) — plain Actions never
+      // emailed their owner at all, unlike a full CAPA
+      // (notifyNewCapaOwner above, fires since this CAPA wizard was
+      // first built). capa-wizard.js's notifyNewActionOwner_() calls
+      // this the moment a genuine (non-auto-switched) Action is first
+      // saved. Body-parsed, same as notifyNewCapa just above — not in
+      // the pAction/query-string chain further up this function.
+      result = notifyNewActionOwner(params);
     } else if (action === 'deleteFile') {
       result = deleteFileFromDrive(params.fileId);
     } else if (action === 'saveDocumentRecord' || action === 'saveDocument') {
@@ -844,14 +1369,23 @@ function doPost(e) {
 ══════════════════════════════════════════════════════════════ */
 
 /* -- callClaude -----------------------------------------------
-   Proxies Anthropic API — key stored in Script Properties.
-   Setup: Project Settings → Script Properties
-          ANTHROPIC_API_KEY = sk-ant-api03-...
+   Proxies Google Gemini 1.5 Flash (free tier, no billing required).
+   Rev.115 (Issam, voice, 2026-12-03) — the Gemini key used to be
+   hardcoded in plain text right here, in a file that gets copied to
+   GitHub and shared around. Moved to Script Properties, the same
+   place ANTHROPIC_API_KEY already lives, so the real key never sits
+   in source again.
+   Setup (one-time, per Apps Script project):
+     Project Settings (gear icon) → Script Properties → Add property
+       Property: GEMINI_API_KEY
+       Value:    <your actual Gemini API key>
    ------------------------------------------------------------- */
 function callClaude(system, messages, maxTokens) {
-  /* Uses Google Gemini 1.5 Flash — free tier, no billing required */
   try {
-    var GEMINI_KEY = 'AIzaSyAQ.Ab8RN6ID_qkJ7Wgldhoyb9dEzFn4zqkqM3ng1hKaQLoqxLqRuQ';
+    var GEMINI_KEY = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+    if (!GEMINI_KEY) {
+      return JSON.stringify({ error: 'GEMINI_API_KEY is not set in Script Properties. Project Settings → Script Properties → add GEMINI_API_KEY with your Gemini key.' });
+    }
     var url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=' + GEMINI_KEY;
 
     /* Convert message history to Gemini format */
@@ -912,7 +1446,603 @@ function callClaude(system, messages, maxTokens) {
    Writes rows from the Excel import pipeline into any register.
    Called by copilot_v2.html applyUpdate() via POST action=write.
    ------------------------------------------------------------- */
+// Rev.123 (Issam, live phone test, 2026-12-04/05) — PTW-800's Work
+// Completed Time stamp, round-tripped through the sheet, came back
+// shifted by +11 hours (23:13 Dec 4 -> 10:13 Dec 5) even after the
+// read-side TZ fix (Rev.112). Root cause, traced from the live
+// numbers: every datetime this app ever stamps (Work Completed Time,
+// signature timestamps, etc.) is sent to writeRows()/updateRowById()
+// as a plain string with NO timezone marker — "2026-12-04T23:13", the
+// device's own local wall-clock (Riyadh, since that's where the
+// device is) with nothing saying so. setValues()/appendRow() then
+// hand that plain string straight to Google Sheets, which auto-
+// detects it as a date/time and interprets those clock numbers using
+// the SPREADSHEET's own configured Time zone (File > Settings > Time
+// zone) — a setting this script never reads or controls, and
+// evidently NOT Asia/Riyadh (the TZ constant above only ever affected
+// Utilities.formatDate() on the READ side; it has no bearing on how
+// Sheets' own auto-parsing treats an incoming string on the WRITE
+// side). The +11h gap matches exactly what you get if the
+// spreadsheet's Time zone is set to Pacific Time (UTC-8): 23:13 "as
+// Pacific" = 07:13 UTC the next day = 10:13 Riyadh — so a value typed
+// as 23:13 Riyadh time is silently reinterpreted as 23:13 Pacific
+// time purely because of the file's own Settings, with no warning.
+// Fix: convert any such plain datetime-looking string into a REAL
+// JS Date object, built explicitly as Asia/Riyadh wall-clock, before
+// it ever reaches setValues()/appendRow(). A genuine Date object
+// carries its own absolute, unambiguous instant — Sheets stores that
+// instant directly and Apps Script reads the SAME instant back
+// (via Utilities.formatDate(c, 'Asia/Riyadh', ...), Rev.112) no
+// matter what the spreadsheet's own Time zone setting is or is ever
+// changed to, because Sheets' locale-dependent auto-parsing of a bare
+// string is never invoked at all. A pure "yyyy-MM-dd" date (no time
+// component — every plain Date column) is untouched; this only
+// touches a string that also carries a time of day.
+var RIYADH_OFFSET_MIN_ = 3 * 60; // Asia/Riyadh is a fixed UTC+3, no DST
+function riyadhLocalStringToDate_(s) {
+  var m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?\s*$/);
+  if (!m) return null;
+  var utcMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0));
+  return new Date(utcMs - RIYADH_OFFSET_MIN_ * 60000);
+}
+function riyadhifyValues_(obj) {
+  var out = {};
+  Object.keys(obj).forEach(function(k) {
+    var v = obj[k];
+    var d = (typeof v === 'string') ? riyadhLocalStringToDate_(v) : null;
+    out[k] = d || v;
+  });
+  return out;
+}
+
+/* -- repairOneTimezoneValue_ (Rev.123, one-off) ------------------
+   The fix above only protects WRITES FROM NOW ON. Any record already
+   stamped before this deploy (e.g. PTW-800 / HW-800's "Work Completed
+   Time") is already sitting in the sheet as the WRONG absolute instant
+   (silently reinterpreted using the spreadsheet's own Time zone
+   setting at the moment it was first saved). Re-uploading the HTML
+   files, or even redeploying this script, does not touch data already
+   on the sheet — it only changes how FUTURE saves are written.
+   Run this once, by hand, from the Apps Script editor (select this
+   function in the toolbar dropdown, then Run) to correct one single
+   field on one single record. It reuses the exact same
+   riyadhLocalStringToDate_ conversion as the real fix, so the
+   corrected value is guaranteed consistent with it.
+   Example for the PTW-800 / HW-800 case:
+     repairOneTimezoneValue_('hot_work_checklist', 'Record ID', 'HW-800',
+                              'Work Completed Time', '2026-12-04 23:13');
+   (Either 'hot_work_checklist' or 'hotwork_checklist' works — both
+   tab keys point at the same real 'Hot Work Checklist' sheet.)
+   ------------------------------------------------------------- */
+function repairOneTimezoneValue_(tabKey, idColumnHeader, idValue, fieldName, correctRiyadhLocalValue) {
+  var updates = {};
+  updates[fieldName] = correctRiyadhLocalValue; // riyadhifyValues_ inside updateRowById converts this correctly
+  var result = updateRowById(tabKey, idColumnHeader, idValue, updates, false);
+  Logger.log(result);
+  return result;
+}
+
+/* -- ensureCreatorColumns -----------------------------------------
+   Rev.115 (Issam, voice, 2026-12-15) — ONE-TIME SETUP, paste this
+   in and run once from the Apps Script editor's Run menu (select
+   ensureCreatorColumns in the function dropdown, then Run), the
+   same way repairOneTimezoneValue_ above is used for one-off fixes.
+
+   checklist-mobile.html's new "records list → read-only slip → Edit"
+   flow gates its Edit button to admins, superadmins, and whoever
+   created that specific record. To check "whoever created it" it
+   needs a 'Created By ID' column (plus 'Created By' for a readable
+   name) on every checklist sheet — writeRows() in this file only
+   ever writes a value into a column that's ALREADY a header on row 3
+   of the target sheet; anything else sent from the client is quietly
+   dropped, no error. Without this column added here first, every
+   record's "Created By ID" would silently stay blank forever, and
+   the Edit button would then only ever show for admins/superadmins
+   — never wrong, just more restrictive than intended.
+
+   This only ADDS the two header cells where missing; it never
+   touches existing data, and it never tries to backfill who created
+   a record that already exists (there's no way to know that for a
+   record saved before this column existed — those stay "admin/
+   superadmin only" to edit, which is the safe default). Safe to run
+   more than once: a tab that already has both columns is left alone
+   and logged as "already present".
+   ------------------------------------------------------------------- */
+function ensureCreatorColumns() {
+  var tabKeys = [
+    'hotwork_checklist', 'electrical_checklist', 'painting_checklist',
+    'civil_work_checklist', 'pipeline_checklist', 'crane_checklist',
+    'scaffold_inspection', 'harness_fall_protection', 'loto_register',
+    'cs_entry', 'fire_protection_systems', 'eyewash_shower_testing',
+    'machine_safeguarding', 'compressed_gas_inspection',
+    'forklift_inspection', 'fak_inspection', 'hse_violations',
+    'emergency_readiness' // Rev.118 — new sheet already gets these at creation (ensureEmergencyReadinessSheet()); listed here too so this function stays the single source of truth and running it again is a no-op either way.
+  ];
+  var wantCols = ['Created By ID', 'Created By'];
+  var summary = [];
+  tabKeys.forEach(function (tabKey) {
+    var sheetName = TABS[tabKey];
+    if (!sheetName) { summary.push(tabKey + ': unknown tabKey (not in TABS)'); return; }
+    var sheet = findSheet(sheetName);
+    if (!sheet) { summary.push(tabKey + ' (' + sheetName + '): sheet not found'); return; }
+    var lastCol = sheet.getLastColumn();
+    var headerRow = lastCol > 0 ? sheet.getRange(3, 1, 1, lastCol).getValues()[0] : [];
+    var headerStrings = headerRow.map(function (h) { return String(h).trim(); });
+    var added = [];
+    wantCols.forEach(function (col) {
+      if (headerStrings.indexOf(col) === -1) {
+        sheet.getRange(3, sheet.getLastColumn() + 1).setValue(col);
+        added.push(col);
+      }
+    });
+    if (added.length) {
+      summary.push(tabKey + ' (' + sheetName + '): added ' + added.join(', '));
+    } else {
+      summary.push(tabKey + ' (' + sheetName + '): already present');
+    }
+  });
+  var report = summary.join('\n');
+  Logger.log(report);
+  return report;
+}
+
+/* -------------------------------------------------------------------
+   ensureFireProtectionTestCategoryColumn() — Rev.118 (Issam, voice,
+   2026-12-16): paste in and run ONCE from the Apps Script editor's Run
+   menu, same as ensureCreatorColumns() above and for the exact same
+   reason — writeRows() only keeps columns that already exist as a
+   header on the sheet (row 3), so the new "Test Category"
+   (Internal/Third Party) field on Fire Protection Systems Testing
+   would otherwise be silently dropped on every save, mobile or
+   desktop, until this column exists.
+
+   Only ADDS the header cell if missing; never touches existing data,
+   and never backfills Test Category for a record saved before this
+   column existed (both checklist-mobile.html and
+   fire-protection-systems-log.html already infer Internal/Third Party
+   from the old Test Type wording on the fly when such a record is
+   opened for editing, so nothing is lost — it just isn't written back
+   to the sheet until the record is next saved). Safe to run more than
+   once.
+   ------------------------------------------------------------------- */
+function ensureFireProtectionTestCategoryColumn() {
+  var sheetName = TABS['fire_protection_systems'];
+  if (!sheetName) { Logger.log('fire_protection_systems: unknown tabKey (not in TABS)'); return 'fire_protection_systems: unknown tabKey (not in TABS)'; }
+  var sheet = findSheet(sheetName);
+  if (!sheet) { Logger.log(sheetName + ': sheet not found'); return sheetName + ': sheet not found'; }
+  var lastCol = sheet.getLastColumn();
+  var headerRow = lastCol > 0 ? sheet.getRange(3, 1, 1, lastCol).getValues()[0] : [];
+  var headerStrings = headerRow.map(function (h) { return String(h).trim(); });
+  var report;
+  if (headerStrings.indexOf('Test Category') === -1) {
+    sheet.getRange(3, sheet.getLastColumn() + 1).setValue('Test Category');
+    report = sheetName + ': added Test Category';
+  } else {
+    report = sheetName + ': already present';
+  }
+  Logger.log(report);
+  return report;
+}
+
+/* -------------------------------------------------------------------
+   ensureElectricalAndLotoColumns() — Rev.123 (Issam, voice,
+   2026-12-17): paste in and run ONCE, same reason as every ensureX
+   function above — writeRows() only keeps columns that already exist
+   as a header on the sheet (row 3). Two unrelated additions bundled
+   into one run since both came out of the same session:
+     - electrical_checklist: 'Action Reference' — written by
+       notifySourceElectrical() in capa-wizard.js once this checklist's
+       new optional Escalate button is used (every other permit-linked
+       type that already had an Escalate button has this column).
+     - loto_register: 'Pre-Task Result' — the LOTO Job's own computed
+       Cleared/Issues Noted result (Issam: "there is no that banner...
+       it should be even for the LOTO job"), same autoResult pattern
+       every other permit-linked checklist already uses.
+   Safe to run more than once.
+   ------------------------------------------------------------------- */
+function ensureElectricalAndLotoColumns() {
+  var jobs = [
+    { tabKey: 'electrical_checklist', col: 'Action Reference' },
+    { tabKey: 'loto_register', col: 'Pre-Task Result' }
+  ];
+  var summary = [];
+  jobs.forEach(function (job) {
+    var sheetName = TABS[job.tabKey];
+    if (!sheetName) { summary.push(job.tabKey + ': unknown tabKey (not in TABS)'); return; }
+    var sheet = findSheet(sheetName);
+    if (!sheet) { summary.push(job.tabKey + ' (' + sheetName + '): sheet not found'); return; }
+    var lastCol = sheet.getLastColumn();
+    var headerRow = lastCol > 0 ? sheet.getRange(3, 1, 1, lastCol).getValues()[0] : [];
+    var headerStrings = headerRow.map(function (h) { return String(h).trim(); });
+    if (headerStrings.indexOf(job.col) === -1) {
+      sheet.getRange(3, sheet.getLastColumn() + 1).setValue(job.col);
+      summary.push(job.tabKey + ' (' + sheetName + '): added ' + job.col);
+    } else {
+      summary.push(job.tabKey + ' (' + sheetName + '): already present');
+    }
+  });
+  var report = summary.join('\n');
+  Logger.log(report);
+  return report;
+}
+
+/* Rev.124 (Issam, voice, 2026-12-18) note: an earlier pass here added
+   a new ensurePtwRedoColumns() for the Redo PTW feature's cross-link
+   fields. That was unnecessary and has been removed — ptw-register.html's
+   own pre-existing "Renew Permit" feature (Rev.73) already writes
+   'Renewed From' / 'Renewed To' on ptw_register in production, so
+   those columns already exist. ptw-mobile.html's new PM.redoPermit()
+   was corrected to reuse those same two field names instead of
+   inventing new ones — no column-add step needed for this feature. */
+
+/* -------------------------------------------------------------------
+   ensurePhotoEvidenceColumn() — Rev.118 (Issam, voice, 2026-12-16):
+   paste in and run ONCE, same reason as the two functions above. Adds
+   a "Photo Evidence" header (a compressed JPEG as a base64 data URL,
+   written by checklist-mobile.html's new optional photo-attach field)
+   to all 7 routine-checklist sheets, where missing. Safe to run more
+   than once.
+
+   Note for whoever maintains this sheet later: a data URL can run to
+   tens of thousands of characters in one cell. Google Sheets' own
+   per-cell limit is 50,000 characters — the client already compresses
+   the photo before sending it to stay well under that, but a cell
+   that somehow still exceeds it will simply fail to save that one
+   write (writeRows()/appendRow() throws), not corrupt the sheet.
+   ------------------------------------------------------------------- */
+function ensurePhotoEvidenceColumn() {
+  var tabKeys = [
+    'fire_protection_systems', 'eyewash_shower_testing', 'machine_safeguarding',
+    'compressed_gas_inspection', 'forklift_inspection', 'fak_inspection', 'hse_violations',
+    // Rev.123 (Issam, voice, 2026-12-17) — "make sure that all the
+    // checklist has the possibility to enclose photos": checklist-
+    // mobile.html's optional photo block is no longer limited to the 7
+    // routine types above — it now shows on every type's last step,
+    // these 10 permit-linked ones included. hotwork_checklist and
+    // loto_register are shared with their own continue-mode stages
+    // (Execution/Post/Closure, Reinstatement), so adding the column
+    // here covers those too — no separate tabKey needed for them.
+    'hotwork_checklist', 'electrical_checklist', 'painting_checklist',
+    'civil_work_checklist', 'pipeline_checklist', 'crane_checklist',
+    'scaffold_inspection', 'harness_fall_protection', 'loto_register', 'cs_entry'
+  ];
+  var summary = [];
+  tabKeys.forEach(function (tabKey) {
+    var sheetName = TABS[tabKey];
+    if (!sheetName) { summary.push(tabKey + ': unknown tabKey (not in TABS)'); return; }
+    var sheet = findSheet(sheetName);
+    if (!sheet) { summary.push(tabKey + ' (' + sheetName + '): sheet not found'); return; }
+    var lastCol = sheet.getLastColumn();
+    var headerRow = lastCol > 0 ? sheet.getRange(3, 1, 1, lastCol).getValues()[0] : [];
+    var headerStrings = headerRow.map(function (h) { return String(h).trim(); });
+    if (headerStrings.indexOf('Photo Evidence') === -1) {
+      sheet.getRange(3, sheet.getLastColumn() + 1).setValue('Photo Evidence');
+      summary.push(tabKey + ' (' + sheetName + '): added Photo Evidence');
+      headerStrings.push('Photo Evidence');
+    } else {
+      summary.push(tabKey + ' (' + sheetName + '): already present');
+    }
+    // Rev.118 (cont.) — fak_inspection is the one tab of the 7 that
+    // never had a "Remarks" column at all (the other 6 have had it
+    // since their own original design). checklist-mobile.html's
+    // firstaidkit type now has a Remarks field too (brings mobile's
+    // First Aid Kit inspection in line with the other 6, and with
+    // first-aid-kit.html's own desktop Remarks field added this same
+    // round) — without this column writeRows() would silently drop it.
+    if (tabKey === 'fak_inspection' && headerStrings.indexOf('Remarks') === -1) {
+      sheet.getRange(3, sheet.getLastColumn() + 1).setValue('Remarks');
+      summary.push(tabKey + ' (' + sheetName + '): added Remarks');
+    }
+  });
+  var report = summary.join('\n');
+  Logger.log(report);
+  return report;
+}
+
+/* -------------------------------------------------------------------
+   ensureCapaRoutineChecklistSourceColumns() — Rev.118 (Issam, voice,
+   2026-12-16): paste in and run ONCE, same reason as the functions
+   above. The "Save and Escalate to Action" button on checklist-
+   mobile.html's 4 routine checklists with an ESCALATE_CFG entry (Fire
+   Protection Systems Testing, Eyewash & Shower Flush Testing, Machine
+   Safeguarding Inspection, Compressed Gas Inspection) now opens
+   action-register.html's wizard pre-filled (capa-wizard.js was
+   missing the hand-off entirely — that's why it was only ever
+   showing the plain register page with no wizard). The wizard writes
+   a "Source <Type> ID" column onto the CAPA/Action sheet so a
+   closed-loop Action can later write "Action Reference" back to the
+   checklist record that raised it — four new columns, one per type,
+   same as every other escalation source already on this sheet.
+
+   Only ADDS the header cells where missing; never touches existing
+   data. Safe to run more than once.
+   ------------------------------------------------------------------- */
+function ensureCapaRoutineChecklistSourceColumns() {
+  var sheetName = TABS['capa'];
+  if (!sheetName) { Logger.log("capa: unknown tabKey (not in TABS)"); return "capa: unknown tabKey (not in TABS)"; }
+  var sheet = findSheet(sheetName);
+  if (!sheet) { Logger.log(sheetName + ': sheet not found'); return sheetName + ': sheet not found'; }
+  var wantCols = [
+    'Source Fire Protection ID', 'Source Eyewash Shower ID',
+    'Source Machine Safeguard ID', 'Source Compressed Gas ID',
+    'Source Emergency Readiness ID', 'Source Fire Pump Mobile ID',
+    'Source Area Inspection ID', 'Source Vehicle Preuse ID',
+    // Rev.123 (Issam, voice, 2026-12-17) — Electrical Work Checklist's
+    // new optional "Escalate to Action" button (checklist-mobile.html),
+    // the one permit-linked checklist type that never had a matching
+    // "Source ... ID" column on this register, since it never had an
+    // Escalate button at all before now.
+    'Source Electrical Checklist ID'
+  ];
+  var lastCol = sheet.getLastColumn();
+  var headerRow = lastCol > 0 ? sheet.getRange(3, 1, 1, lastCol).getValues()[0] : [];
+  var headerStrings = headerRow.map(function (h) { return String(h).trim(); });
+  var added = [];
+  wantCols.forEach(function (col) {
+    if (headerStrings.indexOf(col) === -1) {
+      sheet.getRange(3, sheet.getLastColumn() + 1).setValue(col);
+      added.push(col);
+    }
+  });
+  var report = added.length ? (sheetName + ': added ' + added.join(', ')) : (sheetName + ': already present');
+  Logger.log(report);
+  return report;
+}
+
+/* -------------------------------------------------------------------
+   ensureEmergencyReadinessSheet() — Rev.118 (Issam, voice,
+   2026-12-16): paste in and run ONCE. Unlike every ensureX function
+   above, this one doesn't just add a column to an existing sheet — the
+   "Emergency Readiness Checklist" tab (TABS['emergency_readiness'])
+   never existed at all, which is the actual root cause of the
+   routine-checklist hub's "Unknown checklist type" error for this
+   item (checklist-mobile.html's new emergencyreadiness CFG block
+   has nowhere to read from or write to until this runs). Creates the
+   sheet with the title/note/header-row convention saveVersion() uses
+   for ' Versions', with a header row matching that new CFG block
+   exactly (6 checklist items, auto-computed Overall Result/Status,
+   Remarks, Photo Evidence, Action Reference for the escalate-to-
+   Action hand-off). Safe to run more than once — does nothing if the
+   sheet already exists.
+   ------------------------------------------------------------------- */
+function ensureEmergencyReadinessSheet() {
+  var sheetName = TABS['emergency_readiness'];
+  if (!sheetName) { Logger.log("emergency_readiness: unknown tabKey (not in TABS)"); return "emergency_readiness: unknown tabKey (not in TABS)"; }
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(sheetName);
+  if (sheet) {
+    var report = sheetName + ': already exists — no change made';
+    Logger.log(report);
+    return report;
+  }
+  sheet = ss.insertSheet(sheetName);
+  // Rev.119 (Issam, voice, 2026-12-16) — "Monthly" dropped from the
+  // title (this check isn't always monthly); Frequency added as its
+  // own required column right after Inspection ID, matching
+  // checklist-mobile.html's own emergencyreadiness CFG field order.
+  sheet.getRange('A1').setValue('SAGCO IMS — Emergency Preparedness Readiness Check');
+  sheet.getRange('A2').setValue('Auto-maintained by Apps Script — do not edit manually');
+  sheet.getRange('A3:R3').setValues([[
+    'Inspection ID', 'Frequency', 'Date', 'Location / Area', 'Inspected By',
+    'Fire Alarm Call Points Accessible and Unobstructed',
+    'Emergency / Escape Lighting Functional',
+    'Exit Signs Illuminated and Clearly Visible',
+    'Assembly Point Signage Clear and Unobstructed',
+    'Spill Kits Fully Stocked and Accessible',
+    'Emergency Contact List Posted and Current',
+    'Overall Result', 'Status', 'Remarks', 'Photo Evidence', 'Action Reference',
+    'Created By ID', 'Created By'
+  ]]);
+  var report = sheetName + ': created with header row';
+  Logger.log(report);
+  return report;
+}
+
+/* -------------------------------------------------------------------
+   ensureEmergencyReadinessFrequencyColumn() — Rev.119 (Issam, voice,
+   2026-12-16): paste in and run ONCE, but only needed if
+   ensureEmergencyReadinessSheet() above was already run before this
+   update (i.e. the sheet already exists without a Frequency column).
+   If the sheet was never created at all, the updated
+   ensureEmergencyReadinessSheet() above already includes Frequency,
+   so just run that one instead. Safe to run more than once either way.
+   ------------------------------------------------------------------- */
+function ensureEmergencyReadinessFrequencyColumn() {
+  var sheetName = TABS['emergency_readiness'];
+  if (!sheetName) { Logger.log("emergency_readiness: unknown tabKey (not in TABS)"); return "emergency_readiness: unknown tabKey (not in TABS)"; }
+  var sheet = findSheet(sheetName);
+  if (!sheet) { Logger.log(sheetName + ': sheet not found — run ensureEmergencyReadinessSheet() instead'); return sheetName + ': sheet not found — run ensureEmergencyReadinessSheet() instead'; }
+  var lastCol = sheet.getLastColumn();
+  var headerRow = lastCol > 0 ? sheet.getRange(3, 1, 1, lastCol).getValues()[0] : [];
+  var headerStrings = headerRow.map(function (h) { return String(h).trim(); });
+  var report;
+  if (headerStrings.indexOf('Frequency') === -1) {
+    sheet.getRange(3, sheet.getLastColumn() + 1).setValue('Frequency');
+    report = sheetName + ': added Frequency';
+  } else {
+    report = sheetName + ': already present';
+  }
+  sheet.getRange('A1').setValue('SAGCO IMS — Emergency Preparedness Readiness Check');
+  Logger.log(report);
+  return report;
+}
+
+/* -------------------------------------------------------------------
+   ensureFirePumpColumns() — Rev.119 (Issam, voice, 2026-12-16): paste
+   in and run ONCE. fire-pump-mobile.html was rebuilt this round with
+   the same live issue banner / Remarks-required-on-issue / optional
+   photo / Save-and-Escalate mechanism as the shared checklist engine
+   (it's a standalone page, so it was built by hand rather than
+   through checklist-mobile.html's CFG). Adds the 3 new top-level
+   columns it now writes — 'Remarks' (also duplicated inside the
+   existing Checklist Data (JSON) blob's signoff.comments, for
+   backward compatibility with however the desktop register already
+   reads that blob), 'Photo Evidence', and 'Action Reference' (written
+   back by capa-wizard.js's new notifySourceFirePump() once an escalated
+   Action closes) — to the fire_pump_log sheet, where missing. Safe to
+   run more than once.
+   ------------------------------------------------------------------- */
+function ensureFirePumpColumns() {
+  var sheetName = TABS['fire_pump_log'];
+  if (!sheetName) { Logger.log("fire_pump_log: unknown tabKey (not in TABS)"); return "fire_pump_log: unknown tabKey (not in TABS)"; }
+  var sheet = findSheet(sheetName);
+  if (!sheet) { Logger.log(sheetName + ': sheet not found'); return sheetName + ': sheet not found'; }
+  var wantCols = ['Remarks', 'Photo Evidence', 'Action Reference'];
+  var lastCol = sheet.getLastColumn();
+  var headerRow = lastCol > 0 ? sheet.getRange(3, 1, 1, lastCol).getValues()[0] : [];
+  var headerStrings = headerRow.map(function (h) { return String(h).trim(); });
+  var added = [];
+  wantCols.forEach(function (col) {
+    if (headerStrings.indexOf(col) === -1) {
+      sheet.getRange(3, sheet.getLastColumn() + 1).setValue(col);
+      added.push(col);
+    }
+  });
+  var report = added.length ? (sheetName + ': added ' + added.join(', ')) : (sheetName + ': already present');
+  Logger.log(report);
+  return report;
+}
+
+/* -------------------------------------------------------------------
+   ensureAreaInspectionColumns() — Rev.119 (Issam, voice, 2026-12-16):
+   paste in and run ONCE. area-inspection-mobile.html was given the
+   same live issue banner / escalate-only-when-failed mechanism as the
+   shared checklist engine this round. Adds 'Deficiency Count' and
+   'Action Reference' to the area_inspection sheet, where missing, so
+   an escalated Action can write back to this sheet like every other
+   checklist. Safe to run more than once.
+   ------------------------------------------------------------------- */
+function ensureAreaInspectionColumns() {
+  var sheetName = TABS['area_inspection'];
+  if (!sheetName) { Logger.log("area_inspection: unknown tabKey (not in TABS)"); return "area_inspection: unknown tabKey (not in TABS)"; }
+  var sheet = findSheet(sheetName);
+  if (!sheet) { Logger.log(sheetName + ': sheet not found'); return sheetName + ': sheet not found'; }
+  var wantCols = ['Deficiency Count', 'Action Reference'];
+  var lastCol = sheet.getLastColumn();
+  var headerRow = lastCol > 0 ? sheet.getRange(3, 1, 1, lastCol).getValues()[0] : [];
+  var headerStrings = headerRow.map(function (h) { return String(h).trim(); });
+  var added = [];
+  wantCols.forEach(function (col) {
+    if (headerStrings.indexOf(col) === -1) {
+      sheet.getRange(3, sheet.getLastColumn() + 1).setValue(col);
+      added.push(col);
+    }
+  });
+  var report = added.length ? (sheetName + ': added ' + added.join(', ')) : (sheetName + ': already present');
+  Logger.log(report);
+  return report;
+}
+
+/* -------------------------------------------------------------------
+   ensureVehiclePreuseColumn() — Rev.119 (Issam, voice, 2026-12-16):
+   paste in and run ONCE. The toolbar's manual "⚡ Escalate to Action"
+   button on vehicle-preuse-inspection.html already expects an 'Action
+   Reference' column, and the page's Save button now writes to it
+   automatically too — adds it where missing. Safe to run more than
+   once.
+   ------------------------------------------------------------------- */
+function ensureVehiclePreuseColumn() {
+  var sheetName = TABS['vehicle_preuse_inspection'];
+  if (!sheetName) { Logger.log("vehicle_preuse_inspection: unknown tabKey (not in TABS)"); return "vehicle_preuse_inspection: unknown tabKey (not in TABS)"; }
+  var sheet = findSheet(sheetName);
+  if (!sheet) { Logger.log(sheetName + ': sheet not found'); return sheetName + ': sheet not found'; }
+  var lastCol = sheet.getLastColumn();
+  var headerRow = lastCol > 0 ? sheet.getRange(3, 1, 1, lastCol).getValues()[0] : [];
+  var headerStrings = headerRow.map(function (h) { return String(h).trim(); });
+  var report;
+  if (headerStrings.indexOf('Action Reference') === -1) {
+    sheet.getRange(3, sheet.getLastColumn() + 1).setValue('Action Reference');
+    report = sheetName + ': added Action Reference';
+  } else {
+    report = sheetName + ': already present';
+  }
+  Logger.log(report);
+  return report;
+}
+
+/* -------------------------------------------------------------------
+   ensureViolationCategoryOtherColumn() — Rev.119 (Issam, voice,
+   2026-12-16): paste in and run ONCE. writeRows()/updateRow() only
+   ever write columns that already exist in the sheet's row-3 header
+   (any other key in the payload is silently dropped), so the new
+   "Violation Category Other" field needs this column added before
+   violation-register.html's save() can actually write it. Safe to
+   run more than once.
+   ------------------------------------------------------------------- */
+function ensureViolationCategoryOtherColumn() {
+  var sheetName = TABS['hse_violations'];
+  if (!sheetName) { Logger.log("hse_violations: unknown tabKey (not in TABS)"); return "hse_violations: unknown tabKey (not in TABS)"; }
+  var sheet = findSheet(sheetName);
+  if (!sheet) { Logger.log(sheetName + ': sheet not found'); return sheetName + ': sheet not found'; }
+  var lastCol = sheet.getLastColumn();
+  var headerRow = lastCol > 0 ? sheet.getRange(3, 1, 1, lastCol).getValues()[0] : [];
+  var headerStrings = headerRow.map(function (h) { return String(h).trim(); });
+  var report;
+  if (headerStrings.indexOf('Violation Category Other') === -1) {
+    sheet.getRange(3, sheet.getLastColumn() + 1).setValue('Violation Category Other');
+    report = sheetName + ': added Violation Category Other';
+  } else {
+    report = sheetName + ': already present';
+  }
+  Logger.log(report);
+  return report;
+}
+
+/* -------------------------------------------------------------------
+   ensureAutoCapaColumns() — Rev.122 (Issam, voice, 2026-12-17): paste
+   in and run ONCE. Covers two sets of columns on the ' CAPA Register'
+   tab that writeRows()/updateRowById() need before they can save:
+   - 'Likelihood'/'Consequence' — Rev.121's mandatory Risk Rating on
+     every ACT-lane Action, documented as REQUIRED back on 2026-12-04/
+     05 but never actually given its own ensureX function until now
+     (a gap only just noticed while wiring up Rev.122).
+   - 'Auto-Escalated From Action', 'Downgraded From CAPA', 'Downgrade
+     Reason', 'Downgraded By', 'Downgrade Date' — Rev.122's own new
+     auto-switch-to-CAPA / downgrade-to-Action feature (capa-wizard.js).
+   Safe to run more than once — only adds what's missing.
+   ------------------------------------------------------------------- */
+function ensureAutoCapaColumns() {
+  var sheetName = TABS['capa'];
+  if (!sheetName) { Logger.log("capa: unknown tabKey (not in TABS)"); return "capa: unknown tabKey (not in TABS)"; }
+  var sheet = findSheet(sheetName);
+  if (!sheet) { Logger.log(sheetName + ': sheet not found'); return sheetName + ': sheet not found'; }
+  var wantCols = [
+    'Likelihood', 'Consequence',
+    'Auto-Escalated From Action',
+    'Downgraded From CAPA', 'Downgrade Reason', 'Downgraded By', 'Downgrade Date'
+  ];
+  var lastCol = sheet.getLastColumn();
+  var headerRow = lastCol > 0 ? sheet.getRange(3, 1, 1, lastCol).getValues()[0] : [];
+  var headerStrings = headerRow.map(function (h) { return String(h).trim(); });
+  var added = [];
+  wantCols.forEach(function (col) {
+    if (headerStrings.indexOf(col) === -1) {
+      sheet.getRange(3, sheet.getLastColumn() + 1).setValue(col);
+      added.push(col);
+    }
+  });
+  var report = added.length ? (sheetName + ': added ' + added.join(', ')) : (sheetName + ': already present');
+  Logger.log(report);
+  return report;
+}
+
 function writeRows(tabKey, rows) {
+  /* Rev.178 (2026-12-09) — LockService added. The Spec Limits editor's
+     Save button fires one concurrent request PER PARAMETER (14 for
+     CPW via Promise.all), and this function's sheet.appendRow() reads
+     the sheet's current last row internally to decide where to write.
+     With no lock, two near-simultaneous calls can both read the same
+     "last row" before either write lands, so one appends over the
+     other's row — silently losing it. Issam hit exactly this: only 7
+     of 14 CPW parameter rows landed on the first concurrent save.
+     A script-wide lock serializes these so every row gets its own
+     slot no matter how many requests land at once. */
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+  } catch (lockErr) {
+    return JSON.stringify({ status: 'error', message: 'Could not get write lock (busy): ' + lockErr.toString() });
+  }
   try {
     var sheetName = TABS[tabKey];
     if (!sheetName) return JSON.stringify({ status: 'error', message: 'Unknown tabKey: ' + tabKey });
@@ -924,6 +2054,7 @@ function writeRows(tabKey, rows) {
     var written   = 0;
 
     rows.forEach(function(rowObj) {
+      rowObj = riyadhifyValues_(rowObj); // Rev.123 — see note above writeRows()
       var newRow = headerRow.map(function(header) {
         return rowObj[header] !== undefined ? rowObj[header] : '';
       });
@@ -941,6 +2072,8 @@ function writeRows(tabKey, rows) {
     return JSON.stringify({ status: 'ok', written: written, sheet: sheetName });
   } catch (err) {
     return JSON.stringify({ status: 'error', message: err.toString() });
+  } finally {
+    lock.releaseLock();
   }
 }
 
@@ -968,7 +2101,19 @@ function writeRows(tabKey, rows) {
    from `updates` for the columns given and blank for the rest, with
    the ID column itself set from idValue. */
 function updateRowById(tabKey, idColumnHeader, idValue, updates, upsert) {
+  /* Rev.178 (2026-12-09) — LockService added for the same reason as
+     writeRows() above: the upsert branch below computes newRowIdx from
+     getLastRow() with no protection, so concurrent calls (e.g. the
+     Spec Limits editor's per-parameter Save requests) can race onto
+     the same row just like appendRow() does in writeRows(). */
+  var lock = LockService.getScriptLock();
   try {
+    lock.waitLock(30000);
+  } catch (lockErr) {
+    return JSON.stringify({ status: 'error', message: 'Could not get write lock (busy): ' + lockErr.toString() });
+  }
+  try {
+    updates = riyadhifyValues_(updates); // Rev.123 — see note above writeRows()
     var sheetName = TABS[tabKey];
     if (!sheetName) return JSON.stringify({ status: 'error', message: 'Unknown tabKey: ' + tabKey });
 
@@ -984,9 +2129,42 @@ function updateRowById(tabKey, idColumnHeader, idValue, updates, upsert) {
 
     if (lastRow >= 4) {
       var idValues = sheet.getRange(4, idColIdx + 1, lastRow - 3, 1).getValues();
+      // Rev.179 (2026-12-13) — BUG FIX found live: the supplier portal's
+      // Master Inventory update silently failed for one FE Code (058)
+      // out of a whole batch, with no error — because this match was a
+      // strict exact-string comparison. A single invisible stray space
+      // in the sheet's own FE Code cell (easy to pick up from a copy-
+      // paste, impossible to see by eye) made every update by that ID
+      // match zero rows, and every caller here already treats
+      // 'No row found' as a silent, best-effort failure. Trimming both
+      // sides fixes exactly that class of mistake and changes nothing
+      // for any pair of values that were already equal.
+      var idValueTrimmed = String(idValue).trim();
+
+      // Rev.162 (2026-12-08, re-merged here 2026-12-15 — this revision
+      // had been dropped from the file this Rev.179 fix was built on
+      // top of) — when this sheet tracks a 'Record Status' column,
+      // a Removed row sharing the same ID as a newer Active row must
+      // never win the match: Issam hit exactly this with duplicate
+      // Supplier No. C1587 rows on the Contractor Register, where the
+      // old Removed row (physically above) silently absorbed every
+      // edit meant for the visible Active one. Scan every matching
+      // row; prefer the first non-Removed match; fall back to the
+      // very first match only if every row sharing this ID is
+      // Removed. A tab with no Record Status column keeps the exact
+      // first-match-wins behavior from before either fix.
+      var statusColIdx = headerRow.indexOf('Record Status');
+      var statusValues = statusColIdx >= 0 ? sheet.getRange(4, statusColIdx + 1, lastRow - 3, 1).getValues() : null;
+      var firstMatchRow = -1;
       for (var i = 0; i < idValues.length; i++) {
-        if (String(idValues[i][0]) === String(idValue)) { targetRow = i + 4; break; }
+        if (String(idValues[i][0]).trim() === idValueTrimmed) {
+          if (firstMatchRow < 0) firstMatchRow = i + 4;
+          if (!statusValues) { targetRow = i + 4; break; }
+          var rowStatus = String(statusValues[i][0] || '').trim();
+          if (rowStatus !== 'Removed') { targetRow = i + 4; break; }
+        }
       }
+      if (targetRow < 0 && firstMatchRow >= 0) targetRow = firstMatchRow; // every match was Removed
     }
 
     if (targetRow < 0) {
@@ -1029,6 +2207,8 @@ function updateRowById(tabKey, idColumnHeader, idValue, updates, upsert) {
     return JSON.stringify({ status: 'ok', row: targetRow, sheet: sheetName });
   } catch (err) {
     return JSON.stringify({ status: 'error', message: err.toString() });
+  } finally {
+    lock.releaseLock();
   }
 }
 
@@ -1150,6 +2330,21 @@ function serverSetUser(payload) {
    clears and recreates them rather than stacking duplicates.
    ------------------------------------------------------------- */
 
+/* Point (Issam, voice, 2026-12-22) — "Major shows as High, Minor shows
+   as Medium" everywhere a person actually reads a risk level: this is
+   the server-side twin of capa-wizard.js's own displaySeverityLabel_()
+   (option 1, confirmed: display-only). The sheet's stored 'Severity'
+   column, and every internal comparison against the literal 'Major'/
+   'Minor' strings elsewhere in this file (deadline math, filtering,
+   sorting), are left exactly as they are — this is called ONLY at the
+   point a severity is written into text a person reads (an email body,
+   subject or table cell). */
+function severityDisplayLabel_(key) {
+  if (key === 'Major') return 'High';
+  if (key === 'Minor') return 'Medium';
+  return key;
+}
+
 function getOverdueCapaRows_() {
   var sheetName = TABS['capa'];
   var sheet = findSheet(sheetName);
@@ -1162,6 +2357,7 @@ function getOverdueCapaRows_() {
   var data = sheet.getRange(4, 1, lastRow - 3, headers.length).getValues();
 
   var idIdx     = headers.indexOf('CAPA ID');
+  var typeIdx   = headers.indexOf('Type');
   var statusIdx = headers.indexOf('Status');
   var dueIdx    = headers.indexOf('Due Date');
   var descIdx   = headers.indexOf('Description');
@@ -1172,6 +2368,16 @@ function getOverdueCapaRows_() {
   var overdue = [];
 
   data.forEach(function(row) {
+    // Rev.122 (Issam, voice, 2026-12-17) — BUG FIX: this tab holds both
+    // lanes (CAPA + plain Action), but this scan never excluded Action
+    // rows, so an overdue Action was already being swept up here and
+    // emailed as "CAPA ACT-2026-0XX is N days overdue" — wrong label.
+    // Actions now get their OWN dedicated daily reminder
+    // (scanAndNotifyOverdueActionOwners(), below) with correct wording
+    // and the 14-day Safety-Manager CC Issam asked for, so they're
+    // excluded here to avoid a second, mislabeled email for the same
+    // record.
+    if (typeIdx >= 0 && String(row[typeIdx]).trim() === 'Action') return;
     var status = String(row[statusIdx] || '').trim().toLowerCase();
     if (status === 'closed') return; /* reminders continue even once Completed — only stop at Closed, per the requirement */
     var dueCell = row[dueIdx];
@@ -1219,7 +2425,13 @@ function notifyNewCapaOwner(p) {
   var capaId = p.capaId, ownerEmail = p.ownerEmail, ownerName = p.ownerName || '';
   if (!ownerEmail) return { status: 'error', message: 'No owner email provided.' };
 
-  var capaLink = 'https://sagcodrv-ux.github.io/sagco-im/capa-register.html?capa=' + encodeURIComponent(capaId);
+  // Rev.122 (Issam, voice, 2026-12-17) — BUG FIX found while building
+  // the new daily/weekly summary emails: capa-register.html was
+  // renamed to action-register.html a while ago (its own deep-link
+  // reader only checks ?capa=, confirmed in capa-wizard.js), so this
+  // link has been 404ing since the rename — nobody noticed because the
+  // owner email's wording still reads fine even with a dead link.
+  var capaLink = 'https://sagcodrv-ux.github.io/sagco-im/action-register.html?capa=' + encodeURIComponent(capaId);
   var evidenceUrls = p.evidenceUrls || [];
 
   var message = 'You have been assigned as the owner of a new CAPA: ' + capaId
@@ -1257,15 +2469,186 @@ function notifyNewCapaOwner(p) {
     + '<p style="font-size:11px;color:#7a869a;margin-top:24px">— SAGCO IMS Portal</p>'
     + '</div>';
 
+  // Point (Issam, voice, 2026-12-20) — "the first email... CC even to
+  // the safety manager": every Safety Manager found on the live Users
+  // roster (same lookup as the existing overdue CC, getPatrolManagerEmails_)
+  // is now CC'd on this first assignment email too.
+  var ccEmails1 = getPatrolManagerEmails_(readSheet('users')).map(function (p) { return p.email; });
+
   try {
-    MailApp.sendEmail({
+    var mailOpts1 = {
       to: ownerEmail,
       subject: 'New CAPA Assigned to You: ' + capaId,
       body: plainBody,
       htmlBody: htmlBody,
-    });
+    };
+    if (ccEmails1.length) mailOpts1.cc = ccEmails1.join(',');
+    MailApp.sendEmail(mailOpts1);
   } catch (err) {
     Logger.log('Failed to email new-CAPA notification to ' + ownerEmail + ' for ' + capaId + ': ' + err);
+    return { status: 'error', message: 'Notification written but email failed: ' + err };
+  }
+
+  return { status: 'ok' };
+}
+
+/* Rev.210 (Issam, voice, 2026-12-25), already established in
+   injury-mobile.html's hseManagerEmail_() — matching on Job Title/Role
+   TEXT ("HSE Manager", "Safety Manager", "IMS Manager", etc.) turned
+   out unreliable because real titles vary, so Issam settled on one
+   fixed tag, "HSEEM", typed literally into that person's Job Title (or
+   Role) field — whoever carries that exact word, however the rest of
+   their title reads, is the one found. Checked as a whole word
+   (case-insensitive) so it doesn't accidentally match inside another
+   word. This is the server-side twin of that same lookup, for the
+   emails Apps Script itself sends (injury-mobile.html's version runs
+   client-side against an already-loaded user list). */
+function getHseemEmail_(usersData) {
+  var headers = usersData.headers;
+  var titleIdx = headers.indexOf('Job Title'), roleIdx = headers.indexOf('Role'),
+      nameIdx = headers.indexOf('Full Name'); if (nameIdx < 0) nameIdx = headers.indexOf('Name');
+  var statusIdx = headers.indexOf('Account Status'), emailIdx = headers.indexOf('Email');
+  var tag = /\bHSEEM\b/i;
+  for (var i = 0; i < usersData.rows.length; i++) {
+    var r = usersData.rows[i];
+    if (statusIdx >= 0) {
+      var st = String(r[statusIdx] || 'active').trim().toLowerCase();
+      if (st && st !== 'active') continue;
+    }
+    var title = titleIdx >= 0 ? String(r[titleIdx] || '') : '';
+    var role = roleIdx >= 0 ? String(r[roleIdx] || '') : '';
+    if (tag.test(title) || tag.test(role)) {
+      var email = emailIdx >= 0 ? String(r[emailIdx] || '').trim() : '';
+      if (email) return { name: nameIdx >= 0 ? String(r[nameIdx] || '').trim() : '', email: email };
+    }
+  }
+  return null;
+}
+
+/* Rev.233 (Issam, voice, 2026-12-29) — reverted Rev.231/232's plan-
+   stage version of this ("approve this is not in this time... this is
+   after executing the CAPA... the closure approval only"). Fires once,
+   when a Critical/Major CAPA's F-04 effectiveness verification passes
+   (result='Yes') and the CAPA is waiting for someone to confirm its
+   actual closure — see capa-wizard.js's submitVerification()/
+   notifyClosureReadyForApproval_() for the one-time gate (keyed off
+   'Closure Approval Requested'). To: the specific manager the OWNER
+   picked for this CAPA at Step 4 (closureApproverFieldHTML(), passed
+   in as approverEmail/approverName) — not a fixed Safety Manager/HSEEM
+   role, since "if there is anything related to CAPA, related to
+   something else, let's say environmental... it should be from
+   another person." CC: every Safety Controller
+   (getSafetyControllerEmails_()), for awareness regardless of topic.
+   getHseemEmail_() (added Rev.232, kept defined above) is no longer
+   called from this flow, but left in place in case another feature
+   wants that same HSEEM lookup later. */
+function notifyCapaReadyForApproval(p) {
+  var capaId = p.capaId, description = p.description || '', ownerName = p.ownerName || '', dueDate = p.dueDate || '';
+  var approverEmail = p.approverEmail, approverName = p.approverName || '';
+  if (!approverEmail) return { status: 'error', message: 'No Closure Approver email was supplied — nobody notified.' };
+  var usersData = readSheet('users');
+  var toList = [approverEmail];
+  var ccList = getSafetyControllerEmails_(usersData).map(function (c) { return c.email; }).filter(function (e) { return toList.indexOf(e) === -1; });
+
+  var capaLink = 'https://sagcodrv-ux.github.io/sagco-im/action-register.html?capa=' + encodeURIComponent(capaId);
+  var message = 'CAPA ' + capaId + ' (' + (p.severity || 'severity not set') + ') has been verified effective by its owner, ' + ownerName + ', and is waiting for your confirmation to close it.'
+    + (dueDate ? ' Closure target: ' + dueDate + '.' : '')
+    + ' "' + description + '"';
+
+  toList.forEach(function (email) { writeNotification_(email, capaId, message); });
+
+  var greeting = 'Hi' + (approverName ? ' ' + approverName : '') + ',';
+  var plainBody = greeting + '\n\n' + message + '\n\nOpen it directly here: ' + capaLink + '\n\n— SAGCO IMS Portal';
+  var htmlBody = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1B2A4A;max-width:520px">'
+    + '<p>' + greeting + '</p>'
+    + '<p style="background:#f9fafb;border-left:3px solid #C9A84C;padding:10px 14px;margin:16px 0">' + message + '</p>'
+    + '<p><a href="' + capaLink + '" style="display:inline-block;background:#1B2A4A;color:#fff;text-decoration:none;font-weight:700;padding:10px 20px;border-radius:6px;font-size:13px">📂 Review &amp; Confirm Closure in Portal</a></p>'
+    + '<p style="font-size:11px;color:#7a869a;margin-top:24px">— SAGCO IMS Portal</p>'
+    + '</div>';
+
+  try {
+    var mailOpts = {
+      to: toList.join(','),
+      subject: 'CAPA Ready for Closure Approval: ' + capaId,
+      body: plainBody,
+      htmlBody: htmlBody,
+    };
+    if (ccList.length) mailOpts.cc = ccList.join(',');
+    MailApp.sendEmail(mailOpts);
+  } catch (err) {
+    Logger.log('Failed to email closure-ready-for-approval notification for ' + capaId + ': ' + err);
+    return { status: 'error', message: 'Notification written but email failed: ' + err };
+  }
+
+  return { status: 'ok' };
+}
+
+// Rev.122 (Issam, voice, 2026-12-17) — "once you specify the owner and
+// confirm the action... should be sent to the concerned person": the
+// plain-Action equivalent of notifyNewCapaOwner() above. A full CAPA
+// has always emailed its owner on first save; a lightweight Action
+// never did until now. Called from capa-wizard.js's
+// notifyNewActionOwner_(), once, the moment a genuine (non-auto-
+// switched-to-CAPA) Action is first saved.
+// Rev.2026-12-22 (Issam, voice) — "apply the same concept, the same
+// structure done for CAPA" to this email too: the risk level folded
+// into the message line, and an evidence-attached block with
+// clickable icons, same as notifyNewCapaOwner() just above. The
+// Open-in-Portal button and footer were already the same.
+function notifyNewActionOwner(p) {
+  var actionId = p.actionId, ownerEmail = p.ownerEmail, ownerName = p.ownerName || '';
+  if (!ownerEmail) return { status: 'error', message: 'No owner email provided.' };
+
+  var actionLink = 'https://sagcodrv-ux.github.io/sagco-im/action-register.html?capa=' + encodeURIComponent(actionId);
+  var evidenceUrls = p.evidenceUrls || [];
+
+  var message = 'You have been assigned as the owner of a new Action: ' + actionId
+    + (p.sourceRef ? ' (raised from ' + p.sourceRef + ')' : '')
+    + ' (' + (p.severity || 'severity not set') + ')'
+    + (p.dueDate ? ' — due ' + p.dueDate : '')
+    + '. "' + (p.description || '') + '"';
+
+  writeNotification_(ownerEmail, actionId, message);
+
+  var evidenceLinesPlain = evidenceUrls.length
+    ? '\n\nEvidence attached:\n' + evidenceUrls.map(function (u, i) { return (i + 1) + '. ' + u; }).join('\n')
+    : '';
+  var plainBody = 'Hi ' + ownerName + ',\n\nA new Action has been raised in the SAGCO IMS Portal, and you have been assigned as its owner.\n\n'
+    + message + evidenceLinesPlain + '\n\nOpen it directly here: ' + actionLink + '\n\n— SAGCO IMS Portal';
+
+  var evidenceHtml = evidenceUrls.length
+    ? '<p style="margin:16px 0 6px;font-size:13px;color:#1B2A4A"><strong>Evidence attached:</strong></p><p style="margin:0 0 16px">'
+      + evidenceUrls.map(function (u, i) {
+          return '<a href="' + u + '" title="Evidence ' + (i + 1) + '" style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;background:#EBF3FB;color:#1565C0;border:1px solid #B5D4F4;border-radius:5px;text-decoration:none;font-size:16px;margin:0 6px 6px 0">📎</a>';
+        }).join('')
+      + '</p>'
+    : '';
+
+  var htmlBody = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1B2A4A;max-width:520px">'
+    + '<p>Hi ' + ownerName + ',</p>'
+    + '<p>A new Action has been raised in the SAGCO IMS Portal, and you have been assigned as its owner.</p>'
+    + '<p style="background:#f9fafb;border-left:3px solid #C9A84C;padding:10px 14px;margin:16px 0">' + message + '</p>'
+    + evidenceHtml
+    + '<p><a href="' + actionLink + '" style="display:inline-block;background:#1B2A4A;color:#fff;text-decoration:none;font-weight:700;padding:10px 20px;border-radius:6px;font-size:13px">📂 Open Action in Portal</a></p>'
+    + '<p style="font-size:11px;color:#7a869a;margin-top:24px">— SAGCO IMS Portal</p>'
+    + '</div>';
+
+  // Point (Issam, voice, 2026-12-20) — same Safety Manager CC as
+  // notifyNewCapaOwner() above, for the Action lane's own first email.
+  var ccEmails2 = getPatrolManagerEmails_(readSheet('users')).map(function (p) { return p.email; });
+
+  try {
+    var mailOpts2 = {
+      to: ownerEmail,
+      subject: 'New Action Assigned to You: ' + actionId,
+      body: plainBody,
+      htmlBody: htmlBody,
+      name: IMS_FROM_NAME,
+    };
+    if (ccEmails2.length) mailOpts2.cc = ccEmails2.join(',');
+    MailApp.sendEmail(mailOpts2);
+  } catch (err) {
+    Logger.log('Failed to email new-Action notification to ' + ownerEmail + ' for ' + actionId + ': ' + err);
     return { status: 'error', message: 'Notification written but email failed: ' + err };
   }
 
@@ -1291,24 +2674,33 @@ function writeNotification_(recipientEmail, capaId, message) {
 function scanAndNotifyOwners() {
   var result = getOverdueCapaRows_();
   var today = new Date().toISOString().split('T')[0];
+  // Point (Issam, voice, 2026-12-20) — "after overdue date email...CC
+  // even to the safety manager": looked up once, lazily, only if there
+  // turns out to be at least one overdue CAPA to email about.
+  var safetyManagerCcCapa = null;
 
   result.rows.forEach(function(item) {
     if (alreadyNotifiedToday_(item.id, today)) return;
 
-    var message = 'CAPA ' + item.id + ' (' + (item.severity || 'severity not set') + ') is ' + item.daysOverdue
+    var message = 'CAPA ' + item.id + ' (' + (severityDisplayLabel_(item.severity) || 'severity not set') + ') is ' + item.daysOverdue
       + ' day' + (item.daysOverdue === 1 ? '' : 's') + ' overdue. Due date was ' + item.due.toISOString().split('T')[0]
       + '. "' + (item.description || '') + '"';
 
     writeNotification_(item.ownerEmail, item.id, message);
 
     if (item.ownerEmail) {
+      if (safetyManagerCcCapa === null) {
+        safetyManagerCcCapa = getPatrolManagerEmails_(readSheet('users')).map(function (p) { return p.email; });
+      }
       try {
-        MailApp.sendEmail({
+        var mailOptsOverdueCapa = {
           to: item.ownerEmail,
           subject: 'OVERDUE — CAPA ' + item.id + ' (' + item.daysOverdue + ' day' + (item.daysOverdue === 1 ? '' : 's') + ' overdue)',
           body: 'This is an automatic reminder from the SAGCO IMS Portal.\n\n' + message
             + '\n\nThis reminder will repeat daily until the CAPA is marked Closed.\n\n— SAGCO IMS Portal',
-        });
+        };
+        if (safetyManagerCcCapa.length) mailOptsOverdueCapa.cc = safetyManagerCcCapa.join(',');
+        MailApp.sendEmail(mailOptsOverdueCapa);
       } catch (err) {
         Logger.log('Failed to email ' + item.ownerEmail + ' for ' + item.id + ': ' + err);
       }
@@ -1321,6 +2713,159 @@ function scanAndNotifyOwners() {
   scanAndNotifyCreatorsPendingVerification(); /* once the owner marks Completed, the CREATOR gets chased daily to follow up until Closed or reverted */
 
   return { status: 'ok', overdueCount: result.rows.length };
+}
+
+// Rev.122 (Issam, voice, 2026-12-17) — "if there is any action that
+// overpass... without any action, without closure, that specific
+// action should come to that owner as a reminder every day": the
+// plain-Action equivalent of scanAndNotifyOwners() above (which, as of
+// this same revision, now excludes Action rows — see
+// getOverdueCapaRows_()'s own Rev.122 note).
+// Rev.2026-12-22 (Issam, voice) — "I think that is better to just only
+// one summary overdue actions for each owner without having a specific
+// overdue email for each action... otherwise it will be a lot of
+// emails for nothing" + "even for that owner email, we can state what
+// is overdue and what is... pending action which is not overdue":
+// rebuilt from one email PER OVERDUE ACTION into one DIGEST per owner,
+// listing every open (non-Closed) Action that owner holds — an
+// Overdue section (most overdue first), then an Open/Pending section
+// for Actions not yet due (soonest due first). Closed Actions never
+// appear, same as before. Counted from the Action's own Due Date
+// (Issam's earlier explicit choice over "2 weeks from raised"). The
+// Safety Manager stays CC'd on every owner's digest (Issam, voice,
+// 2026-12-20), and the one-time 14-day "stuck" heads-up to the Safety
+// Manager is unchanged in spirit, just now driven off the same single
+// pass over the sheet.
+function scanAndNotifyOverdueActionOwners() {
+  var sheet = findSheet(TABS['capa']);
+  if (!sheet) return { status: 'error', message: 'capa tab not found' };
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 4) return { status: 'ok', ownersNotified: 0 };
+
+  var headers = sheet.getRange(3, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var data = sheet.getRange(4, 1, lastRow - 3, headers.length).getValues();
+
+  var idIdx = headers.indexOf('CAPA ID'), typeIdx = headers.indexOf('Type'),
+      statusIdx = headers.indexOf('Status'), dueIdx = headers.indexOf('Due Date'),
+      descIdx = headers.indexOf('Description'), ownerIdx = headers.indexOf('Owner'),
+      emailIdx = headers.indexOf('Owner Email'), sevIdx = headers.indexOf('Severity');
+
+  var today = new Date().toISOString().split('T')[0];
+  var now = new Date();
+  var tz = Session.getScriptTimeZone() || 'Asia/Riyadh';
+  var byOwner = {}; // ownerEmail (lowercased) -> { owner, email, items: [] }
+  var fourteenDayHits = []; // Actions crossing exactly 14 days overdue today — feeds the one-time Safety-Manager heads-up below
+
+  data.forEach(function(row) {
+    if (typeIdx < 0 || String(row[typeIdx]).trim() !== 'Action') return;
+    var status = String(row[statusIdx] || '').trim().toLowerCase();
+    if (status === 'closed') return; // Closed Actions never appear — Issam's explicit confirmation
+
+    var ownerEmail = emailIdx >= 0 ? String(row[emailIdx] || '').trim() : '';
+    if (!ownerEmail) {
+      Logger.log('Action ' + (idIdx >= 0 ? row[idIdx] : '?') + ' is open but has no Owner Email on file — skipped from the owner digest.');
+      return;
+    }
+
+    var due = null, daysOverdue = null;
+    if (dueIdx >= 0 && row[dueIdx]) {
+      var d = new Date(row[dueIdx]);
+      if (!isNaN(d.getTime())) { due = d; daysOverdue = Math.floor((now - d) / 86400000); }
+    }
+
+    var entry = {
+      id: idIdx >= 0 ? row[idIdx] : '', description: descIdx >= 0 ? row[descIdx] : '',
+      owner: ownerIdx >= 0 ? row[ownerIdx] : '', due: due, daysOverdue: daysOverdue,
+      severity: sevIdx >= 0 ? String(row[sevIdx] || '').trim() : '',
+    };
+
+    var key = ownerEmail.toLowerCase();
+    if (!byOwner[key]) byOwner[key] = { owner: entry.owner, email: ownerEmail, items: [] };
+    byOwner[key].items.push(entry);
+
+    if (daysOverdue === 14) fourteenDayHits.push(entry);
+  });
+
+  var safetyManagerCc = null; // looked up lazily, only once there's at least one owner digest to send
+  var ownersNotified = 0;
+
+  function fmtDue(it) {
+    if (!it.due) return 'no due date set';
+    var dueStr = Utilities.formatDate(it.due, tz, 'yyyy-MM-dd');
+    if (it.daysOverdue === null) return 'due ' + dueStr;
+    if (it.daysOverdue >= 0) return 'due ' + dueStr + ' — ' + it.daysOverdue + ' day' + (it.daysOverdue === 1 ? '' : 's') + ' overdue';
+    return 'due ' + dueStr + ' — ' + Math.abs(it.daysOverdue) + ' day' + (Math.abs(it.daysOverdue) === 1 ? '' : 's') + ' left';
+  }
+  function lineFor(it) {
+    return '• ' + it.id + ' [' + (severityDisplayLabel_(it.severity) || '—') + '] — "' + (it.description || '') + '" — ' + fmtDue(it);
+  }
+
+  Object.keys(byOwner).forEach(function(key) {
+    var bucket = byOwner[key];
+    var ownerEmail = bucket.email;
+    var dedupeKey = 'owner-digest-' + key;
+    if (alreadyNotifiedToday_(dedupeKey, today)) return;
+
+    var overdueItems = bucket.items.filter(function(it){ return it.daysOverdue !== null && it.daysOverdue >= 0; })
+      .sort(function(a, b){ return b.daysOverdue - a.daysOverdue; }); // most overdue first
+    var pendingItems = bucket.items.filter(function(it){ return it.daysOverdue === null || it.daysOverdue < 0; })
+      .sort(function(a, b){
+        var da = (a.daysOverdue === null) ? -Infinity : a.daysOverdue;
+        var db = (b.daysOverdue === null) ? -Infinity : b.daysOverdue;
+        return db - da; // soonest due first; no-due-date items trail
+      });
+
+    if (safetyManagerCc === null) safetyManagerCc = getPatrolManagerEmails_(readSheet('users')).map(function(p){ return p.email; });
+
+    var message = 'OVERDUE (' + overdueItems.length + '):\n' + (overdueItems.length ? overdueItems.map(lineFor).join('\n') : 'None.')
+      + '\n\nOPEN — not yet due (' + pendingItems.length + '):\n' + (pendingItems.length ? pendingItems.map(lineFor).join('\n') : 'None.');
+
+    writeNotification_(ownerEmail, dedupeKey, 'Daily Open Actions digest: ' + overdueItems.length + ' overdue, ' + pendingItems.length + ' pending.');
+
+    try {
+      var mailOptsOwnerDigest = {
+        to: ownerEmail,
+        subject: 'Your Open Actions — ' + overdueItems.length + ' overdue, ' + pendingItems.length + ' pending',
+        body: 'Hi ' + (bucket.owner || '') + ',\n\nThis is your automatic daily Open Actions digest from the SAGCO IMS Portal — every Action assigned to you that is not yet Closed.\n\n'
+          + message + '\n\nThis reminder repeats daily until each Action is marked Closed.\n\n— SAGCO IMS Portal',
+        name: IMS_FROM_NAME,
+      };
+      if (safetyManagerCc.length) mailOptsOwnerDigest.cc = safetyManagerCc.join(',');
+      MailApp.sendEmail(mailOptsOwnerDigest);
+      ownersNotified++;
+    } catch (err) {
+      Logger.log('Failed to email Action digest to ' + ownerEmail + ': ' + err);
+    }
+  });
+
+  // One-time Safety-Manager heads-up, exactly at the 14-day mark per
+  // Action (unchanged in spirit from before — alreadyNotifiedToday_
+  // below stops a repeat the same day, and daysOverdue only equals 14
+  // on one calendar day per Action, so no separate dedup is needed).
+  if (fourteenDayHits.length) {
+    if (safetyManagerCc === null) safetyManagerCc = getPatrolManagerEmails_(readSheet('users')).map(function(p){ return p.email; });
+    fourteenDayHits.forEach(function(entry) {
+      var dedupeKey14 = entry.id + '-14day';
+      if (alreadyNotifiedToday_(dedupeKey14, today)) return;
+      writeNotification_('', dedupeKey14, 'Action ' + entry.id + ' reached 14 days overdue.');
+      safetyManagerCc.forEach(function(email) {
+        try {
+          MailApp.sendEmail({
+            to: email,
+            subject: 'Action stuck 14+ days overdue — ' + entry.id,
+            body: 'Action ' + entry.id + ' has reached 14 days overdue with no closure.\n\n' + lineFor(entry)
+              + '\n\nOwner: ' + (entry.owner || '(no owner recorded)')
+              + '\n\nThis is a one-time heads-up — the owner continues to receive a daily digest until it is Closed.\n\n— SAGCO IMS Portal',
+            name: IMS_FROM_NAME,
+          });
+        } catch (err) {
+          Logger.log('Failed to CC Safety Manager ' + email + ' for ' + entry.id + ': ' + err);
+        }
+      });
+    });
+  }
+
+  return { status: 'ok', ownersNotified: ownersNotified };
 }
 
 /* ── Creator reminder: pending verification ────────────────────
@@ -1457,7 +3002,7 @@ function scanAndNotifyMissingContainment() {
     var dedupeKey = item.id + '-containment'; /* distinct from the general overdue dedupe key, so both can fire the same day without colliding */
     if (alreadyNotifiedToday_(dedupeKey, today)) return;
 
-    var message = 'CAPA ' + item.id + ' (' + item.severity + ') has NO containment action logged, and its containment deadline passed '
+    var message = 'CAPA ' + item.id + ' (' + severityDisplayLabel_(item.severity) + ') has NO containment action logged, and its containment deadline passed '
       + item.daysLate + ' day' + (item.daysLate === 1 ? '' : 's') + ' ago. "' + (item.description || '') + '"';
 
     writeNotification_(item.ownerEmail, dedupeKey, message);
@@ -1508,26 +3053,401 @@ function sendWeeklyOverdueReport() {
   return { status: 'ok', overdueCount: result.rows.length, sentTo: IMS_MANAGER_EMAILS };
 }
 
+// Rev.122 (Issam, voice, 2026-12-17) — "for the daily action [summary],
+// that one it should be only for super admin, for safety... safety
+// controller, or even safety manager": reuses the EXACT recipient
+// lookup already deployed for the Rev.121 Critical-Action alert chain
+// (getSafetyControllerEmails_ already folds in admin/superadmin;
+// getPatrolManagerEmails_ is "the Safety Manager" pattern this whole
+// codebase already uses) rather than inventing new Job-Title strings.
+function getDailyActionsSummaryEmails_(usersData) {
+  var out = [], seen = {};
+  getSafetyControllerEmails_(usersData).concat(getPatrolManagerEmails_(usersData)).forEach(function(p) {
+    if (!p.email || seen[p.email.toLowerCase()]) return;
+    seen[p.email.toLowerCase()] = true;
+    out.push(p);
+  });
+  return out;
+}
+
+// Rev.122 — "for the weekly [CAPA summary], it should be sent to all
+// managers levels, all modifiers... Admins... and Safety": broader
+// than the daily list above — every Job Title containing "manager"
+// (any department, not just Safety/HSE/SHEE — getPatrolManagerEmails_
+// is scoped too narrowly for this one), every Role = Editor ("modifiers
+// is editor", confirmed), every Role = Admin/Superadmin, plus the same
+// Safety-side union the daily summary uses (covers a Safety Controller
+// who may hold neither an Editor role nor a "Manager" title).
+function getWeeklyCapaDigestEmails_(usersData) {
+  var headers = usersData.headers;
+  var nameIdx = headers.indexOf('Full Name'); if (nameIdx < 0) nameIdx = headers.indexOf('Name');
+  var roleIdx = headers.indexOf('Role'), titleIdx = headers.indexOf('Job Title'),
+      statusIdx = headers.indexOf('Account Status'), emailIdx = headers.indexOf('Email');
+  var out = [], seen = {};
+  function add(name, email) {
+    if (!email || seen[email.toLowerCase()]) return;
+    seen[email.toLowerCase()] = true;
+    out.push({ name: name, email: email });
+  }
+  usersData.rows.forEach(function(r) {
+    if (statusIdx >= 0) {
+      var st = String(r[statusIdx] || 'active').trim().toLowerCase();
+      if (st && st !== 'active') return;
+    }
+    var role = roleIdx >= 0 ? String(r[roleIdx] || '').trim() : '';
+    var title = titleIdx >= 0 ? String(r[titleIdx] || '').trim() : '';
+    if (!(/editor/i.test(role) || /admin|superadmin/i.test(role) || /manager/i.test(title))) return;
+    var name = nameIdx >= 0 ? String(r[nameIdx] || '').trim() : '';
+    var email = emailIdx >= 0 ? String(r[emailIdx] || '').trim() : '';
+    add(name, email);
+  });
+  getDailyActionsSummaryEmails_(usersData).forEach(function(p) { add(p.name, p.email); });
+  return out;
+}
+
+// Rev.122 (Issam, voice, 2026-12-17) — "the open action summary...
+// should be sent daily": plain Actions never had any daily digest
+// (only scanAndNotifyOwners(), which is per-CAPA-owner, and only for
+// CAPAs). Lists every open (not Closed) Action — ACT-lane Type ===
+// 'Action' rows on the ' CAPA Register' tab — same overdue test as
+// getOverdueCapaRows_() but scoped to Type === 'Action' only (a CAPA,
+// including an auto-escalated one, stays on the existing CAPA-owner/
+// weekly-CAPA emails instead).
+// Rev.2026-12-22 (Issam, voice) — "make it a format of a slip report...
+// official report... a clear table, all details, and the possibility
+// to have the hyperlink to check the photos": the old plain New/
+// Overdue bullet-list body was confirmed hard to read on a phone, and
+// never showed due date, risk level or evidence per row at all.
+// Rebuilt as one HTML table — every open Action, Critical severity
+// first, then most-overdue-first (both confirmed explicitly) — with a
+// report-style header/footer, and two small icon-button links per row
+// (one to the first carried photo, one to the Action's own Portal
+// page) styled exactly like the evidence icons already used in
+// notifyNewCapaOwner()/notifyNewActionOwner() above, per Issam's two
+// explicit follow-ups: the photo link must show "as one picture...
+// showed on the email... discussed recently" (i.e. the same icon
+// style, not a bare text link), and "even for the link to action
+// register should be showed as a picture icon also."
+function sendDailyActionsSummary() {
+  var data = readSheet('capa');
+  if (data.error) { Logger.log('sendDailyActionsSummary: ' + data.error); return { status: 'error', message: data.error }; }
+
+  var h = data.headers;
+  var typeIdx = h.indexOf('Type'), idIdx = h.indexOf('CAPA ID'), statusIdx = h.indexOf('Status'),
+      dueIdx = h.indexOf('Due Date'), createdIdx = h.indexOf('Date Created'),
+      descIdx = h.indexOf('Description'), ownerIdx = h.indexOf('Owner'),
+      sevIdx = h.indexOf('Severity'), evidIdx = h.indexOf('Initial Evidence');
+
+  var now = new Date();
+  var tz = Session.getScriptTimeZone() || 'Asia/Riyadh';
+  var items = [];
+
+  data.rows.forEach(function(r) {
+    if (typeIdx < 0 || String(r[typeIdx]).trim() !== 'Action') return;
+    var status = String(statusIdx >= 0 ? r[statusIdx] : '').trim().toLowerCase();
+    if (status === 'closed') return;
+
+    var due = null, daysOverdue = null;
+    if (dueIdx >= 0 && r[dueIdx]) {
+      var d = new Date(r[dueIdx]);
+      if (!isNaN(d.getTime())) { due = d; daysOverdue = Math.floor((now - d) / 86400000); }
+    }
+    /* Only the FIRST carried photo is linked — Issam confirmed "one
+       link for the picture", not one per photo (that fuller, one-icon-
+       per-photo treatment is what the owner emails already do at
+       first-save time; this daily report links the single photo so
+       the row stays compact on a phone). */
+    var evidenceRaw = evidIdx >= 0 ? String(r[evidIdx] || '') : '';
+    var firstPhoto = evidenceRaw.split('\n').map(function(s){ return s.trim(); }).filter(Boolean)[0] || '';
+
+    items.push({
+      id: idIdx >= 0 ? r[idIdx] : '', description: descIdx >= 0 ? r[descIdx] : '',
+      owner: ownerIdx >= 0 ? r[ownerIdx] : '', due: due, daysOverdue: daysOverdue,
+      severity: sevIdx >= 0 ? String(r[sevIdx] || '').trim() : '', photo: firstPhoto,
+    });
+  });
+
+  var usersData = readSheet('users');
+  var recipients = getDailyActionsSummaryEmails_(usersData);
+  if (!recipients.length) { Logger.log('sendDailyActionsSummary: no recipients found — nothing sent.'); return { status: 'error', message: 'No recipients found.' }; }
+
+  /* Critical first, then most-overdue-first within a tier (Issam,
+     voice, 2026-12-22, confirmed against Claude's proposed column/
+     order plan). A record with no due date at all has nothing to
+     rank it against, so it sorts to the very end of its tier. */
+  var SEV_RANK = { 'Critical': 0, 'Major': 1, 'Minor': 2 };
+  function rank(it) { return SEV_RANK.hasOwnProperty(it.severity) ? SEV_RANK[it.severity] : 3; }
+  items.sort(function(a, b) {
+    var ra = rank(a), rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    var da = (a.daysOverdue === null) ? -Infinity : a.daysOverdue;
+    var db = (b.daysOverdue === null) ? -Infinity : b.daysOverdue;
+    return db - da;
+  });
+
+  var dateStr = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  var overdueCount = items.filter(function(it){ return it.daysOverdue !== null && it.daysOverdue >= 0; }).length;
+  var criticalCount = items.filter(function(it){ return it.severity === 'Critical'; }).length;
+
+  function sevColor(sev) {
+    if (sev === 'Critical') return '#F0685C';
+    if (sev === 'Major') return '#E8A33D';
+    if (sev === 'Minor') return '#4FCB9E';
+    return '#9aa5b8';
+  }
+  function dueText(it) {
+    if (!it.due) return '—';
+    var dueStr = Utilities.formatDate(it.due, tz, 'yyyy-MM-dd');
+    if (it.daysOverdue === null) return dueStr;
+    if (it.daysOverdue > 0) return dueStr + ' (' + it.daysOverdue + 'd overdue)';
+    if (it.daysOverdue === 0) return dueStr + ' (due today)';
+    return dueStr + ' (in ' + Math.abs(it.daysOverdue) + 'd)';
+  }
+  var actionLinkBase = 'https://sagcodrv-ux.github.io/sagco-im/action-register.html?capa=';
+
+  /* Point (Issam, voice, 2026-12-22) — "make it a standard report...
+     one professional report... showing the first two phrases, and
+     once you make the mouse nearby the description, you can see the
+     full remaining text": a long Description was the one column that
+     could blow the table wide on a phone, so it's shortened to its
+     first few words here with the full text moved onto a title=""
+     tooltip (shows on hover in every desktop mail client; a phone has
+     no hover, so it just reads the short version, which is the point).
+     esc_() guards that attribute — a stray quote in someone's typed
+     description would otherwise break the tag outright. */
+  function esc_(s) {
+    return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+  function firstPhrase_(s, maxLen) {
+    var text = String(s == null ? '' : s).trim();
+    if (text.length <= maxLen) return text;
+    var cut = text.slice(0, maxLen);
+    var lastSpace = cut.lastIndexOf(' ');
+    if (lastSpace > maxLen * 0.6) cut = cut.slice(0, lastSpace);
+    return cut + '…';
+  }
+
+  /* Same compact icon-button style as the evidence block in
+     notifyNewCapaOwner()/notifyNewActionOwner() above — kept
+     consistent on purpose, per Issam's own "as well as what is showed
+     on the email... discussed recently." Used for BOTH the photo link
+     and the open-in-Portal link (Issam's explicit follow-up: "even for
+     the link to action register should be showed as a picture icon
+     also"), so every link in this report reads the same way. */
+  function iconLink(url, glyph, title) {
+    if (!url) return '<span style="color:#c7ccd6;font-size:13px">—</span>';
+    return '<a href="' + url + '" title="' + title + '" style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#EBF3FB;color:#1565C0;border:1px solid #B5D4F4;border-radius:5px;text-decoration:none;font-size:14px">' + glyph + '</a>';
+  }
+
+  var rowsHtml = items.map(function(it, rowIdx) {
+    var openUrl = it.id ? (actionLinkBase + encodeURIComponent(it.id)) : '';
+    var fullDesc = esc_(it.description || '');
+    var shortDesc = esc_(firstPhrase_(it.description, 38));
+    var rowBg = (rowIdx % 2) ? ' background:#fafbfc;' : '';
+    return '<tr style="border-bottom:1px solid #eef0f4;' + rowBg + '">'
+      + '<td style="padding:7px 8px;font-size:12px;font-weight:700;color:#1B2A4A;white-space:nowrap">' + (it.id || '—') + '</td>'
+      + '<td style="padding:7px 8px;font-size:12px;color:#1B2A4A" title="' + fullDesc + '">' + shortDesc + '</td>'
+      + '<td style="padding:7px 8px;font-size:12px;color:#1B2A4A;white-space:nowrap">' + esc_(it.owner || '(no owner)') + '</td>'
+      + '<td style="padding:7px 8px;font-size:11px;color:#5a6679;white-space:nowrap">' + dueText(it) + '</td>'
+      + '<td style="padding:7px 8px;text-align:center"><span style="display:inline-block;padding:2px 8px;border-radius:10px;background:' + sevColor(it.severity) + ';color:#fff;font-size:10px;font-weight:700">' + (severityDisplayLabel_(it.severity) || '—') + '</span></td>'
+      + '<td style="padding:7px 8px;text-align:center">' + iconLink(it.photo, '📷', 'View evidence photo') + '</td>'
+      + '<td style="padding:7px 8px;text-align:center">' + iconLink(openUrl, '📂', 'Open in Portal') + '</td>'
+      + '</tr>';
+  }).join('');
+
+  /* Point (Issam, voice, 2026-12-22) — "no need to extend the width...
+     make it a standard report with the standard layout, a professional
+     report": narrowed from an earlier wider draft to 580px (a normal
+     printed-report measure, not a wide dashboard table), with a plain
+     letterhead — company line, report title, a thin gold rule (the
+     same accent color, #C9A84C, already used across the Portal's other
+     report/login screens) — rather than the bold navy banner block
+     used for the one-off owner-assignment emails above; this one reads
+     as a recurring report, not a single alert. */
+  var htmlBody = '<div style="font-family:Arial,sans-serif;max-width:580px;margin:0 auto;color:#1B2A4A">'
+    + '<div style="padding:4px 2px 14px;border-bottom:2px solid #C9A84C">'
+    + '<div style="font-size:11px;letter-spacing:.04em;color:#7a869a;text-transform:uppercase">Saudi Arabian Glass Co. — SAGCO IMS Portal</div>'
+    + '<div style="font-size:17px;font-weight:700;margin-top:4px">Daily Open Actions Report</div>'
+    + '<div style="font-size:12px;color:#5a6679;margin-top:2px">' + dateStr + ' &nbsp;·&nbsp; ' + items.length + ' open &nbsp;·&nbsp; ' + overdueCount + ' overdue &nbsp;·&nbsp; ' + criticalCount + ' Critical</div>'
+    + '</div>'
+    + '<div style="padding:14px 2px;overflow-x:auto">'
+    + '<table style="border-collapse:collapse;width:100%;font-family:Arial,sans-serif">'
+    + '<thead><tr style="border-bottom:1px solid #1B2A4A">'
+    + '<th style="padding:5px 8px;text-align:left;font-size:10px;letter-spacing:.03em;text-transform:uppercase;color:#5a6679">Action</th>'
+    + '<th style="padding:5px 8px;text-align:left;font-size:10px;letter-spacing:.03em;text-transform:uppercase;color:#5a6679">Subject</th>'
+    + '<th style="padding:5px 8px;text-align:left;font-size:10px;letter-spacing:.03em;text-transform:uppercase;color:#5a6679">Owner</th>'
+    + '<th style="padding:5px 8px;text-align:left;font-size:10px;letter-spacing:.03em;text-transform:uppercase;color:#5a6679">Due</th>'
+    + '<th style="padding:5px 8px;text-align:center;font-size:10px;letter-spacing:.03em;text-transform:uppercase;color:#5a6679">Risk</th>'
+    + '<th style="padding:5px 8px;text-align:center;font-size:10px;letter-spacing:.03em;text-transform:uppercase;color:#5a6679">Photo</th>'
+    + '<th style="padding:5px 8px;text-align:center;font-size:10px;letter-spacing:.03em;text-transform:uppercase;color:#5a6679">Open</th>'
+    + '</tr></thead><tbody>'
+    + (rowsHtml || '<tr><td colspan="7" style="padding:14px;text-align:center;color:#7a869a;font-size:12px">No open Actions.</td></tr>')
+    + '</tbody></table></div>'
+    + '<div style="border-top:1px solid #e5e9f0;padding:10px 2px 2px;font-size:11px;color:#7a869a">'
+    + 'Generated automatically every day for Safety follow-up. — SAGCO IMS Portal'
+    + '</div></div>';
+
+  /* Plain-text fallback, same reasoning as every other HTML email in
+     this file — some mail clients don't render HTML. */
+  var plainBody = 'SAGCO IMS Portal — Daily Open Actions Report\n' + dateStr
+    + '\n' + items.length + ' open, ' + overdueCount + ' overdue, ' + criticalCount + ' Critical\n\n'
+    + (items.length
+        ? items.map(function(it) {
+            var openUrl = it.id ? (actionLinkBase + encodeURIComponent(it.id)) : '';
+            return it.id + ' [' + (severityDisplayLabel_(it.severity) || '—') + '] — ' + (it.description || '') + ' — Owner: ' + (it.owner || '(no owner)') + ' — Due: ' + dueText(it)
+              + (it.photo ? '\n  Photo: ' + it.photo : '')
+              + (openUrl ? '\n  Open: ' + openUrl : '');
+          }).join('\n\n')
+        : 'No open Actions.')
+    + '\n\nGenerated automatically every day for Safety follow-up.\n— SAGCO IMS Portal';
+
+  var subject = 'Daily Open Actions Report — ' + items.length + ' open, ' + overdueCount + ' overdue' + (criticalCount ? ', ' + criticalCount + ' Critical' : '');
+  recipients.forEach(function(p) {
+    try {
+      MailApp.sendEmail({ to: p.email, subject: subject, body: plainBody, htmlBody: htmlBody, name: IMS_FROM_NAME });
+    } catch (err) {
+      Logger.log('Failed to email daily Actions report to ' + p.email + ': ' + err);
+    }
+  });
+
+  return { status: 'ok', openCount: items.length, overdueCount: overdueCount, criticalCount: criticalCount, sentTo: recipients.map(function(p){ return p.email; }) };
+}
+
+// Rev.122 (Issam, voice, 2026-12-17) — "the weekly [CAPA summary]...
+// showing exactly what is the list of the pending CAPA, and if there
+// is any CAPA solved within the last 7 days": a NEW function, not a
+// patch to sendWeeklyOverdueReport() above (which only covers overdue
+// CAPAs, emails a narrow hardcoded list, and has no "solved" section —
+// left defined-but-unused rather than deleted, same convention as the
+// old Crane Lifting fields). "Pending" here means every non-Closed
+// CAPA (Type !== 'Action', i.e. the full CAPA lane, auto-escalated
+// ones included), not just overdue ones — the weekly digest is meant
+// to show the whole open pipeline, not only what's late.
+function sendWeeklyCapaSummary() {
+  var data = readSheet('capa');
+  if (data.error) { Logger.log('sendWeeklyCapaSummary: ' + data.error); return { status: 'error', message: data.error }; }
+
+  var h = data.headers;
+  var typeIdx = h.indexOf('Type'), idIdx = h.indexOf('CAPA ID'), statusIdx = h.indexOf('Status'),
+      dueIdx = h.indexOf('Due Date'), sevIdx = h.indexOf('Severity'), descIdx = h.indexOf('Description'),
+      ownerIdx = h.indexOf('Owner');
+
+  var now = new Date();
+  var pending = [];
+  var byId = {}; // Rev.122 — so the "solved" pass below can look a CAPA's details back up by ID
+
+  data.rows.forEach(function(r) {
+    if (typeIdx >= 0 && String(r[typeIdx]).trim() === 'Action') return; // Rev.122 — plain Actions have their own daily summary
+    var status = String(statusIdx >= 0 ? r[statusIdx] : '').trim().toLowerCase();
+    var entry = {
+      id: idIdx >= 0 ? r[idIdx] : '', severity: sevIdx >= 0 ? r[sevIdx] : '',
+      owner: ownerIdx >= 0 ? r[ownerIdx] : '', description: descIdx >= 0 ? r[descIdx] : '',
+    };
+    if (entry.id) byId[String(entry.id)] = entry;
+
+    if (status !== 'closed') {
+      var dueStr = '';
+      if (dueIdx >= 0 && r[dueIdx]) {
+        var due = new Date(r[dueIdx]);
+        if (!isNaN(due.getTime())) dueStr = ' — due ' + Utilities.formatDate(due, Session.getScriptTimeZone() || 'Asia/Riyadh', 'yyyy-MM-dd');
+      }
+      pending.push({ id: entry.id, severity: entry.severity, owner: entry.owner, description: entry.description, dueStr: dueStr });
+    }
+  });
+
+  // Rev.122 — there is no "Date Closed" column on the CAPA Register
+  // itself (Status just flips to 'Closed'); the only timestamped record
+  // of a closure is a '→ Closed' row on the CAPA Progress Log tab
+  // (capa-wizard.js's closeWithNote()), so that log — not the main
+  // sheet — is what "solved in the last 7 days" has to be read from.
+  var solvedLast7Days = [];
+  var logData = readSheet('capa_log');
+  if (!logData.error) {
+    var lh = logData.headers;
+    var logIdIdx = lh.indexOf('CAPA ID'), logDateIdx = lh.indexOf('Date'), logChangeIdx = lh.indexOf('Status Change');
+    var seenId = {};
+    logData.rows.forEach(function(r) {
+      if (logChangeIdx < 0 || String(r[logChangeIdx] || '').indexOf('Closed') === -1) return;
+      var capaId = logIdIdx >= 0 ? String(r[logIdIdx] || '') : '';
+      if (!capaId || seenId[capaId]) return;
+      var logDate = logDateIdx >= 0 ? new Date(r[logDateIdx]) : null;
+      if (!logDate || isNaN(logDate.getTime()) || (now - logDate) / 86400000 > 7) return;
+      var entry = byId[capaId];
+      if (!entry) return; // not a CAPA-lane record (e.g. a plain Action's own closing note), or not found — skip
+      seenId[capaId] = true;
+      solvedLast7Days.push(entry);
+    });
+  } else {
+    Logger.log('sendWeeklyCapaSummary: capa_log tab not readable (' + logData.error + ') — "solved in last 7 days" section will be empty.');
+  }
+
+  var usersData = readSheet('users');
+  var recipients = getWeeklyCapaDigestEmails_(usersData);
+  if (!recipients.length) { Logger.log('sendWeeklyCapaSummary: no recipients found — nothing sent.'); return { status: 'error', message: 'No recipients found.' }; }
+
+  var pendingLines = pending.length
+    ? pending.map(function(it) {
+        return '• ' + it.id + ' — ' + (severityDisplayLabel_(it.severity) || '—') + it.dueStr + ' — Owner: ' + (it.owner || '(no owner recorded)') + ' — "' + (it.description || '') + '"';
+      }).join('\n')
+    : 'None.';
+  var solvedLines = solvedLast7Days.length
+    ? solvedLast7Days.map(function(it) {
+        return '• ' + it.id + ' — ' + (severityDisplayLabel_(it.severity) || '—') + ' — Owner: ' + (it.owner || '(no owner recorded)') + ' — "' + (it.description || '') + '"';
+      }).join('\n')
+    : 'None.';
+
+  var dateStr = Utilities.formatDate(now, Session.getScriptTimeZone() || 'Asia/Riyadh', 'yyyy-MM-dd');
+  var body = 'Weekly CAPA Summary — SAGCO IMS Portal\n' + dateStr
+    + '\n\nPending CAPAs (' + pending.length + '):\n' + pendingLines
+    + '\n\nCAPAs solved in the last 7 days (' + solvedLast7Days.length + '):\n' + solvedLines
+    + '\n\nThis is generated automatically every Sunday for review.';
+
+  var subject = 'Weekly CAPA Summary — ' + pending.length + ' pending, ' + solvedLast7Days.length + ' solved this week';
+  recipients.forEach(function(p) {
+    try {
+      MailApp.sendEmail({ to: p.email, subject: subject, body: body, name: IMS_FROM_NAME });
+    } catch (err) {
+      Logger.log('Failed to email weekly CAPA summary to ' + p.email + ': ' + err);
+    }
+  });
+
+  return { status: 'ok', pendingCount: pending.length, solvedCount: solvedLast7Days.length, sentTo: recipients.map(function(p){ return p.email; }) };
+}
+
 /* Run this ONCE from the Apps Script editor (function dropdown →
-   installTriggers → Run) to schedule the two functions above. Safe
-   to re-run — it clears any triggers on these two functions first,
+   installTriggers → Run) to schedule the functions above. Safe
+   to re-run — it clears any triggers on these functions first,
    so it never creates duplicates. */
 function installTriggers() {
   var triggers = ScriptApp.getProjectTriggers();
   triggers.forEach(function(t) {
     var fn = t.getHandlerFunction();
-    if (fn === 'scanAndNotifyOwners' || fn === 'sendWeeklyOverdueReport' || fn === 'scanAndNotifyOverduePatrol') ScriptApp.deleteTrigger(t);
+    if (fn === 'scanAndNotifyOwners' || fn === 'sendWeeklyOverdueReport' || fn === 'scanAndNotifyOverduePatrol'
+        || fn === 'sendDailyActionsSummary' || fn === 'sendWeeklyCapaSummary'
+        || fn === 'scanAndNotifyOverdueActionOwners') ScriptApp.deleteTrigger(t);
   });
 
   ScriptApp.newTrigger('scanAndNotifyOwners').timeBased().everyDays(1).atHour(8).create();
-  ScriptApp.newTrigger('sendWeeklyOverdueReport').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(8).create();
+  // Rev.122 (Issam, voice, 2026-12-17) — plain Actions never had their
+  // own per-owner overdue reminder (scanAndNotifyOwners above, as of
+  // this same revision, now excludes them) — this new one picks up
+  // exactly that gap, same daily cadence.
+  ScriptApp.newTrigger('scanAndNotifyOverdueActionOwners').timeBased().everyDays(1).atHour(8).create();
+  // Rev.122 — sendWeeklyOverdueReport's own trigger retired here
+  // (function itself left defined-but-unused, per this project's
+  // convention) — replaced by the new, broader sendWeeklyCapaSummary,
+  // and moved to Sunday as Issam confirmed ("you can keep even Sunday,
+  // no issues") — CP-101 had already recorded Sunday as the intent, but
+  // the trigger itself was still firing Monday until this change.
+  ScriptApp.newTrigger('sendDailyActionsSummary').timeBased().everyDays(1).atHour(8).create();
+  ScriptApp.newTrigger('sendWeeklyCapaSummary').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(8).create();
   // Rev.1 (Issam, voice, 2026-11-24) — Security Patrol overdue chain;
   // every 30 min so a 2-hour threshold is never missed by more than
   // half an hour. See scanAndNotifyOverduePatrol()'s own header comment
   // for the full stage/recipient design.
   ScriptApp.newTrigger('scanAndNotifyOverduePatrol').timeBased().everyMinutes(30).create();
 
-  Logger.log('Triggers installed: scanAndNotifyOwners daily at ~08:00, sendWeeklyOverdueReport every Monday at ~08:00, scanAndNotifyOverduePatrol every 30 min.');
+  Logger.log('Triggers installed: scanAndNotifyOwners daily at ~08:00, scanAndNotifyOverdueActionOwners daily at ~08:00, sendDailyActionsSummary daily at ~08:00, sendWeeklyCapaSummary every Sunday at ~08:00, scanAndNotifyOverduePatrol every 30 min.');
   return { status: 'ok' };
 }
 
@@ -1545,7 +3465,7 @@ function scanAlerts() {
     { tab: 'training',       dateField: 'Next Due',            warnDays: 30, label: 'Training',         page: 'training.html'              },
     { tab: 'ppe_register',   dateField: 'Next Inspection Due', warnDays: 30, label: 'PPE Inspection',   page: 'ppe-register.html'          },
     { tab: 'fe_service_log', dateField: 'Expire Date',         warnDays: 14, label: 'Fire Extinguisher',page: 'fire-extinguisher-log.html' },
-    { tab: 'capa',           dateField: 'Due Date',            warnDays:  7, label: 'CAPA',             page: 'capa-register.html'         },
+    { tab: 'capa',           dateField: 'Due Date',            warnDays:  7, label: 'CAPA',             page: 'action-register.html'       }, // Rev.122 — was capa-register.html, renamed a while ago; this reference was never updated
     { tab: 'ptw_register',   dateField: 'Expiry Date',         warnDays:  3, label: 'PTW',              page: 'ptw-register.html'          },
     { tab: 'oh_surveillance',dateField: 'Next Due',            warnDays: 30, label: 'OH Surveillance',  page: 'oh-surveillance.html'       },
     { tab: 'scaffold',       dateField: 'Next Inspection Date',warnDays:  7, label: 'Scaffold',         page: 'scaffold-inspection.html'   },
@@ -1747,7 +3667,7 @@ function testNewFunctions() {
   var searchResult = JSON.parse(searchRows('calibration', 'meter'));
   Logger.log('searchRows calibration "meter": ' + searchResult.rowCount + ' matches');
 
-  /* Test callClaude (requires ANTHROPIC_API_KEY in Script Properties) */
+  /* Test callClaude (requires GEMINI_API_KEY in Script Properties) */
   Logger.log('callClaude (Gemini): testing...');
   var testResult = JSON.parse(callClaude('You are a test assistant.', [{role:'user',content:'Say OK in one word'}], 50));
   if (testResult.content) Logger.log('Gemini OK: ' + testResult.content[0].text);
@@ -1857,7 +3777,7 @@ function buildPickerHtml(docId, username) {
 /* ══════════════════════════════════════════════════════════════
    FILE UPLOAD TO GOOGLE DRIVE
 ══════════════════════════════════════════════════════════════ */
-function uploadFileFromPicker(docId, fileName, mimeType, base64Data, uploadedBy) {
+function uploadFileFromPicker(docId, fileName, mimeType, base64Data, uploadedBy, caption, capturedAt) {
   try {
     var folder        = getImsFolder();
     var subFolderName = docId || 'general';
@@ -1875,13 +3795,34 @@ function uploadFileFromPicker(docId, fileName, mimeType, base64Data, uploadedBy)
     var webViewLink  = 'https://drive.google.com/file/d/' + fileId + '/view';
     var downloadLink = 'https://drive.google.com/uc?export=download&id=' + fileId;
 
+    // Rev.2026-12-23 (Issam, voice) — caption now lands in the
+    // 'Revision Note' column (previously always written '' here),
+    // and capturedAt — the user-editable, pre-filled date/time from
+    // the upload form — now overrides the server's own now-stamp when
+    // supplied, so the recorded date/time is the one the user actually
+    // set for this photo, not necessarily the instant it uploaded.
     recordAttachmentInSheet(docId, fileId, fileName, mimeType,
-                            webViewLink, downloadLink, uploadedBy || 'unknown', '', 'attachment');
+                            webViewLink, downloadLink, uploadedBy || 'unknown',
+                            caption || '', 'attachment', capturedAt || '');
 
     return { ok: true, fileId: fileId, fileName: fileName, docId: docId,
              webViewLink: webViewLink, downloadLink: downloadLink,
              previewLink: 'https://drive.google.com/file/d/' + fileId + '/preview',
-             source: 'drive', date: new Date().toISOString().split('T')[0] };
+             source: 'drive', date: capturedAt || new Date().toISOString().split('T')[0] };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+function getAttachmentBytes(fileId) {
+  if (!fileId) return { ok: false, error: 'Missing fileId' };
+  try {
+    var file = DriveApp.getFileById(fileId);
+    var blob = file.getBlob();
+    var mime = blob.getContentType() || 'application/octet-stream';
+    var b64  = Utilities.base64Encode(blob.getBytes());
+    return { ok: true, fileId: fileId, mimeType: mime, fileName: file.getName(),
+             dataUrl: 'data:' + mime + ';base64,' + b64 };
   } catch (err) {
     return { ok: false, error: err.message };
   }
@@ -1918,6 +3859,60 @@ function uploadFileToDrive(params) {
            previewLink: previewLink, folderId: subFolder.getId() };
 }
 
+/* -- uploadPtwAttachmentFile_ / getPtwAttachmentFile_ -----------
+   Rev.107 (Issam, voice, 2026-12-02) — the file-storage half of the
+   PTW PDF-attachment feature (method statement / risk assessment /
+   JSA, enclosed in the Permit Pack as a trailing annex). Modeled
+   directly on uploadFileToDrive() above: same getImsFolder(), same
+   base64-with-optional-data-URL-prefix handling, same sharing
+   setting. The metadata row itself (File Name, Uploaded By, etc.)
+   is written by the front end via the existing generic 'write'
+   action into the new ptw_attachments tab — these two functions only
+   ever touch Drive, never the sheet.
+   ------------------------------------------------------------- */
+function uploadPtwAttachmentFile_(body) {
+  try {
+    var folder = getImsFolder();
+    var subFolderName = 'PTW-' + (body.permitId || 'general');
+    var subFolder;
+    var subFolders = folder.getFoldersByName(subFolderName);
+    if (subFolders.hasNext()) { subFolder = subFolders.next(); }
+    else { subFolder = folder.createFolder(subFolderName); }
+
+    var base64 = String(body.dataBase64 || '');
+    var commaIdx = base64.indexOf(',');
+    if (commaIdx >= 0) base64 = base64.substring(commaIdx + 1);
+
+    var decoded = Utilities.base64Decode(base64);
+    var blob = Utilities.newBlob(decoded, body.mimeType || 'application/pdf', body.fileName || 'attachment.pdf');
+    var file = subFolder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+    return {
+      status: 'ok',
+      fileId: file.getId(),
+      viewUrl: 'https://drive.google.com/file/d/' + file.getId() + '/view'
+    };
+  } catch (err) {
+    return { status: 'error', message: err.toString() };
+  }
+}
+
+function getPtwAttachmentFile_(fileId) {
+  try {
+    var file = DriveApp.getFileById(fileId);
+    var blob = file.getBlob();
+    return {
+      status: 'ok',
+      dataBase64: Utilities.base64Encode(blob.getBytes()),
+      mimeType: blob.getContentType(),
+      fileName: file.getName()
+    };
+  } catch (err) {
+    return { status: 'error', message: err.toString() };
+  }
+}
+
 function deleteAttachmentFromSheet(fileId, docId) {
   try {
     var ss    = SpreadsheetApp.getActiveSpreadsheet();
@@ -1929,6 +3924,34 @@ function deleteAttachmentFromSheet(fileId, docId) {
         sheet.deleteRow(i + 1);
         updateAttachmentCount(docId);
         return { ok: true, fileId: fileId, rowDeleted: i + 1 };
+      }
+    }
+    return { ok: false, error: 'File not found: ' + fileId };
+  } catch(err) { return { ok: false, error: err.message }; }
+}
+
+// Rev.2026-12-23 (Issam, voice) — edits an existing attachment row's
+// own caption ('Revision Note') and/or date ('Upload Date') in place,
+// matched the same way deleteAttachmentFromSheet() finds its row (by
+// File ID in column B). docId isn't strictly needed to locate the row
+// (fileId alone is unique) but is still required and checked against
+// column A, same defensive match every other per-doc attachment call
+// on this sheet makes, so a fileId can't be edited against the wrong
+// drill/document by mistake. Either caption or capturedAt can be
+// passed alone — only the column actually supplied is overwritten,
+// so clearing a field intentionally takes an explicit empty string,
+// never happens from simply omitting the other.
+function updateAttachmentInSheet(fileId, docId, caption, capturedAt) {
+  try {
+    var ss    = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(' Attachments');
+    if (!sheet) return { ok: false, error: 'Attachments sheet not found' };
+    var data = sheet.getDataRange().getValues();
+    for (var i = 3; i < data.length; i++) {
+      if (String(data[i][1]) === fileId && String(data[i][0]) === String(docId)) {
+        if (caption !== undefined && caption !== null) sheet.getRange(i + 1, 10).setValue(caption);
+        if (capturedAt !== undefined && capturedAt !== null && capturedAt !== '') sheet.getRange(i + 1, 5).setValue(capturedAt);
+        return { ok: true, fileId: fileId };
       }
     }
     return { ok: false, error: 'File not found: ' + fileId };
@@ -2133,7 +4156,7 @@ function getAttachmentsForDoc(docId) {
 }
 
 function recordAttachmentInSheet(docId, fileId, fileName, mimeType,
-                                  webViewLink, downloadLink, uploadedBy, revNote, attachType) {
+                                  webViewLink, downloadLink, uploadedBy, revNote, attachType, capturedAt) {
   var ss    = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(' Attachments');
   if (!sheet) {
@@ -2143,9 +4166,14 @@ function recordAttachmentInSheet(docId, fileId, fileName, mimeType,
     sheet.getRange('A3:K3').setValues([['Doc ID','File ID','File Name','MIME Type','Upload Date',
       'Uploaded By','View Link','Download Link','Type','Revision Note','Size']]);
   }
+  // Rev.2026-12-23 (Issam, voice) — capturedAt (an editable date/time
+  // the UPLOAD FORM pre-fills to "now" but lets the user change) wins
+  // over the server's own timestamp when a caller supplies one; every
+  // existing caller that doesn't pass it keeps the old behavior
+  // exactly (today's date, server-stamped).
   sheet.getRange(sheet.getLastRow() + 1, 1, 1, 11).setValues([[
     docId, fileId, fileName, mimeType,
-    new Date().toISOString().split('T')[0],
+    capturedAt || new Date().toISOString().split('T')[0],
     uploadedBy, webViewLink, downloadLink, attachType, revNote, ''
   ]]);
   updateAttachmentCount(docId);
@@ -2204,10 +4232,43 @@ function readSheet(tabKey) {
         if (c === '' || c === null || c === undefined) return '';
         if (c instanceof Date) {
           if (isNaN(c.getTime())) return '';
-          var y = c.getFullYear();
-          var m = String(c.getMonth()+1).padStart(2,'0');
-          var d = String(c.getDate()).padStart(2,'0');
-          return y+'-'+m+'-'+d;
+          // Rev.112 (Issam, live phone test, 2026-12-02) — this used to
+          // read the year/month/day/hour/minute off the Date object with
+          // its plain .getFullYear()/.getHours()/etc accessors. Those
+          // follow this Apps Script PROJECT's own "Time Zone" setting,
+          // not the business's real timezone — and the two turned out to
+          // differ, by exactly the kind of several-hour skew that made
+          // the new Reinstatement-vs-Verification safety gate misfire on
+          // live data (a value typed as 17:23 on Dec 2 came back from
+          // the server as "2026-12-03 04:23"). Utilities.formatDate()
+          // with an explicit zone sidesteps the project's Time Zone
+          // setting entirely, so this is correct no matter what that
+          // setting is or is ever changed to.
+          var y = Number(Utilities.formatDate(c, TZ, 'yyyy'));
+          // Sheets stores a cell typed as a bare time (e.g. '08:00')
+          // internally as this Date's own epoch — year 1899 or 1900
+          // depending on timezone — with no real calendar date of its
+          // own. Those cells mean "time of day", so render HH:mm
+          // instead of the meaningless epoch date.
+          if (y < 1901) {
+            return Utilities.formatDate(c, TZ, 'HH:mm');
+          }
+          var dateStr = Utilities.formatDate(c, TZ, 'yyyy-MM-dd');
+          // This used to return the date part ONLY, unconditionally, for
+          // every full-calendar-date cell — silently dropping the time
+          // of day off every genuine datetime column (Verification Date
+          // / Time, Reinstatement Date / Time, Signed At, Approval Date,
+          // etc.). A cell whose time is exactly midnight is still
+          // treated as a pure date (matches every real "Date"-only
+          // column, which is always saved at midnight), so this changes
+          // nothing for those; only a cell that genuinely carries a
+          // time-of-day now keeps it, in the same 'yyyy-MM-dd HH:mm'
+          // format this file already writes those fields in.
+          var timeStr = Utilities.formatDate(c, TZ, 'HH:mm:ss');
+          if (timeStr !== '00:00:00') {
+            return dateStr+' '+Utilities.formatDate(c, TZ, 'HH:mm');
+          }
+          return dateStr;
         }
         return String(c);
       });
@@ -2255,15 +4316,14 @@ function readExternalSheet(tabKey) {
         if (c === '' || c === null || c === undefined) return '';
         if (c instanceof Date) {
           if (isNaN(c.getTime())) return '';
-          var y = c.getFullYear();
-          var m = String(c.getMonth()+1).padStart(2,'0');
-          var d = String(c.getDate()).padStart(2,'0');
-          var hh = String(c.getHours()).padStart(2,'0');
-          var mm = String(c.getMinutes()).padStart(2,'0');
+          // Rev.112 — same fix as readSheet(): explicit TZ instead of
+          // the project's own Time Zone setting (see the comment there).
+          var dateStr = Utilities.formatDate(c, TZ, 'yyyy-MM-dd');
+          var timeStr = Utilities.formatDate(c, TZ, 'HH:mm');
           /* Main sheet's datetime_of_case carries a time-of-day that
              matters for sorting/display — unlike the IMS date-only
              fields, so this keeps HH:MM rather than truncating it. */
-          return y+'-'+m+'-'+d+' '+hh+':'+mm;
+          return dateStr+' '+timeStr;
         }
         return String(c);
       });
@@ -2272,6 +4332,259 @@ function readExternalSheet(tabKey) {
     sheet:    sheet.getName(),
     tab:      tabKey,
   };
+}
+
+/* -- migrateObsDataToMainSheet --------------------------------------
+   Rev.245 (Issam, voice, 2026-12-29) — Issam has decided to retire the
+   AppSheet/QR-code system entirely: new reports already save to THIS
+   sheet (obs_general — no change needed there), and this migrates the
+   full EXISTING history over too, so nothing is lost once the AppSheet
+   account is no longer relied on. This still does not touch or disable
+   the external spreadsheet or the QR intake itself — that is a second,
+   separate step (changing/retiring whatever the QR codes point at),
+   not done here. This only copies data out of it.
+
+   Copies each of the 6 Observations tabs (Main, QR Codes, Acceptance,
+   Rejection, Risk Assessment, photo) onto a matching "Obs Import -
+   <name>" tab on this sheet, headers in row 1 same as the source
+   (plain data copies, not tabs any page reads/writes live — unlike
+   obs_general/obs_patrol/obs_review).
+
+   Rev.245 addition — the photo tab is handled specially, since Issam
+   flagged the photos themselves as important, not just their path
+   text: for every row, this now also COPIES THE ACTUAL IMAGE FILE
+   (via DriveApp, same Viewer-shared access getObsPhotos() already
+   uses to read bytes) into this account's own Drive, under the IMS
+   attachments folder / "Observations Import" subfolder, and sets it
+   shareable the same way uploadFileFromPicker() does for every other
+   IMS attachment. Three columns are appended to "Obs Import - photo"
+   for this: Copied File ID, Copied View Link, Copy Status. Once this
+   has run, those links work even if the AppSheet account's sharing is
+   ever revoked — the files live independently under this account now.
+
+   Safe to re-run: re-running REPLACES each tab's data with a fresh
+   copy, and for photos it looks for an already-copied file (by name,
+   in that same subfolder) before copying again, so repeat runs don't
+   pile up duplicate files — they just catch up on anything new.
+
+   Photo copying is the slow part (one Drive read + one Drive write
+   per photo) and Apps Script has a hard execution-time ceiling, so a
+   very large photo backlog can need more than one run to finish; each
+   run picks up wherever the last one left off (already-copied files
+   are detected and skipped), so just run it again if it stops partway
+   — check the returned/logged counts to see whether anything is left.
+
+   Run it either from the Apps Script editor (select this function in
+   the dropdown, click Run) or by visiting, once, in a browser:
+   <web app URL>?action=migrateObsData
+   ------------------------------------------------------------- */
+function migrateObsDataToMainSheet() {
+  var destSS = SpreadsheetApp.getActiveSpreadsheet();
+  var srcSS;
+  try {
+    srcSS = SpreadsheetApp.openById(OBS_SPREADSHEET_ID);
+  } catch (err) {
+    return { error: 'Could not open Observations spreadsheet (check OBS_SPREADSHEET_ID and sharing): ' + err.message };
+  }
+
+  // Rev.247 — the photo tab alone can have 600+ rows, each needing a slow
+  // Drive lookup + copy, which is what hit Apps Script's hard execution-time
+  // ceiling. budgetMs leaves a safety margin before that ceiling so the loop
+  // below can stop cleanly, save what it has, and let a re-run pick up where
+  // it left off — instead of the whole run being killed mid-write with
+  // nothing saved, which is what "Exceeded maximum execution time" meant.
+  var startedAt = Date.now();
+  var budgetMs = 4.5 * 60 * 1000;
+  function timeIsShort() { return (Date.now() - startedAt) > budgetMs; }
+
+  var results = [];
+  Object.keys(OBS_TABS).forEach(function(tabKey) {
+    var sheetName = OBS_TABS[tabKey];
+    try {
+    var srcSheet = findSheetIn(srcSS, sheetName);
+    if (!srcSheet) {
+      results.push({ tab: tabKey, sheet: sheetName, error: 'Sheet not found in Observations spreadsheet' });
+      return;
+    }
+
+    // Rev.246 — getDataRange() can include a huge trailing block of blank
+    // rows/columns left over from old formatting (we saw exactly this in
+    // the "Main" tab's own Excel export: data padded out to row 876 when
+    // only 392 rows were real). Writing that whole bloated range in one
+    // setValues() call is almost certainly what was throwing the generic
+    // "Service error: Spreadsheet" — trim trailing blank rows/columns first.
+    var data = trimTrailingBlank_(srcSheet.getDataRange().getValues());
+
+    var destName = 'Obs Import - ' + sheetName;
+    var destSheet = destSS.getSheetByName(destName);
+    if (destSheet) {
+      destSheet.clear();
+    } else {
+      destSheet = destSS.insertSheet(destName);
+    }
+
+    if (!data.length || !data[0].length) {
+      results.push({ tab: tabKey, sourceSheet: sheetName, destSheet: destName, rowsCopied: 0 });
+      return;
+    }
+
+    if (tabKey !== 'obs_photo') {
+      destSheet.getRange(1, 1, data.length, data[0].length).setValues(data);
+      destSheet.setFrozenRows(1);
+      results.push({
+        tab: tabKey,
+        sourceSheet: sheetName,
+        destSheet: destName,
+        rowsCopied: Math.max(0, data.length - 1),
+      });
+      return;
+    }
+
+    // -- photo tab: append 3 columns and actually copy each image file --
+    var headers   = data[0];
+    var pathCol   = headers.indexOf('photo');
+    var outHeaders = headers.concat(['Copied File ID', 'Copied View Link', 'Copy Status']);
+
+    var photoFolder = getObsImportPhotoFolder_();
+
+    // Rev.247 — one Drive listing up front instead of one lookup PER photo
+    // already copied: on a re-run, most photos are already done, and this
+    // turns re-checking each of them from a slow API call into a free
+    // lookup in memory, so repeat runs converge much faster.
+    var existingByName_ = {};
+    var existingIter = photoFolder.getFiles();
+    while (existingIter.hasNext()) {
+      var ef = existingIter.next();
+      existingByName_[ef.getName()] = ef.getId();
+    }
+
+    destSheet.getRange(1, 1, 1, outHeaders.length).setValues([outHeaders]);
+    destSheet.setFrozenRows(1);
+
+    var copied = 0, reused = 0, failed = 0, processedCount = 0, stoppedEarly = false;
+    var srcDataRows = data.slice(1);
+
+    for (var ri = 0; ri < srcDataRows.length; ri++) {
+      if (timeIsShort()) { stoppedEarly = true; break; }
+
+      var row = srcDataRows[ri];
+      var path = pathCol > -1 ? (row[pathCol] || '') : '';
+      var fileName = String(path).split('/').pop();
+      var copyResult = fileName
+        ? copyExternalPhotoToOwnDrive_(fileName, photoFolder, existingByName_)
+        : { ok: false, error: 'Empty photo path on this row' };
+
+      if (copyResult.ok && copyResult.reused) reused++;
+      else if (copyResult.ok) copied++;
+      else failed++;
+      processedCount++;
+
+      var outRow = row.concat([
+        copyResult.ok ? copyResult.fileId : '',
+        copyResult.ok ? copyResult.webViewLink : '',
+        copyResult.ok ? (copyResult.reused ? 'already copied' : 'copied') : ('FAILED: ' + copyResult.error),
+      ]);
+      // Written one row at a time (not batched at the end) so that if this
+      // run times out, everything processed so far is already saved to the
+      // sheet — a re-run continues instead of losing all visible progress.
+      destSheet.getRange(ri + 2, 1, 1, outHeaders.length).setValues([outRow]);
+    }
+
+    results.push({
+      tab: tabKey,
+      sourceSheet: sheetName,
+      destSheet: destName,
+      rowsCopied: processedCount,
+      rowsRemaining: srcDataRows.length - processedCount,
+      stoppedEarly: stoppedEarly,
+      photosCopiedNow: copied,
+      photosAlreadyCopied: reused,
+      photosFailed: failed,
+    });
+    } catch (err) {
+      // Rev.246 — one bad tab no longer kills the whole run: record exactly
+      // which tab failed and why, and keep going with the rest.
+      results.push({ tab: tabKey, sheet: sheetName, error: 'EXCEPTION: ' + err.message });
+    }
+  });
+
+  var anyStoppedEarly = results.some(function(r) { return r.stoppedEarly; });
+  var summary = {
+    status: anyStoppedEarly ? 'partial - run again to continue' : 'done',
+    importedAt: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'),
+    results: results,
+  };
+  // Running this manually from the editor shows the Execution log, not a
+  // function's return value, so log the summary too or it's invisible.
+  console.log(JSON.stringify(summary, null, 2));
+  return summary;
+}
+
+/* Drops trailing rows AND trailing columns that are entirely blank
+   ('' or null in every remaining cell) from a 2-D getValues() array.
+   getDataRange() can report far more rows/columns than actually have
+   data when a sheet has old formatting applied beyond its real content
+   (confirmed in the AppSheet "Main" tab's own export: padded to row 876
+   when only 392 rows were real) — writing that whole bloated range in
+   one setValues() call is the most likely cause of a generic
+   "Service error: Spreadsheet" exception. */
+function trimTrailingBlank_(data) {
+  if (!data.length) return data;
+
+  var isBlank = function(v) { return v === '' || v === null || v === undefined; };
+
+  var lastRow = data.length - 1;
+  while (lastRow >= 0 && data[lastRow].every(isBlank)) lastRow--;
+  var trimmed = data.slice(0, lastRow + 1);
+  if (!trimmed.length) return trimmed;
+
+  var maxCols = trimmed[0].length;
+  var lastCol = maxCols - 1;
+  while (lastCol >= 0 && trimmed.every(function(row) { return isBlank(row[lastCol]); })) lastCol--;
+  if (lastCol === maxCols - 1) return trimmed;
+
+  return trimmed.map(function(row) { return row.slice(0, lastCol + 1); });
+}
+
+/* Finds (or creates) the Drive folder this account's own copies of the
+   AppSheet photos live in: <IMS attachments folder>/Observations Import. */
+function getObsImportPhotoFolder_() {
+  var imsFolder = getImsFolder();
+  var subName = 'Observations Import';
+  var subs = imsFolder.getFoldersByName(subName);
+  if (subs.hasNext()) return subs.next();
+  return imsFolder.createFolder(subName);
+}
+
+/* Copies one AppSheet-sourced photo (matched by file NAME, same
+   Viewer-shared-access approach as getObsPhotos()) into this account's
+   own "Observations Import" folder, with the same ANYONE_WITH_LINK/VIEW
+   sharing uploadFileFromPicker() sets for every other IMS attachment.
+   If a file of that name was already copied into that folder by an
+   earlier run, reuses it instead of making a second copy. */
+function copyExternalPhotoToOwnDrive_(fileName, destFolder, existingByName_) {
+  try {
+    // Rev.247 — existingByName_ is one Drive listing built once per run
+    // (see migrateObsDataToMainSheet), not a fresh lookup per photo.
+    var existingId = existingByName_ ? existingByName_[fileName] : null;
+    if (existingId) {
+      return { ok: true, reused: true, fileId: existingId,
+               webViewLink: 'https://drive.google.com/file/d/' + existingId + '/view' };
+    }
+
+    var sourceFiles = DriveApp.getFilesByName(fileName);
+    if (!sourceFiles.hasNext()) {
+      return { ok: false, error: 'Original file not found (check the AppSheet images folder is still shared with this script\'s account)' };
+    }
+    var sourceFile = sourceFiles.next();
+    var newFile = sourceFile.makeCopy(fileName, destFolder);
+    newFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    var newId = newFile.getId();
+    return { ok: true, reused: false, fileId: newId,
+             webViewLink: 'https://drive.google.com/file/d/' + newId + '/view' };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
 }
 
 /* -- getObsPhotos -------------------------------------------------
@@ -2616,7 +4929,7 @@ function submitVisitorRegistration(data) {
     var requesterEmail = String(data.requesterEmail || data.email || '').trim();
     Logger.log('submitVisitorRegistration: ' + people.length + ' person(s) in this submission, requesterEmail=' + requesterEmail);
 
-    var submittedDate = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    var submittedDate = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
     var requesterEmailColIdx = headerRow.indexOf('Requester Email');
 
     // First person updates the EXISTING invitation row (same as
@@ -2711,7 +5024,7 @@ function submitVisitorRegistration(data) {
     var notifyTimeColIdx = headerRow.indexOf('Notification Time');
     if (notifyColIdx >= 0) sheet.getRange(targetRow, notifyColIdx + 1).setValue(mailStatus);
     if (notifyTimeColIdx >= 0) sheet.getRange(targetRow, notifyTimeColIdx + 1).setValue(
-      Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm')
+      Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm')
     );
     if (notifyColIdx < 0 && notifyTimeColIdx < 0) {
       Logger.log('submitVisitorRegistration: "Notification Status"/"Notification Time" columns not found on VC Persons — mail status not written to sheet (log only).');
@@ -2771,6 +5084,72 @@ function sendViolationStageEmail(data) {
   }
 }
 function vEscPlain_(v){ return String(v==null?'':v); }
+
+// Rev.121 (Issam, voice+text, 2026-12-04/05) — capa-wizard.js's ACT
+// lane now requires a Likelihood x Consequence Risk Rating on every
+// Action before it can be saved; when that rating classifies as
+// Critical, this fires one email to every Safety Controller AND
+// every Safety Manager found on the live Users roster. Deliberately
+// reuses getSafetyControllerEmails_()/getPatrolManagerEmails_()
+// below (same two-tier split, same Job-Title/role regex) rather than
+// inventing new matching rules — those two functions are already
+// live in production for the Security Patrol overdue-alert chain, so
+// "Safety Controller" and "Safety Manager" here mean exactly what
+// they already mean there. Reads the Users tab itself via readSheet()
+// (getSafetyControllerEmails_/getPatrolManagerEmails_ both just take
+// a plain {headers, rows} object) rather than the undefined
+// getUsersData() those two functions' own existing caller
+// (scanAndNotifyOverduePatrol, further below) calls — that appears to
+// be a latent bug predating this change, left untouched here since
+// fixing it is outside this feature's scope; flagged to Issam
+// separately.
+function sendCriticalActionAlert(data) {
+  try {
+    if (!data || !data.actionId) {
+      return { status: 'error', message: 'Missing actionId' };
+    }
+    var usersData = readSheet('users');
+    var controllers = getSafetyControllerEmails_(usersData);
+    var managers = getPatrolManagerEmails_(usersData);
+    var seen = {};
+    var toList = [];
+    controllers.concat(managers).forEach(function(u) {
+      if (!u.email || seen[u.email.toLowerCase()]) return;
+      seen[u.email.toLowerCase()] = true;
+      toList.push(u.email);
+    });
+    if (!toList.length) {
+      Logger.log('sendCriticalActionAlert: no Safety Controller/Manager recipients found on the Users roster for ' + data.actionId);
+      return { status: 'error', message: 'No Safety Controller or Safety Manager found on the Users roster — nobody notified.' };
+    }
+    var subject = 'SAGCO IMS – CRITICAL Action ' + vEscPlain_(data.actionId) + ' Raised';
+    // Rev.122 — BUG FIX: action-register.html's own deep-link reader
+    // only ever checks ?capa= (confirmed in capa-wizard.js's
+    // initWizardPage()), never ?id= — this link has been dead on
+    // arrival since the day it was written; nobody noticed because the
+    // email's own wording still read fine with a non-functional link.
+    var link = (data.pageUrl || 'action-register.html') + '?capa=' + encodeURIComponent(data.actionId);
+    var body = ''
+      + 'A CRITICAL-severity action has just been raised and needs immediate attention.\n\n'
+      + 'Action ID       : ' + (data.actionId || '') + '\n'
+      + 'Raised From     : ' + (data.sourceRef || '') + '\n'
+      + 'Description     : ' + (data.description || '') + '\n'
+      + 'Likelihood      : ' + (data.likelihood || '') + '\n'
+      + 'Consequence     : ' + (data.consequence || '') + '\n'
+      + 'Risk Score      : ' + (data.score != null ? data.score : '') + '\n'
+      + 'Severity        : Critical\n'
+      + 'Owner           : ' + (data.owner || '') + '\n'
+      + 'Due Date        : ' + (data.dueDate || '') + '\n'
+      + '\nOpen the Action Register and review this record:\n' + link + '\n\n'
+      + 'SAGCO IMS – Action Register';
+
+    MailApp.sendEmail({ to: toList.join(','), subject: subject, body: body, name: IMS_FROM_NAME });
+    return { status: 'ok', message: 'Critical alert sent to ' + toList.join(', ') };
+  } catch (err) {
+    Logger.log('sendCriticalActionAlert: THREW — ' + err);
+    return { status: 'error', message: err.toString() };
+  }
+}
 
 // Rev.31 (Issam, voice, 2026-11-24) — Security Operations Hub patrol
 // tour: once a round is more than PATROL_INTERVAL_HOURS overdue,
@@ -2946,18 +5325,73 @@ function buildOverduePatrolEmail_(stage, data) {
   return { subject: subject, body: body };
 }
 
-// Rev.1 (Issam, voice, 2026-11-24) — one observation flagged Urgent on
-// the mobile patrol form sends this immediately (not queued for the
-// normal Observation Register review). English only, same as the
-// overdue-patrol emails. Recipients: Safety Controllers + the manager,
-// every time (unlike the overdue chain, there's no reason to hold the
-// manager back on an urgent, in-the-moment safety finding).
+// Gmail's practical cap on one message (body + attachments, after
+// base64 encoding overhead) is ~25 MB. This stays well under that —
+// 18 MB of actual file bytes before encoding — leaving headroom for
+// the encoding overhead itself (~37%) and the message body/headers,
+// since MailApp gives no way to check the final encoded size before
+// sending, only to fail outright if it's over.
+var URGENT_OBS_ATTACH_LIMIT_BYTES = 18 * 1024 * 1024;
+
+// base64's encoded length is always 4/3 the original byte count
+// (rounding for padding), so this recovers the original size without
+// actually decoding the string — cheap enough to call per file.
+function base64ByteSize_(b64) {
+  if (!b64) return 0;
+  var len = b64.length;
+  var padding = (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0);
+  return Math.floor((len * 3) / 4) - padding;
+}
+
+// Rev.2 (Issam, voice, 2026-11-24) — "whatever's enclosed [photos/
+// document] should be even enclosed on the email… not only on the
+// Observation Register" — the Safety Controllers and manager should
+// see the evidence by just opening the email, phone or otherwise, not
+// have to follow a link first. data.photos / data.document carry the
+// SAME compressed file data security-hub.html already built for the
+// Drive upload (see saveObservations_ there) — sent a second time
+// here so this function can attach real blobs without re-fetching
+// from Drive. Falls back to the Drive LINKS (already in data.photoLinks/
+// data.documentLink) for anything left out for size, so nothing is
+// ever silently dropped — it's just a click away instead of inline.
 function sendUrgentObservationAlert(data) {
   try {
     var usersData = readSheet('users');
     var toList = getSafetyControllerEmails_(usersData).map(function(c){ return c.email; });
     getPatrolManagerEmails_(usersData).forEach(function(m){ if (toList.indexOf(m.email) < 0) toList.push(m.email); });
     if (!toList.length) return { status: 'error', message: 'No Safety Controller or manager email found on the Users roster.' };
+
+    var photos = Array.isArray(data.photos) ? data.photos : [];
+    var doc = data.document || null;
+    var photoLinks = Array.isArray(data.photoLinks) ? data.photoLinks : [];
+    var docLink = data.documentLink || '';
+
+    // Fit as much as possible under the limit: photos first (what a
+    // guard actually saw matters most), document only if it still fits
+    // alongside them. Anything that doesn't fit falls back to its link.
+    var attachments = [];
+    var usedBytes = 0;
+    var photosAttached = 0, photosLinkedOnly = 0;
+    photos.forEach(function(p) {
+      var size = base64ByteSize_(p.base64Data);
+      if (usedBytes + size > URGENT_OBS_ATTACH_LIMIT_BYTES) { photosLinkedOnly++; return; }
+      try {
+        attachments.push(Utilities.newBlob(Utilities.base64Decode(p.base64Data), p.mimeType || 'image/jpeg', p.fileName || ('photo' + (attachments.length+1) + '.jpg')));
+        usedBytes += size;
+        photosAttached++;
+      } catch (e) { photosLinkedOnly++; }
+    });
+    var docAttached = false;
+    if (doc) {
+      var docSize = base64ByteSize_(doc.base64Data);
+      if (usedBytes + docSize <= URGENT_OBS_ATTACH_LIMIT_BYTES) {
+        try {
+          attachments.push(Utilities.newBlob(Utilities.base64Decode(doc.base64Data), doc.mimeType || 'application/octet-stream', doc.fileName || 'document'));
+          usedBytes += docSize;
+          docAttached = true;
+        } catch (e) { /* falls through to link below */ }
+      }
+    }
 
     var link = data.pageUrl || 'observations-register.html';
     var subject = 'SAGCO IMS – URGENT Security Observation (' + (data.caseId || '') + ')';
@@ -2969,12 +5403,18 @@ function sendUrgentObservationAlert(data) {
       + 'Area       : ' + (data.area || '') + '\n'
       + 'Date/Time  : ' + (data.date || '') + ' ' + (data.time || '') + '\n'
       + 'Description: ' + (data.description || '') + '\n'
-      + (data.hasPhotos ? 'Photo(s) attached — view in the Observation Register.\n' : '')
+      + (photosAttached ? '\n' + photosAttached + ' photo(s) attached to this email.\n' : '')
+      + (photosLinkedOnly ? (photosLinkedOnly + ' photo(s) too large to attach alongside the rest — view them in the Observation Register.\n') : '')
+      + (docAttached ? 'Document attached to this email.\n' : (doc ? 'Document too large to attach — view it in the Observation Register.\n' : ''))
+      + (!photosAttached && photoLinks.length ? 'Photo(s) — view in the Observation Register.\n' : '')
+      + (!docAttached && !doc && docLink ? 'Document — view in the Observation Register.\n' : '')
       + '\nOpen the Observation Register:\n' + link + '\n\n'
       + 'SAGCO IMS – Security Operations Hub';
 
-    MailApp.sendEmail({ to: toList.join(','), subject: subject, body: body, name: IMS_FROM_NAME });
-    return { status: 'ok', message: 'Urgent alert sent to ' + toList.join(', ') };
+    var mailOpts = { to: toList.join(','), subject: subject, body: body, name: IMS_FROM_NAME };
+    if (attachments.length) mailOpts.attachments = attachments;
+    MailApp.sendEmail(mailOpts);
+    return { status: 'ok', message: 'Urgent alert sent to ' + toList.join(', ') + ' with ' + attachments.length + ' attachment(s)' };
   } catch (err) {
     Logger.log('sendUrgentObservationAlert: THREW — ' + err);
     return { status: 'error', message: err.toString() };
@@ -3091,10 +5531,26 @@ function sendPtwStageEmail(data) {
     // gets its own wording (no "awaiting approval", nothing to
     // approve) rather than reusing the approval-stage subject/body.
     var isClosedNotice = data.stage === 'closed';
-    var stageLabel = data.stage === 'controller' ? 'Controller Approval' : 'Area Manager Approval';
+    // Rev.109 (confirmed live bug, Issam voice walkthrough, 2026-12-02):
+    // every stage except 'closed' fell through to the same hardcoded
+    // "Area Manager Approval" wording — including the Safety Officer's
+    // OWN approval and closure-approval emails, which told a Safety
+    // Officer their OWN stage "needs your Area Manager approval". This
+    // map is the fix: one label per real stage the front end actually
+    // sends ('areaManager', 'safetyOfficer', 'safetyOfficerClosure'),
+    // with 'controller' kept only because an old queued/offline email
+    // payload could still name it (the Permit Controller role itself
+    // was removed, Rev.65) and a safe fallback for anything unexpected.
+    var STAGE_LABELS_ = {
+      controller: 'Controller Approval',
+      areaManager: 'Area Manager Approval',
+      safetyOfficer: 'Safety Officer Approval',
+      safetyOfficerClosure: 'Safety Officer Closure Approval'
+    };
+    var stageLabel = STAGE_LABELS_[data.stage] || 'Approval';
     var subject = isClosedNotice
       ? 'SAGCO IMS – Permit ' + vEscPlain_(data.permitId) + ' Closed'
-      : 'SAGCO IMS – Permit ' + vEscPlain_(data.permitId) + ' Awaiting Your Approval';
+      : 'SAGCO IMS – Permit ' + vEscPlain_(data.permitId) + ' Awaiting Your ' + stageLabel;
     var link = (data.pageUrl || 'ptw-register.html') + '?permitId=' + encodeURIComponent(data.permitId);
     // Rev.33 (Issam, voice, 2026-11-15) — a second link straight to the
     // read-only Permit Pack (the permit plus every linked checklist,
@@ -3129,6 +5585,58 @@ function sendPtwStageEmail(data) {
     return { status: 'ok', message: 'Notification sent to ' + data.toEmail };
   } catch (err) {
     Logger.log('sendPtwStageEmail: THREW — ' + err);
+    return { status: 'error', message: err.toString() };
+  }
+}
+
+// Rev.191 (Issam, voice, 2026-12-24) — Incident Register's injury
+// sign-off chain (nurse → SUI acknowledges → SUI investigates → Unit
+// Manager verifies → HSE reviews). The front end (incident-register.html
+// / injury-mobile.html) has already saved the real Workflow Stage change
+// itself via the ordinary 'update'/'write' action before calling this —
+// this only emails whoever is next in line. data.stage is one of:
+// 'suiAck' (new report, nurse → SUI), 'managerVerify' (SUI's
+// investigation done → Unit Manager), 'hseReview' (Manager verified →
+// HSE). There is no email for the final HSE → Completed step — nobody
+// is waiting on anything after that.
+function sendIncidentStageEmail(data) {
+  try {
+    if (!data || !data.toEmail || !data.incidentId) {
+      return { status: 'error', message: 'Missing toEmail or incidentId' };
+    }
+    var STAGE_LABELS_ = {
+      suiAck: 'SUI Acknowledgment & Investigation',
+      managerVerify: 'Unit Manager Verification',
+      hseReview: 'HSE Review & Approval'
+    };
+    var stageLabel = STAGE_LABELS_[data.stage] || 'Sign-off';
+    var subject = 'SAGCO IMS – Incident ' + vEscPlain_(data.incidentId) + ' Awaiting Your ' + stageLabel;
+    var deskLink = 'incident-register.html?incidentId=' + encodeURIComponent(data.incidentId);
+    var mobileLink = 'injury-mobile.html?incidentId=' + encodeURIComponent(data.incidentId);
+    var body = ''
+      + 'Dear ' + (data.toName || 'Colleague') + ',\n\n'
+      + 'An injury/first aid incident report needs your ' + stageLabel + '.\n\n'
+      + 'Incident ID     : ' + (data.incidentId || '') + '\n'
+      + 'Location        : ' + (data.location || '') + '\n'
+      + 'Date            : ' + (data.date || '') + '\n'
+      + 'Injured Person  : ' + (data.injuredPerson || '') + '\n'
+      + 'Nature of Injury: ' + (data.natureOfInjury || '') + '\n'
+      + '\nOpen the Incident Register and review this report:\n' + deskLink + '\n'
+      + '\nOr sign off from your phone:\n' + mobileLink + '\n\n'
+      + 'SAGCO IMS – Incident Register';
+
+    // Rev.204 (Issam, voice, 2026-12-25) — "always put the HSE manager on
+    // CC" for the SUI, Unit/Area Manager and HSE Review notifications.
+    // ccEmail is looked up client-side from the live User Register by
+    // role, so it stays correct without a code change if that person
+    // changes; only set when non-empty and different from the primary
+    // recipient.
+    var mailOpts = { to: data.toEmail, subject: subject, body: body, name: IMS_FROM_NAME };
+    if (data.ccEmail && String(data.ccEmail).trim()) mailOpts.cc = String(data.ccEmail).trim();
+    MailApp.sendEmail(mailOpts);
+    return { status: 'ok', message: 'Notification sent to ' + data.toEmail + (mailOpts.cc ? ' (cc: ' + mailOpts.cc + ')' : '') };
+  } catch (err) {
+    Logger.log('sendIncidentStageEmail: THREW — ' + err);
     return { status: 'error', message: err.toString() };
   }
 }
@@ -3390,7 +5898,7 @@ function approveVisitorAndSendCard(data) {
       if (!token) return { status: 'error', message: 'Person not found: ' + pid };
     }
 
-    var approvedDate = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    var approvedDate = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
     var approvedPersons = [];
     for (var r = 0; r < allRows.length; r++) {
       if (String(allRows[r][tokenColIdx]) !== token) continue;

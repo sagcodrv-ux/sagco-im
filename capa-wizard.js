@@ -700,6 +700,27 @@
     if (state.createdById && session.userId === state.createdById) return true;
     return false;
   }
+  /* Rev. (Issam, voice, 2026-12-30) — "the person who escalates...
+     should just create and initiate the CAPA... for progress it
+     should be defined by the owner of the CAPA. And for the admin
+     and for the super admin, he is the person that can edit or see
+     what the owner did." Mirrors canEditStep1()'s creator-only gate,
+     but for the OPPOSITE three steps: Containment (Step 2), RCA
+     (Step 3), the Corrective Action Plan (Step 4), and the post-raise
+     Implementation/progress-log panel. Matched by email against the
+     Owner named in Step 1 (not userId — the owner is picked from the
+     registered-user directory by name/email, not logged in as
+     themself when the CAPA is raised, so there's no ownerId to
+     compare the way canEditStep1() compares createdById). Same
+     fail-open-when-no-session pattern as every other gate here —
+     meaningful only once a real login wall is active. */
+  function isOwnerOrAdmin_(ownerEmail) {
+    if (!global.IMS_AUTH) return true;
+    var session = IMS_AUTH.getUser();
+    if (!session) return true;
+    if (session.role === 'admin' || session.role === 'superadmin') return true;
+    return !!(ownerEmail && session.email && session.email.trim().toLowerCase() === String(ownerEmail).trim().toLowerCase());
+  }
   function currentUserName() {
     return (global.IMS_AUTH && IMS_AUTH.getUser()) ? IMS_AUTH.getUser().name : 'Unknown';
   }
@@ -833,8 +854,17 @@
       return;
     }
 
-    var stepHtml = [stepIntake, stepContainment, stepRCA, stepCAPlan][currentStep - 1]();
-    mount.innerHTML = wrapShell(stepsPillsHTML() + idBannerHTML() + downgradeBlockHTML() + stepHtml + footerHTML());
+    /* Rev. (Issam, voice, 2026-12-30) — Steps 2-4 lock to the named
+       Owner (+ Admin/Super Admin) once a CAPA has been saved at least
+       once, same trigger as Step 1's own canEditStep1() lock just
+       inverted to the opposite person. Needed here (not just in
+       onNext()'s hand-off) because resumeById() can land currentStep
+       directly on 2/3/4 — a CAPA reopened mid-progress by someone
+       other than its Owner must render those fields read-only, not
+       just be stopped from advancing into them. */
+    var progressLocked = currentStep > 1 && !!state.capaId && !isOwnerOrAdmin_(state.caOwnerEmail);
+    var stepHtml = currentStep === 1 ? stepIntake() : [null, stepContainment, stepRCA, stepCAPlan][currentStep - 1](progressLocked);
+    mount.innerHTML = wrapShell(stepsPillsHTML() + idBannerHTML() + downgradeBlockHTML() + stepHtml + footerHTML(progressLocked));
     bindShellEvents();
     bindStepEvents();
     wireDowngradeBlock_(); /* Rev.122 */
@@ -1434,18 +1464,26 @@
     }).join('') + '</div>';
   }
 
-  function footerHTML() {
+  function footerHTML(progressLocked) {
     var backDisabled = currentStep === 1 ? 'disabled' : '';
     var nextLabel = currentStep === 4 ? 'Finish & Save' : 'Next →';
     var step1Locked = currentStep === 1 && !!state.capaId && !canEditStep1();
-    var saveLaterBtn = step1Locked
-      ? '<button class="cw-btn save-later" id="cw-save-later" disabled title="Locked — nothing to save while Step 1 is read-only">💾 Save &amp; Continue Later</button>'
+    var locked = step1Locked || !!progressLocked;
+    var saveLaterBtn = locked
+      ? '<button class="cw-btn save-later" id="cw-save-later" disabled title="Locked — nothing to save while this step is read-only">💾 Save &amp; Continue Later</button>'
       : '<button class="cw-btn save-later" id="cw-save-later">💾 Save &amp; Continue Later</button>';
+    /* Finish & Save (Step 4) actually writes, so it locks the same as
+       Save & Continue Later for a non-Owner/Admin viewer; Next on
+       Steps 2-3 never persists anything (only collects into state
+       for display), so it stays clickable for read-only browsing. */
+    var nextBtn = (locked && currentStep === 4)
+      ? '<button class="cw-btn primary" id="cw-next" disabled title="Locked — only the Owner or an Admin/Super Admin can finish and save">' + nextLabel + '</button>'
+      : '<button class="cw-btn primary" id="cw-next">' + nextLabel + '</button>';
     return '<div class="cw-footer">'
       + '<div><button class="cw-btn ghost" id="cw-cancel">Cancel</button> '
       + '<button class="cw-btn ghost" id="cw-back" ' + backDisabled + '>← Back</button></div>'
       + '<div>' + saveLaterBtn + ' '
-      + '<button class="cw-btn primary" id="cw-next">' + nextLabel + '</button></div>'
+      + nextBtn + '</div>'
       + '</div>';
   }
 
@@ -1565,27 +1603,38 @@
       + '</div></div>';
   }
 
+  /* Shared lock banner for Steps 2-4 — see isOwnerOrAdmin_(). */
+  function progressLockBanner_(locked) {
+    if (!locked) return '';
+    return '<div class="cw-sev-banner neutral" style="background:#fff7ed;border-color:#fed7aa;color:#7a4a10">🔒 Locked — Containment, RCA and the Corrective Action Plan can only be filled in by the CAPA Owner'
+      + (state.caOwner ? ' (<strong>' + esc(state.caOwner) + '</strong>)' : '') + ' or a Super Admin. You can view this CAPA, but changes here won\'t be saved.</div>';
+  }
+
   /* ── Step 2: Containment ─────────────────────────────────── */
-  function stepContainment() {
+  function stepContainment(locked) {
     var deadline = state.severity
       ? (state.severity.key === 'Critical' ? 'Same shift (Critical — immediate)' : state.severity.initialAction)
       : '—';
-    return ''
+    var dis = locked ? ' disabled' : '';
+    var ro = locked ? ' readonly' : '';
+    return progressLockBanner_(locked)
       + '<div class="cw-sev-banner minor" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">'
       + 'Containment deadline for this severity: <strong>' + deadline + '</strong></div>'
       + '<div class="cw-field"><label>Immediate action taken to prevent harm, environmental release, or product escape</label>'
-      + '<textarea id="cw-containment" placeholder="Leave blank if containment has not started yet">' + esc(state.containment) + '</textarea></div>'
+      + '<textarea id="cw-containment"' + ro + ' placeholder="Leave blank if containment has not started yet">' + esc(state.containment) + '</textarea></div>'
       + '<div class="cw-field"><label>Date/time containment action completed</label>'
-      + '<input type="date" id="cw-cont-date" value="' + esc(state.containmentDate) + '"></div>';
+      + '<input type="date" id="cw-cont-date"' + dis + ' value="' + esc(state.containmentDate) + '"></div>';
   }
 
   /* ── Step 3: RCA ──────────────────────────────────────────── */
-  function stepRCA() {
+  function stepRCA(locked) {
     if (!state.severity) {
       return '<div class="cw-blocked">Set a risk score in Step 1 first — the RCA method is determined by severity.</div>';
     }
     var opts = rcaOptionsFor(state.severity);
     var method = opts.locked || state.rcaMethod || 'five_why';
+    var dis = locked ? ' disabled' : '';
+    var ro = locked ? ' readonly' : '';
     var methodPicker;
     if (opts.locked) {
       methodPicker = '<div class="cw-field"><label>Root cause analysis method</label>'
@@ -1593,21 +1642,21 @@
         + '<div class="cw-hint">Fixed by severity per proc-c10.html §5; not user-editable.</div></div>';
     } else {
       methodPicker = '<div class="cw-field"><label>Root cause analysis method</label>'
-        + '<select id="cw-rca-method">'
+        + '<select id="cw-rca-method"' + dis + '>'
         + '<option value="five_why"' + (method === 'five_why' ? ' selected' : '') + '>5-Why</option>'
         + '<option value="ishikawa"' + (method === 'ishikawa' ? ' selected' : '') + '>Ishikawa (fishbone)</option>'
         + '</select><div class="cw-hint">This tier is not automatically a fatality/major-incident case — choose Ishikawa only if this one is.</div></div>';
     }
     var detailField = method === 'ishikawa'
       ? '<div class="cw-field"><label>Ishikawa categories explored (People / Process / Equipment / Materials / Environment / Management)</label>'
-        + '<textarea id="cw-rca-detail" placeholder="Leave blank if RCA has not started yet">' + esc(state.rcaDetail) + '</textarea></div>'
+        + '<textarea id="cw-rca-detail"' + ro + ' placeholder="Leave blank if RCA has not started yet">' + esc(state.rcaDetail) + '</textarea></div>'
       : '<div class="cw-field"><label>5-Why chain</label>'
-        + '<textarea id="cw-rca-detail" placeholder="Why 1 / Why 2 / ... — leave blank if RCA has not started yet">' + esc(state.rcaDetail) + '</textarea></div>';
-    return methodPicker + detailField
+        + '<textarea id="cw-rca-detail"' + ro + ' placeholder="Why 1 / Why 2 / ... — leave blank if RCA has not started yet">' + esc(state.rcaDetail) + '</textarea></div>';
+    return progressLockBanner_(locked) + methodPicker + detailField
       + '<div class="cw-field"><label>Immediate cause identified</label>'
-      + '<input type="text" id="cw-rca-immediate" value="' + esc(state.rcaImmediateCause) + '"></div>'
+      + '<input type="text" id="cw-rca-immediate"' + dis + ' value="' + esc(state.rcaImmediateCause) + '"></div>'
       + '<div class="cw-field"><label>Underlying management-system contributor identified</label>'
-      + '<input type="text" id="cw-rca-system" value="' + esc(state.rcaSystemContributor) + '">'
+      + '<input type="text" id="cw-rca-system"' + dis + ' value="' + esc(state.rcaSystemContributor) + '">'
       + '<div class="cw-hint">Required per proc-c10.html — both immediate and systemic causes must be captured, not just the symptom.</div></div>';
   }
 
@@ -1625,15 +1674,17 @@
   // is naming WHO that closure approver will be — "the owner should
   // define who's the person that will close it... it's a
   // responsibility" — not approving anything yet.
-  function stepCAPlan() {
+  function stepCAPlan(locked) {
     var needsApproval = state.severity && (state.severity.key === 'Critical' || state.severity.key === 'Major');
-    return ''
+    var dis = locked ? ' disabled' : '';
+    var ro = locked ? ' readonly' : '';
+    return progressLockBanner_(locked)
       + '<div class="cw-field"><label>Corrective action</label>'
-      + '<textarea id="cw-ca-action" placeholder="Leave blank if not yet defined — the CAPA to date via Save & Continue Later">' + esc(state.caAction) + '</textarea></div>'
+      + '<textarea id="cw-ca-action"' + ro + ' placeholder="Leave blank if not yet defined — the CAPA to date via Save & Continue Later">' + esc(state.caAction) + '</textarea></div>'
       + '<div class="cw-field"><label>Due date</label>'
-      + '<input type="date" id="cw-ca-due" value="' + esc(state.caDueDate) + '">'
+      + '<input type="date" id="cw-ca-due"' + dis + ' value="' + esc(state.caDueDate) + '">'
       + (state.severity ? '<div class="cw-hint">Closure target for ' + displaySeverityLabel_(state.severity.key) + ': ' + state.severity.closureDays + ' days from raise date.</div>' : '') + '</div>'
-      + (needsApproval ? closureApproverFieldHTML(false) : '');
+      + (needsApproval ? closureApproverFieldHTML(locked) : '');
   }
 
   /* Rev.233 (Issam, voice, 2026-12-29) — "let's put the dropdown... it
@@ -1799,7 +1850,30 @@
       alert('Owner email is required — overdue reminders are sent there automatically.');
       return;
     }
+    /* Rev. (Issam, voice, 2026-12-30) — "the person who escalates...
+       should just create and initiate the CAPA, and that's it...
+       progress should be defined by the owner." Whoever is at Step 1
+       and isn't themself the named Owner (or Admin/Super Admin) is
+       done here — auto-save Step 1 (same write Save & Continue Later
+       would make) and hand off, rather than letting them continue
+       into Containment/RCA/CA Plan at all. Covers both a brand-new
+       CAPA and one resumed back at Step 1 (still Intake stage). */
+    if (currentStep === 1 && !isOwnerOrAdmin_(state.caOwnerEmail)) {
+      persist(false, true);
+      return;
+    }
+    /* Steps 2-4: a non-Owner/non-Admin viewer can still step forward
+       to look (Next never writes anything except at Step 4), but
+       can't actually finish and save — see progressLocked's use in
+       footerHTML() for the disabled "Finish & Save" button, and this
+       as a defensive second check in case that button is ever reached
+       regardless. */
+    var progressLocked = currentStep > 1 && !!state.capaId && !isOwnerOrAdmin_(state.caOwnerEmail);
     if (currentStep === 4) {
+      if (progressLocked) {
+        alert('Only ' + (state.caOwner || 'the assigned Owner') + ' or an Admin/Super Admin can finish and save this CAPA.');
+        return;
+      }
       var needsApproval = state.severity && (state.severity.key === 'Critical' || state.severity.key === 'Major');
       if (needsApproval && !state.closureApproverEmail) {
         alert('A closure approver — a named manager, not the owner — is required for Critical/High CAPAs before this can be marked finished. Use Save & Continue Later if that\'s still pending.');
@@ -1814,6 +1888,10 @@
 
   function onSaveLater() {
     collectStep();
+    if (currentStep > 1 && !!state.capaId && !isOwnerOrAdmin_(state.caOwnerEmail)) {
+      alert('Only ' + (state.caOwner || 'the assigned Owner') + ' or an Admin/Super Admin can save changes to Containment, RCA or the Corrective Action Plan.');
+      return;
+    }
     persist(false);
   }
 
@@ -3160,7 +3238,7 @@
   }
 
   /* ── Save: first save = write (append), every save after = update ── */
-  function persist(finishing) {
+  function persist(finishing, isOwnerHandoff) {
     if (saving) return;
     saving = true;
     setButtonsSaving(true);
@@ -3225,6 +3303,8 @@
         }
         if (finishing) {
           alert(state.capaId + ' saved as finished (all 4 steps complete). Implementation tracking (ML-01) and Effectiveness Verification (F-04) are now available via "Continue an Existing CAPA".');
+        } else if (isOwnerHandoff) {
+          alert(state.capaId + ' saved — Step 1 (Intake) recorded. Containment, RCA and the Corrective Action Plan are the Owner\'s to fill in — ' + (state.caOwner || 'the assigned owner') + ' has been notified and can pick it up via "Continue an Existing CAPA".');
         } else {
           alert(state.capaId + ' saved — ' + STAGE_NAMES[currentStep - 1] + ' recorded. You (or whoever picks this up) can continue later via "Continue an Existing CAPA".');
         }
@@ -3614,8 +3694,18 @@
         }).join('')
       : '<div class="cw-hint" style="margin-bottom:12px">No progress entries yet.</div>';
 
+    /* Rev. (Issam, voice, 2026-12-30) — progress on a raised CAPA
+       (logging updates, reverting a premature Completed) is the named
+       Owner's to do, not anyone with editor rights — same change as
+       Steps 2-4 of the wizard itself (isOwnerOrAdmin_()). F-04
+       Effectiveness Verification & Closure (canClose(), below) is
+       untouched: that stays an Admin/Super-Admin-tier check, since
+       it's an independent check on the owner's own work, not more of
+       the owner's own progress. */
+    var ownerOrAdmin = isOwnerOrAdmin_(col('Owner Email'));
+    var ownerName = col('Owner') || 'the assigned Owner';
     var addForm = '';
-    if (canEdit() && status !== 'Closed') {
+    if (ownerOrAdmin && status !== 'Closed') {
       var nextAction = status === 'Open' ? 'In Progress' : (status === 'In Progress' ? 'Completed' : null);
       addForm = '<div class="cw-field"><label>Add progress update</label>'
         + '<textarea id="impl-note" placeholder="What was done since the last update"></textarea></div>'
@@ -3627,7 +3717,7 @@
         + (nextAction ? '<button class="cw-btn primary" id="impl-advance" data-next="' + nextAction + '">Log &amp; Mark ' + nextAction + '</button>' : '')
         + '</div>';
     } else if (status !== 'Closed') {
-      addForm = '<div class="cw-hint">Your role does not have permission to log progress updates (requires editor role or above).</div>';
+      addForm = '<div class="cw-hint">Only ' + esc(ownerName) + ' or an Admin/Super Admin can log progress updates on this CAPA.</div>';
     }
 
     var closureForm = '';
@@ -3648,7 +3738,7 @@
       } else {
         closureForm += '<div class="cw-hint" style="margin-top:8px">Only ' + esc(closureApproverName) + ' or a Super Admin can confirm this closure.</div>';
       }
-      if (canEdit()) {
+      if (ownerOrAdmin) {
         closureForm += '<div style="margin-top:22px;padding-top:16px;border-top:1px solid #eef1f6">'
           + '<div class="cw-field"><label>Not actually finished? Revert to In Progress</label>'
           + '<textarea id="impl-revert-reason" placeholder="Why this isn\'t actually done yet — this is logged automatically"></textarea></div>'
@@ -3656,7 +3746,7 @@
           + '</div>';
       }
     } else if (status === 'Completed') {
-      if (canEdit()) {
+      if (ownerOrAdmin) {
         closureForm += '<div style="margin-top:22px;padding-top:16px;border-top:1px solid #eef1f6">'
           + '<div class="cw-field"><label>Not actually finished? Revert to In Progress</label>'
           + '<textarea id="impl-revert-reason" placeholder="Why this isn\'t actually done yet — this is logged automatically"></textarea></div>'
@@ -3682,7 +3772,7 @@
           + '<div class="cw-hint">A "No" reopens the CAPA rather than closing it — recurrence within 12 months per proc-c10.html also reopens a closed CAPA, though that check is not yet automated here. For Critical/Major, a "Yes" does not close immediately — it waits for the named Closure Approver\'s confirmation.</div>'
           + '</div>';
       }
-      if (!canEdit() && !canClose()) {
+      if (!ownerOrAdmin && !canClose()) {
         closureForm = '<div class="cw-hint" style="margin-top:16px">Marked Completed — awaiting Admin effectiveness verification before it can be closed.</div>';
       }
     }

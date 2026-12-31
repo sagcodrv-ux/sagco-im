@@ -279,6 +279,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
 <div class="toolbar" id="obs-toolbar">
   <button class="btn btn-gold" id="obs-tb-photos" disabled onclick="OBS.visualizePhotos()">📷 Visualize Photos</button>
   <button class="btn btn-gold" id="obs-tb-slip" disabled onclick="OBS.printSlip()">🖶 Print Slip</button>
+  <!-- Rev.249 (Issam, voice, 2026-12-30) — opens the Root Cause
+       Factors/Corrective Action note (see openInvestigation() below);
+       enabled for everyone once a case is selected (same as the other
+       toolbar buttons), but the fields inside are only SAVABLE by the
+       Safety Manager/Super Admin — see isSafetyManagerOrAdmin_() and
+       the lock banner inside the modal itself. Everyone else can still
+       open it to read what's there. -->
+  <button class="btn btn-gold" id="obs-tb-investigate" disabled onclick="OBS.openInvestigation()">📝 Investigation</button>
 </div>
 
 <div class="tbl-wrap">
@@ -289,21 +297,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
 <col style="width:4%"><!-- Unit -->
 <col style="width:5%"><!-- Location -->
 <col style="width:6%"><!-- Category -->
-<col style="width:5%"><!-- Worker Participation Evaluation -->
-<col style="width:5%"><!-- Raw Risk Score -->
+<col style="width:4%"><!-- Worker Participation Evaluation — narrowed, Rev.249 -->
+<col style="width:4%"><!-- Raw Risk Score — narrowed, Rev.249 -->
 <col style="width:5%"><!-- Priority -->
-<col style="width:9%"><!-- Description — narrowed to make room for the two new CAPA columns -->
+<col style="width:7%"><!-- Description — narrowed further, Rev.249, to make room for the Investigation columns -->
 <col style="width:5%"><!-- Status -->
 <col style="width:4%"><!-- Reviewed -->
 <col style="width:5%"><!-- Recurrence -->
 <col style="width:7%"><!-- Action -->
 <col style="width:5%"><!-- Incident Reference -->
 <col style="width:5%"><!-- Action Reference -->
-<col style="width:7%"><!-- CAPA Stage — new, Rev.249 -->
-<col style="width:8%"><!-- Corrective Action — new, Rev.249 -->
+<col style="width:6%"><!-- CAPA Stage — Rev.249 -->
+<col style="width:6%"><!-- CAPA Corrective Action — renamed from plain 'Corrective Action', Rev.249, to disambiguate from the new Investigation columns -->
+<col style="width:6%"><!-- Root Cause Factors — new, Rev.249 -->
+<col style="width:6%"><!-- Investigation Corrective Action — new, Rev.249 -->
 </colgroup>
 <thead><tr>
-<th>Case ID</th><th>Date Reported</th><th>Unit</th><th>Location</th><th>Category</th><th>Worker Participation Evaluation</th><th>Raw Risk Score</th><th>Priority</th><th>Description</th><th>Status</th><th>Reviewed</th><th>Recurrence</th><th>Action</th><th>Incident Reference</th><th>Action Reference</th><th>CAPA Stage</th><th>Corrective Action</th>
+<th>Case ID</th><th>Date Reported</th><th>Unit</th><th>Location</th><th>Category</th><th>Worker Participation Evaluation</th><th>Raw Risk Score</th><th>Priority</th><th>Description</th><th>Status</th><th>Reviewed</th><th>Recurrence</th><th>Action</th><th>Incident Reference</th><th>Action Reference</th><th>CAPA Stage</th><th>CAPA Corrective Action</th><th>Root Cause Factors</th><th>Investigation Corrective Action</th>
 </tr></thead>
 <tbody id="obs-tbody"></tbody>
 </table>
@@ -420,6 +430,28 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     return u ? (u.name || u.username || '') : '';
   }
   function todayISO(){ return new Date().toISOString().slice(0,10); }
+
+  /* Rev.249 (Issam, voice, 2026-12-30) — "it will be only reviewed by
+     the safety manager... no need for three layers of verification":
+     who may enter/edit Root Cause Factors + Corrective Action (see
+     openInvestigation() below) — the Safety Manager, or Super Admin as
+     an override, same manager-title/safety-department heuristic
+     capa-wizard.js's own isSafetyManager_() already uses elsewhere in
+     this project (no literal "Safety Manager" title exists in the
+     seeded user data; this matches on title containing "manager" plus
+     department/role/title containing safety/hse/shee). Fails open
+     (true) when there's no IMS_AUTH or no active session at all, same
+     as every other access check already in this file — meaningful
+     only once a login wall is active on this page. */
+  function isSafetyManagerOrAdmin_(){
+    if (typeof IMS_AUTH === 'undefined' || !IMS_AUTH.getUser) return true;
+    var session = IMS_AUTH.getUser();
+    if (!session) return true;
+    if (session.role === 'admin' || session.role === 'superadmin') return true;
+    var title = session.title || '', dept = session.department || '', role = session.role || '';
+    if (!/manager/i.test(title)) return false;
+    return /safety|hse|shee/i.test(dept) || /safety|hse/i.test(role) || /safety|hse|shee/i.test(title);
+  }
 
   /* employee_num in the source sheet has inconsistent formatting — some
      rows are padded ('0000'), some aren't ('0'), there's stray trailing
@@ -541,6 +573,19 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
       .catch(function(){ return null; })
       .then(function(data){ return (data && !data.error) ? data : { headers: [], rows: [] }; });
 
+    /* Rev.249 (Issam, voice, 2026-12-30) — new write tab holding Root
+       Cause Factors + Corrective Action, entered here (Safety Manager/
+       Super Admin only — see isSafetyManagerOrAdmin_()). Same
+       non-blocking pattern as every other extra fetch on this page:
+       missing/broken just means no investigation notes are known yet,
+       never a reason to show the page as down. Does not exist yet on
+       the live sheet — see the TABS doc comment in
+       google-apps-script.js for the header row. */
+    var investigationFetch = fetch(SHEETS_URL + '?action=read&tab=obs_investigation')
+      .then(function(r){ return r.json(); })
+      .catch(function(){ return null; })
+      .then(function(data){ return (data && !data.error) ? data : { headers: [], rows: [] }; });
+
     Promise.all(fetches).then(function(results){
       var byTab = {};
       results.forEach(function(r){ byTab[r.tabKey] = r.data; });
@@ -551,8 +596,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         return;
       }
 
-      return Promise.all([escalationsFetch, riskFetch, reviewFetch, patrolFetch, generalFetch, capaFetch]).then(function(extras){
-        var escData = extras[0], riskData = extras[1], reviewData = extras[2], patrolData = extras[3], generalData = extras[4], capaData = extras[5];
+      return Promise.all([escalationsFetch, riskFetch, reviewFetch, patrolFetch, generalFetch, capaFetch, investigationFetch]).then(function(extras){
+        var escData = extras[0], riskData = extras[1], reviewData = extras[2], patrolData = extras[3], generalData = extras[4], capaData = extras[5], investigationData = extras[6];
         byTab['obs_risk'] = riskData;
         byTab['obs_escalations'] = escData;
         byTab['obs_review'] = reviewData;
@@ -560,6 +605,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         byTab['obs_general'] = generalData;
         var fresh = buildRecords(byTab);
         attachCapaInfo_(fresh, capaData);
+        attachInvestigationInfo_(fresh, investigationData);
         /* This page shows ONLY High/Critical observations — see this
            file's own header note: a case is never created or moved
            here, this is a filtered, enriched view of the same
@@ -586,7 +632,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     }).catch(function(err){
       if (!isBackground) {
         setBanner('<strong>⚠ Connection unavailable</strong> — could not reach the live Observations data. ' + escHtml(err && err.message || ''), true);
-        document.getElementById('obs-tbody').innerHTML = '<tr><td colspan="17"><div class="empty-state"><strong>Connection unavailable</strong>Could not reach the live Google Sheets backend.</div></td></tr>';
+        document.getElementById('obs-tbody').innerHTML = '<tr><td colspan="19"><div class="empty-state"><strong>Connection unavailable</strong>Could not reach the live Google Sheets backend.</div></td></tr>';
         /* Never leave the KPI tiles showing a number from before the page loaded —
            that would look like a live count during an outage. Blank them out. */
         document.querySelectorAll('.kpi-val').forEach(function(el){ el.textContent = '—'; });
@@ -1108,6 +1154,31 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     });
   }
 
+  /* Rev.249 (Issam, voice, 2026-12-30) — joins each observation to its
+     own investigation note (Root Cause Factors + Corrective Action,
+     entered right on this page — see openInvestigation()/
+     submitInvestigation() below), keyed by Case ID against the new
+     obs_investigation tab. Named distinctly from the CAPA's own
+     'CAPA Corrective Action' above (attachCapaInfo_) since these are
+     two different things: this is HSSE's own root-cause note on the
+     observation itself, not the CAPA's corrective action plan. */
+  function attachInvestigationInfo_(records, investigationData){
+    var h = (investigationData && investigationData.headers) || [];
+    var idIdx = colIdx(h, 'Case ID'), rcfIdx = colIdx(h, 'Root Cause Factors'), caIdx = colIdx(h, 'Corrective Action');
+    var byId = {};
+    if (idIdx >= 0){
+      (investigationData.rows || []).forEach(function(r){
+        var id = r[idIdx];
+        if (id) byId[id] = r;
+      });
+    }
+    records.forEach(function(rec){
+      var invRow = byId[rec['Case ID']];
+      rec['Root Cause Factors'] = invRow && rcfIdx >= 0 ? (invRow[rcfIdx] || '') : '';
+      rec['Investigation Corrective Action'] = invRow && caIdx >= 0 ? (invRow[caIdx] || '') : '';
+    });
+  }
+
   function matchesFilters(r){
     var search = document.getElementById('obs-search').value.trim().toLowerCase();
     var cat = document.getElementById('obs-cat-filter').value;
@@ -1377,7 +1448,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     var rows = DATA.filter(matchesFilters);
     var tbody = document.getElementById('obs-tbody');
     if (!rows.length){
-      tbody.innerHTML = '<tr><td colspan="17"><div class="empty-state"><strong>No matching records</strong>Try a different search or clear the filter.</div></td></tr>';
+      tbody.innerHTML = '<tr><td colspan="19"><div class="empty-state"><strong>No matching records</strong>Try a different search or clear the filter.</div></td></tr>';
     } else {
       tbody.innerHTML = rows.map(function(r){
         var idx = DATA.indexOf(r);
@@ -1481,6 +1552,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
           '<td>'+actRefCell+'</td>' +
           '<td>'+capaStageCell+'</td>' +
           '<td>'+correctiveActionCell+'</td>' +
+          '<td class="desc-cell">'+(r['Root Cause Factors'] ? escHtml(r['Root Cause Factors']) : '<span class="action-dim">—</span>')+'</td>' +
+          '<td class="desc-cell">'+(r['Investigation Corrective Action'] ? escHtml(r['Investigation Corrective Action']) : '<span class="action-dim">—</span>')+'</td>' +
         '</tr>';
       }).join('');
     }
@@ -1491,6 +1564,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     if (photosBtn) photosBtn.disabled = !_selectedCaseId;
     var slipBtn = document.getElementById('obs-tb-slip');
     if (slipBtn) slipBtn.disabled = !_selectedCaseId;
+    var investigateBtn = document.getElementById('obs-tb-investigate');
+    if (investigateBtn) investigateBtn.disabled = !_selectedCaseId;
 
     if (_chartsOpen) renderCharts(); /* keep charts in sync with filters/live refresh */
   }
@@ -1591,10 +1666,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
       + row('Corrective Action', r['CAPA Corrective Action'])
       + row('Corrective Action Done', r['CAPA Status'] === 'Closed' ? 'Yes' : 'No')
       + '</div>') : '';
+    /* Rev.249 (Issam, voice, 2026-12-30) — Root Cause Factors +
+       Corrective Action entered via openInvestigation() above; blank/
+       absent when neither has been entered yet. */
+    var sec5 = (r['Root Cause Factors'] || r['Investigation Corrective Action'])
+      ? ('<div class="obs-slip-part">Investigation</div><div class="obs-slip-sec">'
+      + row('Root Cause Factors', r['Root Cause Factors'])
+      + row('Corrective Action', r['Investigation Corrective Action'])
+      + '</div>') : '';
     /* Placeholder — filled in by printSlip() right after this HTML is
        inserted, same pattern as incident-register.html's #inc-slip-photos
        (empty and invisible when there's nothing to show). */
-    return '<div class="obs-slip">' + head + sec1 + sec2 + sec3 + sec4 + '<div id="obs-slip-photos"></div></div>';
+    return '<div class="obs-slip">' + head + sec1 + sec2 + sec3 + sec4 + sec5 + '<div id="obs-slip-photos"></div></div>';
   }
 
   function printSlip(){
@@ -2178,6 +2261,80 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
       });
   }
 
+  /* ── Investigation note (Root Cause Factors + Corrective Action),
+     Rev.249 (Issam, voice, 2026-12-30) — "just perhaps the root cause
+     factor, the corrective action, yes... it will be only reviewed by
+     the safety manager, no need for three layers of verification":
+     deliberately just these two free-text fields, saved to the new
+     obs_investigation tab (see google-apps-script.js's TABS entry and
+     attachInvestigationInfo_() above). Anyone can OPEN this (toolbar
+     button enabled the same as Visualize Photos/Print Slip), but only
+     the Safety Manager/Super Admin can actually type in and save it —
+     everyone else sees the current text read-only, same locked-field
+     pattern capa-wizard.js's Step 1 already uses. ── */
+  function openInvestigation(){
+    if (!_selectedCaseId) return;
+    _modalOpen = true;
+    var r = DATA.filter(function(rec){ return String(rec['Case ID']) === String(_selectedCaseId); })[0];
+    if (!r) return;
+    var idx = DATA.indexOf(r);
+    var canEditInvestigation = isSafetyManagerOrAdmin_();
+    var root = document.getElementById('obs-modal-root');
+    root.innerHTML = '<div class="modal-bg"><div class="modal">' +
+      '<h3>📝 Investigation — '+escHtml(r['Case ID'])+'</h3>' +
+      '<div class="mf">Description</div><div class="mv">'+escHtml(r.Description)+'</div>' +
+      (canEditInvestigation ? '' : '<div class="esc-note" style="margin:10px 0">🔒 Read-only — only the Safety Manager or Super Admin can edit the investigation note.</div>') +
+      '<div class="mf">Root Cause Factors</div>' +
+      (canEditInvestigation
+        ? '<textarea id="obs-inv-rcf" placeholder="What contributed to this hazard existing" style="display:block;width:100%;min-height:60px;margin:4px 0 8px;padding:8px;border-radius:6px;border:1px solid var(--w-border);background:var(--w-bg3);color:var(--w-text);font-family:inherit;font-size:12px;box-sizing:border-box">'+esc_(r['Root Cause Factors'])+'</textarea>'
+        : '<div class="mv">'+(r['Root Cause Factors'] ? escHtml(r['Root Cause Factors']) : '<span class="action-dim">— not yet entered</span>')+'</div>') +
+      '<div class="mf" style="margin-top:10px">Corrective Action</div>' +
+      (canEditInvestigation
+        ? '<textarea id="obs-inv-ca" placeholder="What was/will be done to address it" style="display:block;width:100%;min-height:60px;margin:4px 0 8px;padding:8px;border-radius:6px;border:1px solid var(--w-border);background:var(--w-bg3);color:var(--w-text);font-family:inherit;font-size:12px;box-sizing:border-box">'+esc_(r['Investigation Corrective Action'])+'</textarea>'
+        : '<div class="mv">'+(r['Investigation Corrective Action'] ? escHtml(r['Investigation Corrective Action']) : '<span class="action-dim">— not yet entered</span>')+'</div>') +
+      '<div class="modal-actions">' +
+        (canEditInvestigation ? '<button class="btn btn-gold" id="obs-inv-save-btn" onclick="OBS.submitInvestigation('+idx+')">Save</button>' : '') +
+        '<button class="btn modal-close" onclick="OBS.closeModal()">Close</button>' +
+      '</div>' +
+    '</div></div>';
+  }
+
+  /* Same escaping helper the rest of this file uses for display
+     (escHtml), but also safe to drop inside a textarea's initial value
+     — the difference only matters for raw '<'/'>'/quote characters,
+     which escHtml already neutralizes identically either way. Kept as
+     a separate name only for readability at the call site above. */
+  function esc_(s){ return escHtml(s); }
+
+  function submitInvestigation(idx){
+    if (!isSafetyManagerOrAdmin_()) { alert('Only the Safety Manager or Super Admin can save the investigation note.'); return; }
+    var r = DATA[idx];
+    var rcfEl = document.getElementById('obs-inv-rcf');
+    var caEl = document.getElementById('obs-inv-ca');
+    var rcf = rcfEl ? rcfEl.value.trim() : '';
+    var ca = caEl ? caEl.value.trim() : '';
+    var saveBtn = document.getElementById('obs-inv-save-btn');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
+    postJSON('update', {tab: 'obs_investigation', idCol: 'Case ID', id: r['Case ID'], upsert: '1'}, {
+      'Root Cause Factors': rcf,
+      'Corrective Action': ca,
+      'Logged By': currentUserName(),
+      'Logged Date': todayISO()
+    }).then(function(res){
+      if (res && res.status === 'error'){
+        alert('Could not save — ' + (res.message || 'unknown error'));
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save'; }
+        return;
+      }
+      r['Root Cause Factors'] = rcf;
+      r['Investigation Corrective Action'] = ca;
+      closeModal();
+    }).catch(function(){
+      alert('Could not save — check your connection.');
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save'; }
+    });
+  }
+
   function closeModal(){
     document.getElementById('obs-modal-root').innerHTML = '';
     _modalOpen = false;
@@ -2228,7 +2385,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     document.getElementById('obs-lightbox-root').innerHTML = '';
   }
 
-  window.OBS = { render: render, cardFilter: cardFilter, clearFilters: clearFilters, openEscalate: openEscalate, escalate: escalate, toggleObsCloseComment: toggleObsCloseComment, submitCloseNoEscalation: submitCloseNoEscalation, closeModal: closeModal, selectRow: selectRow, visualizePhotos: visualizePhotos, toggleCharts: toggleCharts, onDateRangeChange: onDateRangeChange, clearDateRange: clearDateRange, openLightbox: openLightbox, closeLightbox: closeLightbox, refreshNow: function(){ loadLive(true); }, openReviewDecision: openReviewDecision, renderReviewDecisionStage: renderReviewDecisionStage, submitReviewDecision: submitReviewDecision, printSlip: printSlip };
+  window.OBS = { render: render, cardFilter: cardFilter, clearFilters: clearFilters, openEscalate: openEscalate, escalate: escalate, toggleObsCloseComment: toggleObsCloseComment, submitCloseNoEscalation: submitCloseNoEscalation, closeModal: closeModal, selectRow: selectRow, visualizePhotos: visualizePhotos, toggleCharts: toggleCharts, onDateRangeChange: onDateRangeChange, clearDateRange: clearDateRange, openLightbox: openLightbox, closeLightbox: closeLightbox, refreshNow: function(){ loadLive(true); }, openReviewDecision: openReviewDecision, renderReviewDecisionStage: renderReviewDecisionStage, submitReviewDecision: submitReviewDecision, printSlip: printSlip, openInvestigation: openInvestigation, submitInvestigation: submitInvestigation };
   loadLive();
   startAutoRefresh();
 })();
