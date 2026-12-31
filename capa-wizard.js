@@ -570,6 +570,7 @@
       likelihood: '', /* Rev.121 — ACT lane's mandatory Risk Rating pick (1-5); see ratingFieldHTML()/onSaveAction(). */
       consequence: '', /* Rev.121 — ACT lane's mandatory Risk Rating pick (1-5); see ratingFieldHTML()/onSaveAction(). */
       lockedFromIncident: false,
+      lockedFromObservation: false, /* Rev.262 — set only via openFromObservation() below, same meaning as lockedFromIncident but for the Observation/High-Risk Observation hand-off: Source is system-set and locked there too. */
       // Rev.122 (Issam, voice, 2026-12-17) — "the action should be
       // directly considered as a CAPA" once its Risk Rating scores
       // Major or Critical: see autoCapaSeverity_()/persistAction() for
@@ -714,11 +715,18 @@
      compare the way canEditStep1() compares createdById). Same
      fail-open-when-no-session pattern as every other gate here —
      meaningful only once a real login wall is active. */
+  /* Rev.264 (Issam, voice, 2026-12-31) — "restrict the ability to check
+     or adjust all fields... to Super Admin only" — narrowed from
+     admin-or-superadmin to superadmin-only, matching canEditStep1()'s
+     own rule just above (which was already Super Admin only). Plain
+     'admin'-role accounts no longer get a blanket bypass of the Owner
+     gate on Steps 2-4 or the Implementation/progress-log panel — only
+     the actual named Owner, or a Super Admin, can act there now. */
   function isOwnerOrAdmin_(ownerEmail) {
     if (!global.IMS_AUTH) return true;
     var session = IMS_AUTH.getUser();
     if (!session) return true;
-    if (session.role === 'admin' || session.role === 'superadmin') return true;
+    if (session.role === 'superadmin') return true;
     return !!(ownerEmail && session.email && session.email.trim().toLowerCase() === String(ownerEmail).trim().toLowerCase());
   }
   function currentUserName() {
@@ -854,11 +862,12 @@
       return;
     }
 
-    /* Rev. (Issam, voice, 2026-12-30) — Steps 2-4 lock to the named
-       Owner (+ Admin/Super Admin) once a CAPA has been saved at least
-       once, same trigger as Step 1's own canEditStep1() lock just
-       inverted to the opposite person. Needed here (not just in
-       onNext()'s hand-off) because resumeById() can land currentStep
+    /* Rev. (Issam, voice, 2026-12-30; narrowed to Super Admin only per
+       Rev.264) — Steps 2-4 lock to the named Owner (+ Super Admin)
+       once a CAPA has been saved at least once, same trigger as Step
+       1's own canEditStep1() lock just inverted to the opposite
+       person. Needed here (not just in onNext()'s hand-off) because
+       resumeById() can land currentStep
        directly on 2/3/4 — a CAPA reopened mid-progress by someone
        other than its Owner must render those fields read-only, not
        just be stopped from advancing into them. */
@@ -1368,11 +1377,24 @@
     persistAction();
   }
 
+  /* Rev.263 (Issam, voice, 2026-12-31) — "there is the issuer and there
+     is the owner... once it's raised, the issuer should be known."
+     createdByName was always SAVED ('Created By Name' column, set once
+     at first save — see buildCapaRow()/buildActionRow()) but never
+     actually SHOWN anywhere in the wizard itself — only mentioned in
+     passing inside the Step 1 lock banner's wording, and only once
+     someone other than the creator views Step 1 specifically. This
+     banner is rendered on every step via render(), so it now names the
+     issuer persistently wherever the CAPA is open, distinct from
+     Owner (which keeps its own separate field throughout Steps 1-4). */
   function idBannerHTML() {
     if (!state.capaId) {
       return '<div class="cw-sev-banner neutral">A real CAPA ID is assigned on first save (read from the live register to avoid collisions) — not shown yet.</div>';
     }
-    return '<div class="cw-sev-banner neutral"><strong>' + state.capaId + '</strong> — resuming a previously saved CAPA.</div>';
+    var raisedBy = state.createdByName
+      ? ' &nbsp;·&nbsp; Raised by: <strong>' + esc(state.createdByName) + '</strong>'
+      : '';
+    return '<div class="cw-sev-banner neutral"><strong>' + state.capaId + '</strong> — resuming a previously saved CAPA.' + raisedBy + '</div>';
   }
 
   /* Rev.122 (Issam, voice, 2026-12-17) — "the safety manager would
@@ -1477,7 +1499,7 @@
        Steps 2-3 never persists anything (only collects into state
        for display), so it stays clickable for read-only browsing. */
     var nextBtn = (locked && currentStep === 4)
-      ? '<button class="cw-btn primary" id="cw-next" disabled title="Locked — only the Owner or an Admin/Super Admin can finish and save">' + nextLabel + '</button>'
+      ? '<button class="cw-btn primary" id="cw-next" disabled title="Locked — only the Owner or a Super Admin can finish and save">' + nextLabel + '</button>'
       : '<button class="cw-btn primary" id="cw-next">' + nextLabel + '</button>';
     return '<div class="cw-footer">'
       + '<div><button class="cw-btn ghost" id="cw-cancel">Cancel</button> '
@@ -1552,14 +1574,32 @@
     var fromIncidentHint = state.lockedFromIncident
       ? '<div class="cw-hint">Set from Incident ' + esc(state.sourceIncidentId) + '\'s RA Level — not editable here.</div>'
       : '';
+    /* Rev.262 (Issam, voice, 2026-12-31) — "once the CAPA is ready,
+       please define the source as coming from Observation or from
+       High-Risk Observation... this is the first of all" — same
+       system-set, locked-Source pattern as the Incident hand-off just
+       above, now also applied to a CAPA raised straight from an
+       Observation (openFromObservation() sets state.source to
+       'Observation' or 'High-Risk Observation' and this flag, per
+       which register's Decide step actually raised it — see that
+       function's own doc comment). Separate flag/banner from
+       lockedFromIncident since the two are mutually exclusive in
+       practice (sourceIncidentId vs sourceObservationCaseId) but kept
+       distinct rather than merged, so each hand-off's wording stays
+       accurate to its own register. */
+    var fromObsDis = state.lockedFromObservation ? ' disabled' : '';
+    var fromObsHint = state.lockedFromObservation
+      ? '<div class="cw-hint">Set from ' + esc(state.source) + ' ' + esc(state.sourceObservationCaseId) + ' — not editable here.</div>'
+      : '';
     return lockBanner
       + (state.lockedFromIncident ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from Incident <strong>' + esc(state.sourceIncidentId) + '</strong> — Description and Source carried over automatically.</div>' : '')
+      + (state.lockedFromObservation ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from ' + esc(state.source) + ' <strong>' + esc(state.sourceObservationCaseId) + '</strong> — Description and Source carried over automatically.</div>' : '')
       + '<div class="cw-field"><label>Description of the nonconformity</label>'
       + '<textarea id="cw-desc"' + ro + ' placeholder="What was observed, where, and when">' + esc(state.description) + '</textarea></div>'
       + evidenceFieldHTML(locked)
       + '<div class="cw-field"><label>Source</label>'
-      + '<select id="cw-source"' + dis + fromIncidentDis + '>' + ['', 'Internal Audit', 'Certification Audit (TÜV)', 'Incident Investigation', 'Customer Complaint', 'Management Review', 'Other formal NC determination']
-        .map(function (o) { return '<option' + (o === state.source ? ' selected' : '') + '>' + o + '</option>'; }).join('') + '</select>' + fromIncidentHint + '</div>'
+      + '<select id="cw-source"' + dis + fromIncidentDis + fromObsDis + '>' + ['', 'Internal Audit', 'Certification Audit (TÜV)', 'Incident Investigation', 'Observation', 'High-Risk Observation', 'Customer Complaint', 'Management Review', 'Other formal NC determination']
+        .map(function (o) { return '<option' + (o === state.source ? ' selected' : '') + '>' + o + '</option>'; }).join('') + '</select>' + fromIncidentHint + fromObsHint + '</div>'
       + '<div class="cw-field"><label>Date raised</label>'
       + '<input type="date" id="cw-date"' + dis + ' value="' + esc(state.dateRaised) + '"></div>'
       + '<div class="cw-field"><label>Risk score (drives severity classification automatically)</label>'
@@ -1675,7 +1715,14 @@
   // define who's the person that will close it... it's a
   // responsibility" — not approving anything yet.
   function stepCAPlan(locked) {
-    var needsApproval = state.severity && (state.severity.key === 'Critical' || state.severity.key === 'Major');
+    /* Rev.265 (Issam, voice, 2026-12-31) — "whatever CAPA, for all
+       process CAPA, it should be closed by the approver" — the named
+       Closure Approver is no longer Critical/Major-only; every CAPA,
+       Minor included, now names one here, and only that person (or a
+       Super Admin) can verify/close it — see renderImplBody()'s
+       isClosureApprover_() gate below, replacing the old plain-Admin
+       canClose() gate entirely. */
+    var needsApproval = true;
     var dis = locked ? ' disabled' : '';
     var ro = locked ? ' readonly' : '';
     return progressLockBanner_(locked)
@@ -1711,7 +1758,7 @@
       }).join('');
       return '<div class="cw-field"><label>Who will approve closure?</label>'
         + '<select id="cw-closure-approver-select"' + dis + '>' + options + '</select>'
-        + '<div class="cw-hint">Required for Critical/High — a named manager, not the owner, confirms the work was really done before this CAPA can close. '
+        + '<div class="cw-hint">Required for every CAPA — a named manager, not the owner, confirms the work was really done before this CAPA can close. '
         + (state.closureApproverEmail ? '<strong>' + esc(state.closureApproverEmail) + '</strong>' : 'Not selected yet.')
         + (locked ? '' : ' <a href="#" id="cw-closure-approver-manual-toggle" style="color:#1565C0">Can\'t find them? Enter manually.</a>') + '</div></div>';
     }
@@ -1720,7 +1767,7 @@
       + '<input type="text" id="cw-closure-approver"' + dis + ' value="' + esc(state.closureApprover) + '" placeholder="A manager, not the owner"></div>'
       + '<div class="cw-field"><label>Closure approver email</label>'
       + '<input type="email" id="cw-closure-approver-email"' + dis + ' value="' + esc(state.closureApproverEmail) + '">'
-      + '<div class="cw-hint">Required for Critical/High — emailed once the corrective action is verified effective, to confirm closure. '
+      + '<div class="cw-hint">Required for every CAPA — emailed once the corrective action is verified effective, to confirm closure. '
       + (locked ? '' : (users.length ? '<a href="#" id="cw-closure-approver-manual-toggle" style="color:#1565C0">Choose from registered managers instead.</a>' : '(No other manager-position user found in the registered directory — enter manually.)'))
       + '</div></div>';
   }
@@ -1853,7 +1900,7 @@
     /* Rev. (Issam, voice, 2026-12-30) — "the person who escalates...
        should just create and initiate the CAPA, and that's it...
        progress should be defined by the owner." Whoever is at Step 1
-       and isn't themself the named Owner (or Admin/Super Admin) is
+       and isn't themself the named Owner (or a Super Admin) is
        done here — auto-save Step 1 (same write Save & Continue Later
        would make) and hand off, rather than letting them continue
        into Containment/RCA/CA Plan at all. Covers both a brand-new
@@ -1871,12 +1918,16 @@
     var progressLocked = currentStep > 1 && !!state.capaId && !isOwnerOrAdmin_(state.caOwnerEmail);
     if (currentStep === 4) {
       if (progressLocked) {
-        alert('Only ' + (state.caOwner || 'the assigned Owner') + ' or an Admin/Super Admin can finish and save this CAPA.');
+        alert('Only ' + (state.caOwner || 'the assigned Owner') + ' or a Super Admin can finish and save this CAPA.');
         return;
       }
-      var needsApproval = state.severity && (state.severity.key === 'Critical' || state.severity.key === 'Major');
-      if (needsApproval && !state.closureApproverEmail) {
-        alert('A closure approver — a named manager, not the owner — is required for Critical/High CAPAs before this can be marked finished. Use Save & Continue Later if that\'s still pending.');
+      /* Rev.265 (Issam, voice, 2026-12-31) — "whatever CAPA, for all
+         process CAPA, it should be closed by the approver": this was
+         Critical/Major-only; every CAPA now requires a named Closure
+         Approver before Step 4 can be finished, same as
+         stepCAPlan()'s own needsApproval. */
+      if (!state.closureApproverEmail) {
+        alert('A closure approver — a named manager, not the owner — is required before this can be marked finished. Use Save & Continue Later if that\'s still pending.');
         return;
       }
       persist(true);
@@ -1889,7 +1940,7 @@
   function onSaveLater() {
     collectStep();
     if (currentStep > 1 && !!state.capaId && !isOwnerOrAdmin_(state.caOwnerEmail)) {
-      alert('Only ' + (state.caOwner || 'the assigned Owner') + ' or an Admin/Super Admin can save changes to Containment, RCA or the Corrective Action Plan.');
+      alert('Only ' + (state.caOwner || 'the assigned Owner') + ' or a Super Admin can save changes to Containment, RCA or the Corrective Action Plan.');
       return;
     }
     persist(false);
@@ -3591,12 +3642,18 @@
 
   var LOG_TAB = 'capa_log'; /* must map to a real tab in TABS in google-apps-script.js */
 
-  function implShell(capaId, status, severity, bodyHtml) {
+  /* Rev.263 (Issam, voice, 2026-12-31) — same "issuer should be known"
+     fix as idBannerHTML() above, for the Owner's own Implementation &
+     Closure screen (the one place the Owner actually spends most of
+     their time — the 4-step wizard's own banner never shows here,
+     this panel has its own separate header). */
+  function implShell(capaId, status, severity, bodyHtml, createdByName) {
     var statusColor = { 'Open': '#B71C1C', 'In Progress': '#E65100', 'Completed': '#1565C0', 'Closed': '#1B5E20' }[status] || '#4b5563';
+    var raisedBy = createdByName ? (' &nbsp;·&nbsp; Raised by: <strong>' + esc(createdByName) + '</strong>') : '';
     return '<div id="capa-wiz-wrap"><div id="capa-wiz-box">'
       + '<div class="cw-hdr"><h3>Implementation &amp; Closure — ' + esc(capaId) + '</h3>'
       + '<div style="font-size:11px;opacity:.75">Severity: ' + esc(severity || '—') + ' &nbsp;·&nbsp; '
-      + '<span style="background:' + statusColor + ';padding:2px 9px;border-radius:8px;font-weight:700">' + esc(status) + '</span></div></div>'
+      + '<span style="background:' + statusColor + ';padding:2px 9px;border-radius:8px;font-weight:700">' + esc(status) + '</span>' + raisedBy + '</div></div>'
       + '<div class="cw-body" id="cw-impl-body">' + bodyHtml + '</div>'
       + '<div class="cw-footer"><span></span><button class="cw-btn ghost" id="cw-close">Close</button></div>'
       + '</div></div>';
@@ -3607,9 +3664,10 @@
     function col(name) { var i = headers.indexOf(name); return i >= 0 ? String(row[i] || '') : ''; }
     var status = col('Status') || 'Open';
     var severity = col('Severity');
+    var createdByName = col('Created By Name');
 
     var mount = document.getElementById('capa-wizard-mount');
-    mount.innerHTML = implShell(capaId, status, severity, '<div class="cw-blocked">Loading progress log…</div>');
+    mount.innerHTML = implShell(capaId, status, severity, '<div class="cw-blocked">Loading progress log…</div>', createdByName);
     var closeBtn = document.getElementById('cw-close');
     if (closeBtn) closeBtn.addEventListener('click', closeWizard);
 
@@ -3697,11 +3755,17 @@
     /* Rev. (Issam, voice, 2026-12-30) — progress on a raised CAPA
        (logging updates, reverting a premature Completed) is the named
        Owner's to do, not anyone with editor rights — same change as
-       Steps 2-4 of the wizard itself (isOwnerOrAdmin_()). F-04
-       Effectiveness Verification & Closure (canClose(), below) is
-       untouched: that stays an Admin/Super-Admin-tier check, since
-       it's an independent check on the owner's own work, not more of
-       the owner's own progress. */
+       Steps 2-4 of the wizard itself (isOwnerOrAdmin_()).
+       Rev.265 (Issam, voice, 2026-12-31) — F-04 Effectiveness
+       Verification & Closure used to be its own separate
+       Admin/Super-Admin-tier check (canClose()), deliberately distinct
+       from the Owner's own progress. "The form related to the approval
+       form, it will not be available just only by the Super Admin or
+       by the approver by himself" — a plain Admin account no longer
+       gets that bypass either: the WHOLE F-04 form (not just the final
+       Confirm Closure click, see the Rev.233 branch just below) is now
+       gated by isClosureApprover_(), same named-approver-or-Super-Admin
+       check used everywhere else closure is decided. */
     var ownerOrAdmin = isOwnerOrAdmin_(col('Owner Email'));
     var ownerName = col('Owner') || 'the assigned Owner';
     var addForm = '';
@@ -3717,15 +3781,15 @@
         + (nextAction ? '<button class="cw-btn primary" id="impl-advance" data-next="' + nextAction + '">Log &amp; Mark ' + nextAction + '</button>' : '')
         + '</div>';
     } else if (status !== 'Closed') {
-      addForm = '<div class="cw-hint">Only ' + esc(ownerName) + ' or an Admin/Super Admin can log progress updates on this CAPA.</div>';
+      addForm = '<div class="cw-hint">Only ' + esc(ownerName) + ' or a Super Admin can log progress updates on this CAPA.</div>';
     }
 
     var closureForm = '';
-    /* Rev.233 (Issam, voice, 2026-12-29) — a Critical/Major CAPA whose
-       F-04 verification already passed (submitVerification() set
-       'Pending Closure Confirmation'='Yes', Status stays 'Completed'
-       rather than jumping to 'Closed') waits here for the named
-       Closure Approver, not for anyone with canClose(). See
+    /* Rev.233 (Issam, voice, 2026-12-29; every severity per Rev.265) —
+       a CAPA whose F-04 verification already passed (submitVerification()
+       set 'Pending Closure Confirmation'='Yes', Status stays
+       'Completed' rather than jumping to 'Closed') waits here for the
+       named Closure Approver, not for anyone with canClose(). See
        isClosureApprover_()/confirmCapaClosure_(). */
     var pendingClosureConfirmation = col('Pending Closure Confirmation') === 'Yes';
     if (status === 'Completed' && pendingClosureConfirmation) {
@@ -3753,7 +3817,13 @@
           + '<button class="cw-btn ghost" id="impl-revert-btn">↩ Revert to In Progress</button>'
           + '</div>';
       }
-      if (canClose()) {
+      /* Rev.265 (Issam, voice, 2026-12-31) — this used to be canClose()
+         (any plain Admin or Super Admin). Now it's the SAME named
+         Closure Approver (or Super Admin) who confirms closure further
+         below — one person owns verification through closure for every
+         CAPA, not an open Admin tier. */
+      var closureApproverForVerify = isClosureApprover_(col('Closure Approver Email'));
+      if (closureApproverForVerify) {
         /* Point (2026-12-20) — RA Residual Risk Rating, required before
            ANY CAPA can actually close (result='Yes'), not only
            incident-linked ones. A result of 'No' (reopen) never needs
@@ -3769,11 +3839,12 @@
           + '<select id="impl-verif-result"><option value="Yes">Yes — close this CAPA</option><option value="No">No — reopen (back to In Progress)</option></select></div>'
           + residualSection
           + '<button class="cw-btn primary" id="impl-verify-submit">Submit Verification</button>'
-          + '<div class="cw-hint">A "No" reopens the CAPA rather than closing it — recurrence within 12 months per proc-c10.html also reopens a closed CAPA, though that check is not yet automated here. For Critical/Major, a "Yes" does not close immediately — it waits for the named Closure Approver\'s confirmation.</div>'
+          + '<div class="cw-hint">A "No" reopens the CAPA rather than closing it — recurrence within 12 months per proc-c10.html also reopens a closed CAPA, though that check is not yet automated here. A "Yes" does not close immediately — it waits for the named Closure Approver\'s confirmation.</div>'
           + '</div>';
       }
-      if (!ownerOrAdmin && !canClose()) {
-        closureForm = '<div class="cw-hint" style="margin-top:16px">Marked Completed — awaiting Admin effectiveness verification before it can be closed.</div>';
+      if (!ownerOrAdmin && !closureApproverForVerify) {
+        var pendingApproverName = col('Closure Approver') || 'the named Closure Approver';
+        closureForm = '<div class="cw-hint" style="margin-top:16px">Marked Completed — awaiting ' + esc(pendingApproverName) + ' or a Super Admin to verify effectiveness before it can be closed.</div>';
       }
     }
     if (status === 'Closed') {
@@ -4348,16 +4419,21 @@
 
     /* Rev.233 (Issam, voice, 2026-12-29) — "approve this is not in this
        time, this is after executing the CAPA... the closure approval
-       only": a Critical/Major CAPA whose verification just passed
-       (result='Yes') does NOT close here — it goes to 'Pending Closure
-       Confirmation' (same field/concept the Critical-Action lane
-       already uses) and waits for the named Closure Approver
-       (closureApproverFieldHTML(), Step 4) to confirm it, via
-       confirmCapaClosure_() below. Minor/no-severity CAPAs, and every
-       'No' (reopen) result, are completely unaffected — they close or
-       reopen immediately exactly as before. */
+       only": a CAPA whose verification just passed (result='Yes')
+       does NOT close here — it goes to 'Pending Closure Confirmation'
+       (same field/concept the Critical-Action lane already uses) and
+       waits for the named Closure Approver (closureApproverFieldHTML(),
+       Step 4) to confirm it, via confirmCapaClosure_() below. Every
+       'No' (reopen) result is unaffected — that still reopens
+       immediately, never needs approval.
+       Rev.265 (Issam, voice, 2026-12-31) — "whatever CAPA, for all
+       process CAPA, it should be closed by the approver": originally
+       this only applied to Critical/Major (Minor closed immediately on
+       a 'Yes' verification, no separate approver sign-off at all). Now
+       every severity goes through the same named-approver confirmation
+       — see stepCAPlan()'s needsApproval, now always true. */
     var severity = col('Severity');
-    var needsClosureApproval = result === 'Yes' && (severity === 'Critical' || severity === 'Major');
+    var needsClosureApproval = result === 'Yes';
     var closureApproverEmail = col('Closure Approver Email');
     var alreadyRequested = col('Closure Approval Requested') === 'Yes';
 
@@ -4488,7 +4564,7 @@
      google-apps-script.js), for awareness regardless of the CAPA's
      actual topic. */
   function notifyClosureReadyForApproval_(capaId, approverEmail, approverName, ownerName, description, severityKey, dueDate) {
-    if (!approverEmail) return; /* shouldn't happen — required at Step 4 for Critical/Major — but never let a missing email break the save itself */
+    if (!approverEmail) return; /* shouldn't happen — required at Step 4 for every CAPA (Rev.265) — but never let a missing email break the save itself */
     fetch(SHEETS_URL, {
       method: 'POST',
       body: JSON.stringify({
@@ -4777,14 +4853,16 @@
     }
   }
 
-  /* Point 2 — Observation Register hand-off (Raw Risk Score Medium-or-
-     below forwards straight to the ACT lane, never to CAPA and never
-     via an Incident). Deliberately reuses the same lightweight-Action
-     shape as openFromIncident's ACT branch — no RCA/approval ceremony —
-     but records provenance in sourceObservationCaseId instead of
-     sourceIncidentId, and tags Source as 'Observation' rather than
-     'Incident Investigation' so the distinction is visible on the
-     record itself. */
+  /* Point 2 — Observation/High-Risk Observation Register hand-off.
+     Originally Medium/Low-risk cases forwarding straight to the ACT
+     lane only; Rev.261/262 (Issam, voice, 2026-12-31) also let a
+     High/Critical case on the High-Risk Observations page raise a real
+     CAPA, not just an Action — see state.lane and ctx.sourceRegister
+     below. Records provenance in sourceObservationCaseId instead of
+     sourceIncidentId, and tags Source as 'Observation' or 'High-Risk
+     Observation' (never 'Incident Investigation') so both which
+     register raised it, and that it didn't come via an Incident, are
+     visible on the record itself. */
   function openFromObservation(ctx) {
     injectStyles();
     resetState();
@@ -4802,7 +4880,18 @@
        link/context carrying no lane at all (back-compat). */
     state.lane = ctx.lane === 'CAPA' ? 'CAPA' : 'ACT';
     state.description = ctx.description || '';
-    state.source = 'Observation';
+    /* Rev.262 (Issam, voice, 2026-12-31) — "please define the source as
+       coming from Observation or from High-Risk Observation" —
+       ctx.sourceRegister distinguishes the Reporting Register's own
+       direct hand-off (no sourceRegister sent; defaults to the
+       original 'Observation' label, unchanged) from the High-Risk
+       Observations page's Decide step (sends sourceRegister:
+       'High-Risk Observation' — see its own escalate()). Locked here
+       exactly like the Incident hand-off's Source field above: this is
+       a CAPA fact the system already knows, not something the person
+       re-types. */
+    state.source = ctx.sourceRegister || 'Observation';
+    state.lockedFromObservation = true;
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
     /* Point (Issam, voice, 2026-12-22) — "the two dropdowns come up
        empty, even though the case was already scored." Likelihood and
