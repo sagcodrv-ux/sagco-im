@@ -789,12 +789,23 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     var eOutcome = colIdx(esc.headers, 'Outcome');
     var eIncRef = colIdx(esc.headers, 'Incident Reference');
     var eActRef = colIdx(esc.headers, 'Action Reference');
+    /* Rev.255 (Issam, voice, 2026-12-31) — 'Outcome' alone can't gate
+       this page's own list (isHighRisk_() below): it gets overwritten
+       to 'Action Tracker' once a CAPA is raised from here, which would
+       make a case vanish from this page's own list the moment its
+       CAPA is created — the opposite of what's wanted. 'Forwarded To
+       HRO' is written once, by observations-register.html's
+       forwardToHighRisk(), and never touched again by anything
+       downstream — see that function's doc comment for the full
+       reasoning. */
+    var eHro = colIdx(esc.headers, 'Forwarded To HRO');
     if (eCid >= 0){
       esc.rows.forEach(function(r){
         escLookup[r[eCid]] = {
           outcome: eOutcome >= 0 ? r[eOutcome] : '',
           incidentRef: eIncRef >= 0 ? r[eIncRef] : '',
           actionRef: eActRef >= 0 ? r[eActRef] : '',
+          forwardedToHro: eHro >= 0 ? r[eHro] : '',
         };
       });
     }
@@ -931,6 +942,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         })(),
         'Incident Reference': (escLookup[cid] || {}).incidentRef || '',
         'Action Reference': (escLookup[cid] || {}).actionRef || '',
+        'Forwarded To HRO': (escLookup[cid] || {}).forwardedToHro || '',
         'Employee Num': iEmp >= 0 ? normalizeEmployeeNum(r[iEmp]) : '',
       };
     }).concat(buildPatrolRecords_(patrol, reviewLookup, escLookup))
@@ -1003,6 +1015,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         })(),
         'Incident Reference': (escLookup[cid] || {}).incidentRef || '',
         'Action Reference': (escLookup[cid] || {}).actionRef || '',
+        'Forwarded To HRO': (escLookup[cid] || {}).forwardedToHro || '',
         'Employee Num': '',
         // Extra keys, not part of the shared shape above — read only
         // by openPhotoModal to tell a patrol-sourced case (direct
@@ -1113,7 +1126,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     return '<span class="badge b-blue">'+escHtml(label)+'</span>';
   }
 
-  /* Rev.253 (Issam, voice, 2026-12-31) — this page's hard rule is
+  /* Rev.253/255 (Issam, voice, 2026-12-31) — this page's hard rule is
      narrower than "High/Critical": "the high risk observation, it
      should include only the category observation with the high
      risk." Near Miss, Property Damage (Damage Only) and Light Case
@@ -1124,15 +1137,47 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
      page's own escalate modal (see escBtn/openEscalate() above,
      unchanged). This page is for the OTHER path: a plain Observation
      (or patrol/general report) that hasn't happened yet, where Safety
-     raises a CAPA from here. So a row only belongs on this page when
-     BOTH are true: Priority is High/Critical, AND its category is not
-     one of the three Incident-Register categories. Applied once, in
-     loadLive, to DATA itself (see the comment there) rather than as
-     just another matchesFilters() condition. */
+     raises a CAPA from here.
+
+     Rev.255 — and even then, NOT automatically: "it should not be
+     automatically... whatever observation with the high risk, direct,
+     it will be put on the high risk observation." A case must also
+     have actually been forwarded — observations-register.html's
+     forwardToHighRisk() writes 'Forwarded To HRO'='Yes' onto
+     obs_escalations the moment someone clicks its "Forward to
+     High-Risk Observations" button, and that's the one and only gate
+     this checks for that (never 'Outcome' — see the join's own doc
+     comment above for why).
+
+     Rev.256 (Issam, voice, 2026-12-31) — a plain Observation can still
+     carry an obs_escalations 'Outcome'='Incident Register' from BEFORE
+     this category-based routing existed (legacy data, back when every
+     High/Critical case — any category — went to the Incident
+     Register). "On the high risk observation register, remove
+     whatever case redirected to incident register" — Issam's explicit
+     call: those old cases stay recorded on the Incident Register
+     itself untouched (Safety decides later whether to remove them
+     there), but must never also show up here. 'Forwarded To HRO'
+     alone wouldn't exclude one of these on its own (a legacy case was
+     never run through forwardToHighRisk(), so it wouldn't have that
+     field set either, and would already fail the last line below) —
+     this is a second, explicit, belt-and-suspenders check for the
+     same thing, since "already in the Incident Register" is the
+     clearer rule to read in the code and can't be defeated by any
+     future change to how 'Forwarded To HRO' gets set.
+
+     So a row only belongs on this page when ALL FOUR are true:
+     Priority is High/Critical, its category is not one of the three
+     Incident-Register categories, it has actually been forwarded here,
+     AND it was never itself redirected to the Incident Register.
+     Applied once, in loadLive, to DATA itself (see the comment there)
+     rather than as just another matchesFilters() condition. */
   function isHighRisk_(r){
     var lvl = String(r.Priority || '').trim().toLowerCase();
     if (lvl !== 'high' && lvl !== 'critical') return false;
-    return incidentTierDestination_(r.Category) !== 'incident';
+    if (incidentTierDestination_(r.Category) === 'incident') return false;
+    if (r.Escalated === 'Incident Register') return false;
+    return r['Forwarded To HRO'] === 'Yes';
   }
 
   /* Rev.249 (Issam, voice, 2026-12-30) — joins each observation to its
@@ -1498,10 +1543,14 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
                Register exactly as before, even on this page. Only a
                plain Observation (or Light Case / patrol / general
                report — hazards that haven't happened yet) raises a CAPA
-               via the Action Register instead. Still mandatory either
-               way (no Close option, same audit-trail reasoning as
-               before) — see incidentTierDestination_ below and the
-               identical fix in observations-register.html (same date). */
+               via the Action Register instead — see
+               incidentTierDestination_ below and the identical fix in
+               observations-register.html (same date). Rev.260
+               (2026-12-31) — the row button always just opens this
+               modal; whether that modal then offers a Close choice or
+               forces the CAPA is decided inside openEscalate() by RA
+               Level (Critical forced, High gets the choice), same
+               split as incident-register.html's own Decide panel. */
             escBtn = (incidentTierDestination_(r.Category) === 'incident')
               ? '<button class="btn btn-gold" onclick="event.stopPropagation();OBS.openEscalate('+idx+')">Forward to Incident Register</button>'
               : '<button class="btn btn-gold" onclick="event.stopPropagation();OBS.openEscalate('+idx+')">Forward to Action Register</button>';
@@ -1608,6 +1657,22 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
   }
 
   var _deepLinkHandled = false;
+  /* Rev.258 (Issam, voice, 2026-12-31) — "once the reporting is
+     forwarded to the high risk observation, the wizard... should be
+     shown, with the remaining record regarding investigation... to be
+     filled." Before this, landing here via forwardToHighRisk()'s
+     deep link only selected and scrolled to the row — finding and
+     opening the Investigation note was still a separate, manual
+     step. Now it opens automatically on arrival. Safe for the OTHER
+     caller of this same ?case= deep link too (the doc comment above
+     mentions one from the Incident Register): that case can never
+     exist in this page's own DATA at all (isHighRisk_() excludes
+     every Incident-Register-destined category/outcome), so `exists`
+     below is already false for it and this never fires there.
+     openInvestigation() itself still gates editing to Safety
+     Manager/Super Admin (canEditInvestigation inside it) — anyone
+     else arriving here instead sees the same note read-only, which is
+     correct, not a bug to route around. */
   function applyPendingCaseDeepLink(){
     if (_deepLinkHandled) return;
     _deepLinkHandled = true;
@@ -1617,6 +1682,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     if (!exists) return;
     _selectedCaseId = caseId;
     render();
+    openInvestigation();
     setTimeout(function(){
       var row = document.querySelector('#obs-tbody tr.row-selected');
       if (row) row.scrollIntoView({behavior:'smooth', block:'center'});
@@ -2026,7 +2092,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         '<button class="btn modal-close" onclick="OBS.toggleObsCloseComment()">Back</button>' +
         '<button class="btn btn-gold" id="obs-close-confirm-btn">Confirm Close</button>' +
       '</div>' +
-      '<div class="esc-note">Every case on this page is High or Critical by definition, so forwarding is mandatory — no Close-without-Action option. Near Miss, Property Damage, and Light Case cases still forward to the Incident Register, since those are real events that already happened. A plain Observation (or a patrol/general report) raises a CAPA via the Action Register instead, since it hasn\'t happened yet.</div>' +
+      '<div class="esc-note">Every case on this page is High or Critical by definition. Rev.260: a Critical observation must be escalated to a CAPA — no Close option. A High observation gets a real choice: raise the CAPA, or Close — No Escalation with a written reason. Near Miss, Property Damage, and Light Case cases still forward to the Incident Register, since those are real events that already happened. A plain Observation (or a patrol/general report) raises a CAPA via the Action Register instead, since it hasn\'t happened yet.</div>' +
     '</div></div>';
 
     /* Point (Issam, 2026-10-08): this used to re-fetch obs_main/obs_risk
@@ -2072,13 +2138,40 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
          Register, full stop): Near Miss/Property Damage/Light Case
          still go to the Incident Register even on this page, since
          those are real events, not hazard-spotted observations. See
-         incidentTierDestination_ above. Still mandatory either way (no
-         Close option, same audit-trail rule as before). */
-      actionsEl.innerHTML = (incidentTierDestination_(r.Category) === 'incident')
-        ? ('<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'Incident\',\''+levelEsc+'\''+scoreArg+')">Forward to Incident Register</button>' +
-           '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>')
-        : ('<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'ACT\',\''+levelEsc+'\''+scoreArg+')">Forward to Action Register</button>' +
-           '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>');
+         incidentTierDestination_ above. (This branch of the choice is
+         now unreachable in practice — isHighRisk_() already excludes
+         those categories from this page's own DATA entirely — kept
+         only as the same safeguard the row-render escBtn comment
+         explains.)
+
+         Rev.260 (Issam, voice, 2026-12-31) — "we should have the
+         button same to incident, to decide whether it will go to CAPA
+         or not": mirrors incident-register.html's own raLevelKey_
+         split (openDecisionModal there) — Critical forces CAPA, no
+         Close option (same reasoning: "a Critical incident must be
+         escalated"); High gets a genuine choice, Raise CAPA or Close —
+         No Escalation with a required justification, same two-stage
+         comment-box pattern already used below for the (here
+         unreachable) Medium/Low tier. Previously EVERY High/Critical
+         case on this page was CAPA-mandatory with no Close option at
+         all — that's what's changing. */
+      if (incidentTierDestination_(r.Category) === 'incident') {
+        actionsEl.innerHTML =
+          '<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'Incident\',\''+levelEsc+'\''+scoreArg+')">Forward to Incident Register</button>' +
+          '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>';
+      } else if (levelLower === 'critical') {
+        actionsEl.innerHTML =
+          '<div class="esc-note" style="margin:0 0 10px">RA Level is <strong>Critical</strong> — a Critical observation must be escalated to a CAPA. Closing with no escalation is not offered here.</div>' +
+          '<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'ACT\',\''+levelEsc+'\''+scoreArg+')">Forward to Action Register</button>' +
+          '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>';
+      } else {
+        actionsEl.innerHTML =
+          '<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'ACT\',\''+levelEsc+'\''+scoreArg+')">Forward to Action Register</button>' +
+          '<button class="btn btn-outline-close" onclick="OBS.toggleObsCloseComment()">Close — No Escalation</button>' +
+          '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>';
+        var confirmBtnHigh = document.getElementById('obs-close-confirm-btn');
+        if (confirmBtnHigh) confirmBtnHigh.onclick = function(){ submitCloseNoEscalation(idx); };
+      }
     } else {
       /* Issam, 2026-10-07 — Forward and Close — No Escalation are
          offered TOGETHER inside this same modal (not as separate row
