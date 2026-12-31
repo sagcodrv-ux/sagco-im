@@ -3746,7 +3746,12 @@
       ? entries.map(function (e) {
           return '<div style="border-left:3px solid #C9A84C;padding:8px 12px;margin-bottom:8px;background:#f9fafb;border-radius:0 6px 6px 0">'
             + '<div style="font-size:10.5px;color:#7a869a">' + esc(e.date) + ' · ' + esc(e.by) + (e.change ? ' · <strong>' + esc(e.change) + '</strong>' : '') + '</div>'
-            + '<div style="font-size:12px;margin-top:3px">' + esc(e.note) + '</div>'
+            /* Rev.271 — this div had no explicit text color, so on a
+               dark page theme it could inherit a light/white color and
+               become unreadable against this card's light background
+               (same family of bug as the CAPA-details table fix). Give
+               it the same dark navy used throughout this panel. */
+            + '<div style="font-size:12px;margin-top:3px;color:#1B2A4A">' + esc(e.note) + '</div>'
             + (e.photo ? '<a href="' + esc(e.photo) + '" target="_blank" style="font-size:11px;color:#1565C0">📎 View attached evidence</a>' : '')
             + '</div>';
         }).join('')
@@ -3770,11 +3775,27 @@
     var ownerName = col('Owner') || 'the assigned Owner';
     var addForm = '';
     if (ownerOrAdmin && status !== 'Closed') {
-      var nextAction = status === 'Open' ? 'In Progress' : (status === 'In Progress' ? 'Completed' : null);
+      /* Rev.271 (Issam, voice, 2026-12-31) — "once I add any progress
+         text, status in progress will be [automatic]... the button
+         should be Log and Mark Completed, not in progress": logging
+         ANY update (even "Log Update Only") now auto-flips Open ->
+         In Progress itself (see submitProgress()), so there's no longer
+         a separate "Mark In Progress" step to offer here — the one
+         primary button only ever needs to offer the NEXT real
+         milestone, which is Completed. */
+      var nextAction = (status === 'Open' || status === 'In Progress') ? 'Completed' : null;
       addForm = '<div class="cw-field"><label>Add progress update</label>'
         + '<textarea id="impl-note" placeholder="What was done since the last update"></textarea></div>'
         + '<div class="cw-field"><label>Evidence file (optional)</label>'
         + '<input type="file" id="impl-photo" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation">'
+        /* Rev.269 (Issam, voice, 2026-12-31) — "when I choose a file...
+           it's not showed that there is one file already selected" —
+           same gap Step 1's evidenceFieldHTML() already solves there
+           (see its own comment): the browser's native file input gives
+           no obvious confirmation once a file is picked. This mirrors
+           that fix for the progress-update form's own evidence input —
+           an explicit "📎 filename — ready to upload" line, wired below. */
+        + '<div class="cw-hint" id="impl-photo-name" style="margin-top:4px"></div>'
         + '<div class="cw-hint">Photo, PDF, Word, Excel, or PowerPoint — whatever the actual evidence is.</div></div>'
         + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
         + '<button class="cw-btn ghost" id="impl-log-only">Log Update Only</button>'
@@ -3869,6 +3890,13 @@
     if (logOnlyBtn) logOnlyBtn.addEventListener('click', function () { submitProgress(capaId, headers, row, null); });
     var advanceBtn = document.getElementById('impl-advance');
     if (advanceBtn) advanceBtn.addEventListener('click', function () { submitProgress(capaId, headers, row, advanceBtn.getAttribute('data-next'), entries); });
+    /* Rev.269 — confirm the chosen evidence file by name, same as Step 1. */
+    var photoInput = document.getElementById('impl-photo');
+    var photoNameEl = document.getElementById('impl-photo-name');
+    if (photoInput && photoNameEl) photoInput.addEventListener('change', function () {
+      var f = photoInput.files && photoInput.files[0];
+      photoNameEl.textContent = f ? ('📎 ' + f.name + ' — ready to upload') : '';
+    });
     wireResidualCompare_('impl', col('Risk Score')); /* Point (2026-12-20) — live residual-vs-starting-score comparison */
     var verifySubmit = document.getElementById('impl-verify-submit');
     if (verifySubmit) verifySubmit.addEventListener('click', function () { submitVerification(capaId, headers, row); });
@@ -4214,21 +4242,55 @@
             alert('Log entry did not confirm success: ' + JSON.stringify(result) + '\nConfirm the "' + LOG_TAB + '" tab exists on the live sheet with the right headers.');
             return;
           }
-          if (statusChange) {
+          /* Rev.270 (Issam, voice, 2026-12-31) — "why automatically the
+             form is closed" after logging: there was no reason to kick
+             the Owner back out to the list on every single update —
+             logging progress is normally a repeated, in-and-out-of-the-
+             same-CAPA action. Both paths below now clear the note/file
+             fields and refresh this same panel in place (new entry
+             visible in the feed immediately) instead of calling
+             closeWizard(). For the status-change path, row's own cached
+             Status is patched locally first so the refreshed panel
+             reflects the new status (e.g. the F-04 section appearing
+             once status is Completed) without a full reopen. */
+          function clearProgressFormFields_() {
+            var noteEl = document.getElementById('impl-note'); if (noteEl) noteEl.value = '';
+            var fileEl = document.getElementById('impl-photo'); if (fileEl) fileEl.value = '';
+            var photoNameEl = document.getElementById('impl-photo-name'); if (photoNameEl) photoNameEl.textContent = '';
+          }
+          /* Rev.271 (Issam, voice, 2026-12-31) — "once I add any progress
+             text, status in progress will be [automatically]": a plain
+             "Log Update Only" (no explicit statusChange from the advance
+             button) now ALSO flips Open -> In Progress by itself, the
+             first time any update is logged. Once status is already In
+             Progress (or beyond), a plain log entry no longer changes
+             status — only the explicit advance button (now always
+             labeled "...Mark Completed", see nextAction above) does. */
+          var statusIdx = headers.indexOf('Status');
+          var currentStatus = statusIdx >= 0 ? (row[statusIdx] || 'Open') : 'Open';
+          var effectiveStatusChange = statusChange || (currentStatus === 'Open' ? 'In Progress' : null);
+          if (effectiveStatusChange) {
             fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(capaId), {
-              method: 'POST', body: JSON.stringify({ 'Status': statusChange }),
+              method: 'POST', body: JSON.stringify({ 'Status': effectiveStatusChange }),
             })
               .then(function (r) { return r.json(); })
               .then(function () {
                 implSaving = false;
-                if (statusChange === 'Completed') notifyCapaCompleted(capaId, headers, row, entries, evidenceLink);
-                alert(capaId + ' marked ' + statusChange + '.'); closeWizard(); if (global.reloadLive) reloadLive();
+                setImplButtonsSaving(false);
+                if (effectiveStatusChange === 'Completed') notifyCapaCompleted(capaId, headers, row, entries, evidenceLink);
+                if (statusIdx >= 0) row[statusIdx] = effectiveStatusChange; /* keep the in-memory row in sync so the refreshed panel shows the new status */
+                alert(statusChange ? (capaId + ' marked ' + statusChange + '.') : ('Progress logged — ' + capaId + ' moved to In Progress.'));
+                clearProgressFormFields_();
+                if (global.reloadLive) reloadLive();
+                loadLog(capaId, function (freshEntries) { renderImplBody(capaId, headers, row, freshEntries); });
               })
               .catch(function (err) { implSaving = false; setImplButtonsSaving(false); alert('Log saved, but status update failed to reach the live sheet: ' + err); });
           } else {
             implSaving = false;
+            setImplButtonsSaving(false);
             alert('Progress logged.');
-            closeWizard();
+            clearProgressFormFields_();
+            loadLog(capaId, function (freshEntries) { renderImplBody(capaId, headers, row, freshEntries); });
           }
         })
         .catch(function (err) { implSaving = false; setImplButtonsSaving(false); alert('Could not reach the live sheet: ' + err); });
