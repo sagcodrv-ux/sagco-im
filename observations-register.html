@@ -1360,17 +1360,22 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
                open the escalate modal or raise its CAPA from here at
                all — "the button in the Reporting Register should send
                it to the High-Risk Observations page, with the CAPA
-               raised from there" (Issam, voice, 2026-12-30). This is a
-               plain navigation link, not a call to escalate()/
-               openEscalate(): the case itself isn't moved or changed by
-               clicking it (matching high-risk-observations.html's own
-               "a case isn't created or moved here" design) — it only
-               becomes "Redirected" once a CAPA is actually raised FROM
-               that page, same obs_escalations join as every other
-               escalation path. */
+               raised from there" (Issam, voice, 2026-12-30).
+               Rev.255 (Issam, voice, 2026-12-31) — "it should not be
+               automatically... whatever observation with the high
+               risk, direct, it will be put on the high risk
+               observation": a High/Critical Observation must NOT
+               appear on the High-Risk Observations page just because
+               of its risk score — only once someone actually clicks
+               this button. So unlike a plain navigation link, this now
+               writes a durable obs_escalations record FIRST (the same
+               'Forwarded To HRO' marker high-risk-observations.html's
+               own isHighRisk_() now requires — see its doc comment)
+               and only then opens that page, same write-then-open
+               order as escalate() below. */
             escBtn = (incidentTierDestination_(r.Category) === 'incident')
               ? '<button class="btn btn-gold" onclick="event.stopPropagation();OBS.openEscalate('+idx+')">Forward to Incident Register</button>'
-              : '<a class="btn btn-gold" style="text-decoration:none;display:inline-block" href="high-risk-observations.html?case='+encodeURIComponent(caseId)+'" target="_blank" onclick="event.stopPropagation()">Forward to High-Risk Observations</a>';
+              : '<button class="btn btn-gold" onclick="event.stopPropagation();OBS.forwardToHighRisk('+idx+')">Forward to High-Risk Observations</button>';
           } else if (tier === 'tracker') {
             /* Issam, 2026-10-07 — one button on the row; Forward vs
                Close — No Escalation is a choice made INSIDE the modal
@@ -1896,19 +1901,18 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
          rule): only one path is ever offered here. Rev.249 — the path
          itself now depends on category (see incidentTierDestination_'s
          doc comment on the render() side, same rule applied here).
-         Rev.254 (Issam, voice, 2026-12-31) — a plain Observation at
-         this tier never reaches this modal via the row button anymore
-         (its escBtn is a navigation link to high-risk-observations.html,
-         not an openEscalate() call, per Rev.249's Round-3 fix above),
-         so this branch should be unreachable for that category. Kept
-         correct anyway, as a hard safeguard, rather than left showing
-         "Forward to Action Register" for a category that must never
-         raise its CAPA from this screen. */
+         Rev.254/255 (Issam, voice, 2026-12-31) — a plain Observation
+         at this tier doesn't reach this modal via the row button
+         (its own escBtn calls forwardToHighRisk(idx) directly, not
+         openEscalate()), so this branch is unreachable for that
+         category in normal use. Kept correct anyway, as a hard
+         safeguard: same write-then-open action as the row button,
+         never the old "Forward to Action Register" button. */
       actionsEl.innerHTML = (incidentTierDestination_(r.Category) === 'incident')
         ? ('<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'Incident\',\''+levelEsc+'\''+scoreArg+')">Forward to Incident Register</button>' +
            '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>')
-        : ('<div class="esc-note" style="margin:0 0 10px">This case doesn\'t raise its CAPA from here — go to the <a href="high-risk-observations.html?case='+encodeURIComponent(r['Case ID'])+'" target="_blank">High-Risk Observations page</a> instead.</div>' +
-           '<button class="btn modal-close" onclick="OBS.closeModal()">Close</button>');
+        : ('<button class="btn btn-gold" onclick="OBS.forwardToHighRisk('+idx+')">Forward to High-Risk Observations</button>' +
+           '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>');
     } else {
       /* Issam, 2026-10-07 — Forward and Close — No Escalation are
          offered TOGETHER inside this same modal (not as separate row
@@ -1991,6 +1995,65 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     }
 
     closeModal(); /* closeModal() re-renders and applies any held-back refresh */
+  }
+
+  /* Rev.255 (Issam, voice, 2026-12-31) — "it should not be
+     automatically... whatever observation with the high risk, direct,
+     it will be put on the high risk observation": unlike escalate()
+     above (ACT/Incident), the High-Risk Observations page has no form
+     of its own to save or cancel — it's a filtered view — so there's
+     no later "real save" moment on the receiving side to defer this
+     write to. The write happens HERE, immediately, same as
+     submitCloseNoEscalation()'s immediate-write pattern below, not
+     escalate()'s defer-to-the-destination pattern.
+
+     Writes a NEW, separate marker — 'Forwarded To HRO' — rather than
+     reusing 'Outcome' alone, because 'Outcome' on this same row gets
+     overwritten later: once a CAPA is actually raised from the
+     High-Risk Observations page, capa-wizard.js's
+     notifySourceObservation() sets 'Outcome' to 'Action Tracker' (so
+     this Reporting Register's own badge correctly ends up showing
+     "Redirected → Action Tracker", the case's TRUE final destination,
+     exactly like every other Observation that went straight to the
+     Action Register). If high-risk-observations.html's own gate
+     (isHighRisk_(), see its doc comment) read 'Outcome' too, that
+     later overwrite would make the case vanish from the High-Risk
+     Observations page's own list the moment its CAPA is raised — the
+     opposite of what's wanted; it must keep showing there, CAPA stage
+     and all. 'Forwarded To HRO' is written once here and never
+     touched again by anything downstream, so it's a safe, permanent
+     gate for that page to key off instead. */
+  function forwardToHighRisk(idx){
+    var r = DATA[idx];
+    postJSON('update', {tab: 'obs_escalations', idCol: 'Case ID', id: r['Case ID'], upsert: '1'}, {
+      'Outcome': 'High-Risk Observations',
+      'Forwarded To HRO': 'Yes',
+      'Forwarded By': currentUserName(),
+      'Forwarded Date': todayISO()
+    }).then(function(res){
+      /* Rev.257 (Issam, voice, 2026-12-31) — "once you click directly,
+         it will forward... but without any confirmation or
+         something." Added an explicit success alert, same as every
+         other write in this file (submitReviewDecision, persist() in
+         capa-wizard.js, etc.) — silence here made a genuine failure
+         indistinguishable from success. If this alert fires but the
+         case still doesn't show on the High-Risk Observations page,
+         the write itself landed somewhere other than expected: check
+         the obs_escalations tab's row for this Case ID directly —
+         'Forwarded To HRO' must read exactly 'Yes', which needs the
+         3 new header columns spelled exactly right, in row 3, on the
+         EXISTING obs_escalations tab (not a new one). */
+      if (!res || res.status !== 'ok'){
+        alert('Could not forward — ' + ((res && res.message) || 'server did not confirm success') + '\nCheck that the obs_escalations tab has the 3 new header columns (Forwarded To HRO, Forwarded By, Forwarded Date) spelled exactly right in row 3.');
+        return;
+      }
+      DATA[idx].Escalated = 'High-Risk Observations'; /* instant local feedback, same convention as submitCloseNoEscalation() */
+      alert(r['Case ID'] + ' forwarded to High-Risk Observations. Opening that page now.');
+      window.open('high-risk-observations.html?case=' + encodeURIComponent(r['Case ID']), '_blank');
+      closeModal(); /* harmless if no modal is open; re-renders either way */
+    }).catch(function(){
+      alert('Could not forward — check your connection.');
+    });
   }
 
   /* Close — No Escalation (Issam, 2026-10-07) — offered INSIDE the
@@ -2154,7 +2217,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
     document.getElementById('obs-lightbox-root').innerHTML = '';
   }
 
-  window.OBS = { render: render, cardFilter: cardFilter, clearFilters: clearFilters, openEscalate: openEscalate, escalate: escalate, toggleObsCloseComment: toggleObsCloseComment, submitCloseNoEscalation: submitCloseNoEscalation, closeModal: closeModal, selectRow: selectRow, visualizePhotos: visualizePhotos, toggleCharts: toggleCharts, onDateRangeChange: onDateRangeChange, clearDateRange: clearDateRange, openLightbox: openLightbox, closeLightbox: closeLightbox, refreshNow: function(){ loadLive(true); }, openReviewDecision: openReviewDecision, renderReviewDecisionStage: renderReviewDecisionStage, submitReviewDecision: submitReviewDecision, printSlip: printSlip };
+  window.OBS = { render: render, cardFilter: cardFilter, clearFilters: clearFilters, openEscalate: openEscalate, escalate: escalate, forwardToHighRisk: forwardToHighRisk, toggleObsCloseComment: toggleObsCloseComment, submitCloseNoEscalation: submitCloseNoEscalation, closeModal: closeModal, selectRow: selectRow, visualizePhotos: visualizePhotos, toggleCharts: toggleCharts, onDateRangeChange: onDateRangeChange, clearDateRange: clearDateRange, openLightbox: openLightbox, closeLightbox: closeLightbox, refreshNow: function(){ loadLive(true); }, openReviewDecision: openReviewDecision, renderReviewDecisionStage: renderReviewDecisionStage, submitReviewDecision: submitReviewDecision, printSlip: printSlip };
   loadLive();
   startAutoRefresh();
 })();
