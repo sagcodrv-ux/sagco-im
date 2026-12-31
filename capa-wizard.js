@@ -328,9 +328,15 @@
     var box = document.getElementById(prefix + '-residual-compare');
     if (!lEl || !cEl || !box) return;
     var sScore = Number(startScore) || 0;
+    var sLabelFixed = sScore ? (riskScoreLabel_(sScore) || 'Low') : '—';
     function recompute() {
       var l = Number(lEl.value), c = Number(cEl.value);
-      if (!l || !c) { box.innerHTML = 'Pick both to see the residual score.'; return; }
+      /* Rev.272 (Issam, voice, 2026-12-31) — "could you show on the form
+         what is the raw risk score, to compare" — the starting (raw)
+         score used to be hidden until BOTH residual fields were picked,
+         so there was nothing to compare against while still deciding.
+         Now shown immediately, before either select has a value. */
+      if (!l || !c) { box.innerHTML = 'Starting score ' + (sScore || '—') + ' (' + esc(sLabelFixed) + ') — pick both residual fields to compare.'; return; }
       var rScore = l * c;
       var rLabel = riskScoreLabel_(rScore) || 'Low';
       var sLabel = sScore ? (riskScoreLabel_(sScore) || 'Low') : '—';
@@ -3708,10 +3714,17 @@
      4-step wizard, which this panel is never routed back to once
      Definition Complete='Yes' — see resumeById() above). */
   function capaDetailsSummaryHtml_(col) {
+    /* Rev.273 (Issam, voice, 2026-12-31) — the Rev.268 fix scoped the
+       page's dark row-striping CSS away from this table, but to make
+       absolutely sure nothing else on the page can paint these cells
+       dark again, each <td> now sets its own white background directly
+       (with !important, so no external rule — however it's scoped —
+       can win over it), on top of the container's own white background
+       below. "No need to make the background dark" either way now. */
     function row_(label, value) {
       if (!value) return '';
-      return '<tr><td style="padding:4px 10px 4px 0;font-size:10.5px;font-weight:700;color:#7a869a;white-space:nowrap;vertical-align:top">' + esc(label) + '</td>'
-        + '<td style="padding:4px 0;font-size:12px;color:#1B2A4A;white-space:pre-wrap">' + esc(value) + '</td></tr>';
+      return '<tr><td style="padding:4px 10px 4px 0;font-size:10.5px;font-weight:700;color:#7a869a;white-space:nowrap;vertical-align:top;background:#ffffff !important">' + esc(label) + '</td>'
+        + '<td style="padding:4px 0;font-size:12px;color:#1B2A4A;white-space:pre-wrap;background:#ffffff !important">' + esc(value) + '</td></tr>';
     }
     var rcaMethod = col('RCA Method');
     var rows = [
@@ -3729,7 +3742,7 @@
       row_('Due date', col('Due Date')),
       row_('Closure approver', col('Closure Approver') + (col('Closure Approver Email') ? ' (' + col('Closure Approver Email') + ')' : '')),
     ].join('');
-    return '<div style="margin-bottom:16px;padding:12px 14px;background:#fafbfc;border:1px solid #eef1f6;border-radius:8px">'
+    return '<div style="margin-bottom:16px;padding:12px 14px;background:#ffffff;border:1px solid #eef1f6;border-radius:8px">'
       + '<div style="font-size:11px;font-weight:700;color:#1B2A4A;margin-bottom:8px;text-transform:uppercase;letter-spacing:.03em">CAPA details</div>'
       + '<table style="border-collapse:collapse;width:100%">' + rows + '</table>'
       + '</div>';
