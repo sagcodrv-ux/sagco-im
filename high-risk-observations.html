@@ -2111,7 +2111,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
         '<button class="btn modal-close" onclick="OBS.toggleObsCloseComment()">Back</button>' +
         '<button class="btn btn-gold" id="obs-close-confirm-btn">Confirm Close</button>' +
       '</div>' +
-      '<div class="esc-note">Every case on this page is High or Critical by definition. Rev.260: a Critical observation must be escalated to a CAPA — no Close option. A High observation gets a real choice: raise the CAPA, or Close — No Escalation with a written reason. Near Miss, Property Damage, and Light Case cases still forward to the Incident Register, since those are real events that already happened. A plain Observation (or a patrol/general report) raises a CAPA via the Action Register instead, since it hasn\'t happened yet.</div>' +
+      '<div class="esc-note">Every case on this page is High or Critical by definition. A Critical observation must be escalated to a CAPA — no Close option. A High observation gets a real choice: a full CAPA, a quicker Action, or Close — No Escalation with a written reason. Near Miss, Property Damage, and Light Case cases still forward to the Incident Register, since those are real events that already happened. A plain Observation (or a patrol/general report) raises a CAPA or Action via the Action Register instead, since it hasn\'t happened yet.</div>' +
     '</div></div>';
 
     /* Point (Issam, 2026-10-08): this used to re-fetch obs_main/obs_risk
@@ -2150,7 +2150,15 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
       '">' + escHtml(level || 'Unknown') + (String(score)!=='' ? ' ('+escHtml(score)+')' : '') + '</span>';
 
     var levelEsc = String(level).replace(/'/g, "\\'");
-    var scoreArg = String(score)!=='' ? ",'"+String(score).replace(/'/g, "\\'")+"'" : '';
+    /* Rev.261 (Issam, voice, 2026-12-31) — scoreArg must ALWAYS fill the
+       4th positional argument now that escalate() takes a 5th (lane)
+       argument after it. Leaving it '' when score is blank used to
+       just omit the argument entirely (fine with nothing after it) —
+       now that would silently shift 'CAPA'/'ACT' into the rawRiskScore
+       slot instead of the lane slot. escalate() already treats an
+       empty string the same as "no score" (see its own undefined
+       check), so this changes nothing about that behavior. */
+    var scoreArg = ",'"+String(score).replace(/'/g, "\\'")+"'";
     if (levelLower === 'high' || levelLower === 'critical'){
       /* Rev.249 (Issam, voice, 2026-12-30) — corrected again right after
          the first pass (which routed everything here to Action
@@ -2179,14 +2187,28 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
           '<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'Incident\',\''+levelEsc+'\''+scoreArg+')">Forward to Incident Register</button>' +
           '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>';
       } else if (levelLower === 'critical') {
+        /* Rev.261 (Issam, voice, 2026-12-31) — CAPA lane now actually
+           reaches the full CAPA process (see capa-wizard.js's
+           openFromObservation fix); label changed from "Forward to
+           Action Register" to "Raise CAPA" to say so plainly, matching
+           incident-register.html's own wording. */
         actionsEl.innerHTML =
-          '<div class="esc-note" style="margin:0 0 10px">RA Level is <strong>Critical</strong> — a Critical observation must be escalated to a CAPA. Closing with no escalation is not offered here.</div>' +
-          '<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'ACT\',\''+levelEsc+'\''+scoreArg+')">Forward to Action Register</button>' +
+          '<div class="esc-note" style="margin:0 0 10px">RA Level is <strong>Critical</strong> — a Critical observation must be escalated to a CAPA. Closing with no escalation, or a lightweight Action, is not offered here.</div>' +
+          '<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'ACT\',\''+levelEsc+'\''+scoreArg+',\'CAPA\')">⚠ Raise CAPA</button>' +
           '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>';
       } else {
+        /* Rev.261 (Issam, voice, 2026-12-31) — "to have two options,
+           whether forward to CAPA or forward to Action Register":
+           High now gets three choices, same order as
+           incident-register.html's own Decide panel (CAPA, then the
+           lighter Action, then Close, confirmed in that order by
+           Issam) — Raise CAPA (full process, escalate(...,'CAPA')),
+           Raise Action (lightweight, escalate(...,'ACT')), or Close —
+           No Escalation (unchanged, still requires a written reason). */
         actionsEl.innerHTML =
-          '<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'ACT\',\''+levelEsc+'\''+scoreArg+')">Forward to Action Register</button>' +
-          '<button class="btn btn-outline-close" onclick="OBS.toggleObsCloseComment()">Close — No Escalation</button>' +
+          '<button class="btn btn-gold" onclick="OBS.escalate('+idx+',\'ACT\',\''+levelEsc+'\''+scoreArg+',\'CAPA\')">⚠ Raise CAPA</button>' +
+          '<button class="btn" onclick="OBS.escalate('+idx+',\'ACT\',\''+levelEsc+'\''+scoreArg+',\'ACT\')">➕ Raise Action</button>' +
+          '<button class="btn btn-outline-close" onclick="OBS.toggleObsCloseComment()">✕ Close — No Escalation</button>' +
           '<button class="btn modal-close" onclick="OBS.closeModal()">Cancel</button>';
         var confirmBtnHigh = document.getElementById('obs-close-confirm-btn');
         if (confirmBtnHigh) confirmBtnHigh.onclick = function(){ submitCloseNoEscalation(idx); };
@@ -2227,7 +2249,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
      once it knows its own newly-assigned ID (see openAddFromObservation
      in incident-register.html and notifySourceObservation in
      capa-wizard.js); this just records that the case was sent there. */
-  function escalate(idx, target, rawRiskLevel, rawRiskScore){
+  function escalate(idx, target, rawRiskLevel, rawRiskScore, lane){
     var r = DATA[idx];
     var ctx = {
       caseId: r['Case ID'],
@@ -2237,6 +2259,12 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
       date: (r['Date Reported'] || '').slice(0, 10),
       rawRiskLevel: rawRiskLevel || '',
       rawRiskScore: (rawRiskScore !== undefined && rawRiskScore !== null && rawRiskScore !== '') ? rawRiskScore : undefined,
+      /* Rev.261 (Issam, voice, 2026-12-31) — carried through so
+         capa-wizard.js's openFromObservation() knows whether this is
+         the full CAPA process or the lightweight Action lane; see its
+         own updated doc comment. Only meaningful when target==='ACT'
+         (the Incident Register destination has no lane concept). */
+      lane: lane || 'ACT'
     };
     try { sessionStorage.setItem('incomingObservationContext', JSON.stringify(ctx)); } catch(e){}
 
@@ -2267,7 +2295,7 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto;margin:0;font-f
        for as long as nothing has actually been saved on the other
        side — exactly the behavior asked for. */
     if (target === 'ACT'){
-      window.open('action-register.html?fromObservation=' + encodeURIComponent(r['Case ID']) + '&lane=ACT', '_blank');
+      window.open('action-register.html?fromObservation=' + encodeURIComponent(r['Case ID']) + '&lane=' + (lane || 'ACT'), '_blank');
     } else {
       window.open('incident-register.html?fromObservation=' + encodeURIComponent(r['Case ID']), '_blank');
     }

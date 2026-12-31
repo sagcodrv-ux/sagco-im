@@ -4790,7 +4790,17 @@
     resetState();
     currentStep = 1;
     state.sourceObservationCaseId = ctx.caseId || '';
-    state.lane = 'ACT';
+    /* Rev.261 (Issam, voice, 2026-12-31) — "whether forward to CAPA or
+       forward to Action Register, you get my idea" — the High-Risk
+       Observations page's Decide step now offers Raise CAPA and Raise
+       Action as two separate buttons (mirroring openFromIncident()'s
+       own ctx.lane handling just above). Before this fix, this
+       function hardcoded 'ACT' no matter what the caller asked for, so
+       there was no way to raise a full CAPA straight from an
+       Observation at all — every single Forward silently became the
+       lightweight Action lane. Default stays 'ACT' for any older
+       link/context carrying no lane at all (back-compat). */
+    state.lane = ctx.lane === 'CAPA' ? 'CAPA' : 'ACT';
     state.description = ctx.description || '';
     state.source = 'Observation';
     state.dateRaised = ctx.date || new Date().toISOString().slice(0, 10);
