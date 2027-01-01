@@ -1811,11 +1811,20 @@
      the work was really done, not the person who did it). Mirrors
      ownerFieldHTML()'s registered-users/manual-entry pattern, but the
      list is filtered to Job Title containing "Manager" and the CAPA's
-     own owner is left out of it. */
+     own owner is left out of it.
+     Rev.277 (Issam, voice, 2027-01-01) — "on the list of the approver,
+     the super admin, please." isClosureApprover_() already lets a
+     Super Admin confirm closure on ANY record regardless of who's
+     named (the existing role-based bypass), but that's not the same
+     as being able to formally NAME one as the closure approver at
+     intake — the picker only ever listed Job-Title-"Manager" users.
+     Widened the filter so anyone whose directory Job Title contains
+     "Admin" (Super Admin, Admin, etc.) is selectable here too, same
+     owner-exclusion rule applied either way. */
   function closureApproverFieldHTML(locked) {
     var dis = locked ? ' disabled' : '';
     var users = (liveUserDirectory || []).filter(function (u) {
-      if (/manager/i.test(u.title || '')) {
+      if (/manager|admin/i.test(u.title || '')) {
         return !(state.caOwnerEmail && u.email && u.email.toLowerCase() === state.caOwnerEmail.toLowerCase())
           && !(state.caOwner && u.name === state.caOwner);
       }
