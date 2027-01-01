@@ -1133,6 +1133,18 @@
        by the Owner beforehand. See submitActionProgressAndClose() and
        confirmActionClosure() below. */
     var confirmBanner = '';
+    /* Rev.289 (Issam, voice, 2027-01-01) — "there is no any indication
+       for mark and ready for completed": the only signal that "Log &
+       Mark Ready for Closure" actually worked was a transient alert()
+       popup plus the statusDisplay line up near the top of the form,
+       out of view once you're down here at the log/buttons area. Add
+       an unmissable green "Status: Completed" badge right where the
+       person is already looking — directly above the existing
+       orange "waiting for confirmation" banner — the moment Status
+       actually reaches Completed, not just a one-off alert. */
+    if (state.status === 'Completed') {
+      confirmBanner += '<div class="cw-sev-banner" style="background:#ecfdf5;border-color:#6ee7b7;color:#065f46;font-weight:700">&#9989; Status: Completed</div>';
+    }
     if (state.pendingClosureConfirmation) {
       /* Rev.287 (Issam, voice, 2027-01-01) — "entering by Issam as the
          approver... mark it as not confirmed... cancel it... return
@@ -1512,6 +1524,7 @@
         actProgressSaving = false;
         state.status = 'In Progress';
         state.pendingClosureConfirmation = false;
+        notifyActionReturnedToOwner_(reason);
         alert(state.capaId + ' returned to ' + (state.caOwner || 'the Owner') + ' — back to In Progress.');
         render();
         if (state.capaId) loadLog(state.capaId, function (entries) { renderActionProgressArea(entries); });
@@ -1521,6 +1534,38 @@
         actProgressSaving = false;
         if (btn) { btn.disabled = false; btn.textContent = '↩ Return to Owner'; }
         alert('Could not reach the live sheet: ' + err);
+      });
+  }
+
+  /* Rev.288 (Issam, voice, 2027-01-01) — "it should be one email that
+     it should be sent to the owner to continue his work": the email
+     twin of returnActionToOwner_() above, same fire-and-forget pattern
+     as notifyActionReadyForApproval_() — the write to the sheet has
+     already succeeded by the time this is called, so a failure here
+     only means the email didn't go out, never that the return itself
+     failed. */
+  function notifyActionReturnedToOwner_(reason) {
+    if (!state.caOwnerEmail) return; /* shouldn't happen — Owner email is required at save time — but never let a missing email break the return itself */
+    fetch(SHEETS_URL, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'notifyActionReturnedToOwner',
+        actionId: state.capaId,
+        ownerEmail: state.caOwnerEmail,
+        ownerName: state.caOwner,
+        approverName: currentUserName(),
+        description: state.caAction || state.description,
+        reason: reason,
+      }),
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (result) {
+        if (!(result && result.status === 'ok')) {
+          alert('Returned to owner successfully, but the email to ' + (state.caOwner || 'the owner') + ' did NOT send:\n\n' + ((result && result.message) || JSON.stringify(result)));
+        }
+      })
+      .catch(function (err) {
+        alert('Returned to owner successfully, but could not reach the server to email ' + (state.caOwner || 'the owner') + ':\n\n' + err);
       });
   }
 
