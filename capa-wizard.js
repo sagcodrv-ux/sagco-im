@@ -1390,6 +1390,13 @@
      lane's 'Closure Approval Requested' column does. */
   function notifyActionReadyForApproval_() {
     if (!state.closureApproverEmail) return; /* shouldn't happen — required at save time (Rev.275) — but never let a missing email break the save itself */
+    /* Rev.294 (Issam, voice, 2027-01-01) — "once the action is
+       completed... the email should go to the approver, CC to the
+       owner... with the owner [CC'd], don't forget the others" — the
+       approver stays the main (To:) recipient, since they're the one
+       who has to act; now also passes ownerEmail/creatorEmail so the
+       server can CC the Owner + whoever raised the Action, alongside
+       the Safety Controllers + HSEEM it already CCs. */
     fetch(SHEETS_URL, {
       method: 'POST',
       body: JSON.stringify({
@@ -1397,7 +1404,9 @@
         capaId: state.capaId,
         approverEmail: state.closureApproverEmail,
         approverName: state.closureApprover,
+        ownerEmail: state.caOwnerEmail,
         ownerName: state.caOwner,
+        creatorEmail: state.createdByEmail,
         description: state.caAction || state.description,
         severity: state.severity ? displaySeverityLabel_(state.severity.key) : '',
         dueDate: state.caDueDate,
@@ -2606,6 +2615,14 @@
      in notifyNewActionOwner() to match notifyNewCapaOwner()'s. */
   function notifyNewActionOwner_() {
     if (!state.caOwnerEmail) return;
+    /* Rev.294 (Issam, voice, 2027-01-01) — "whatever emails that it
+       should be sent to the matter of the action... the main person
+       that should be [the] two is the owner, CC to the issuer, CC to
+       the approver... all safety controllers... with a safety manager
+       the HSEEM": now passes creatorEmail/approverEmail so the server
+       can apply the same standard CC set (buildActionCcList_()) every
+       other Action-lifecycle email uses, replacing the old Patrol-
+       Manager-only CC this one had. */
     fetch(SHEETS_URL, {
       method: 'POST',
       body: JSON.stringify({
@@ -2613,6 +2630,8 @@
         actionId: state.capaId,
         ownerEmail: state.caOwnerEmail,
         ownerName: state.caOwner,
+        creatorEmail: state.createdByEmail,
+        approverEmail: state.closureApproverEmail,
         description: state.caAction,
         sourceRef: actionSourceRefLabel_(),
         severity: riskScoreLabel_(state.score) || '',
@@ -2867,7 +2886,9 @@
       body: JSON.stringify({
         action: 'notifyCapaCompleted',
         capaId: capaId,
+        ownerEmail: col('Owner Email'),
         ownerName: col('Owner'),
+        approverEmail: col('Closure Approver Email'),
         severity: col('Severity'),
         description: col('Description'),
         creatorEmail: col('Created By Email'),
@@ -3766,6 +3787,7 @@
           capaId: state.capaId,
           ownerEmail: state.caOwnerEmail,
           ownerName: state.caOwner,
+          creatorEmail: state.createdByEmail,
           description: state.description,
           severity: state.severity ? displaySeverityLabel_(state.severity.key) : '',
           dueDate: state.caDueDate,
@@ -4994,7 +5016,7 @@
             }).catch(function () { /* fire-and-forget, same reasoning as notifyIncidentResidual() */ });
           }
           if (needsClosureApproval && !alreadyRequested) {
-            notifyClosureReadyForApproval_(capaId, closureApproverEmail, col('Closure Approver'), col('Owner'), col('Description'), severity, col('Due Date'));
+            notifyClosureReadyForApproval_(capaId, closureApproverEmail, col('Closure Approver'), col('Owner'), col('Description'), severity, col('Due Date'), col('Owner Email'), col('Created By Email'));
           }
           if (needsClosureApproval) {
             alert(capaId + ' verified effective — waiting for ' + (col('Closure Approver') || 'the named closure approver') + ' to confirm closure.');
@@ -5080,7 +5102,13 @@
      Safety Controller, server-side (notifyCapaReadyForApproval in
      google-apps-script.js), for awareness regardless of the CAPA's
      actual topic. */
-  function notifyClosureReadyForApproval_(capaId, approverEmail, approverName, ownerName, description, severityKey, dueDate) {
+  /* Rev.295 (Issam, voice, 2027-01-01) — "apply the same list to every
+     CAPA email... owner as main [CC], with the issuer, approver,
+     safety manager and Safety Controllers copied": now also passes
+     ownerEmail/creatorEmail so the server can CC them (plus the
+     existing Safety Controllers + HSEEM) the same way the Action-lane
+     ready-for-closure email already does. */
+  function notifyClosureReadyForApproval_(capaId, approverEmail, approverName, ownerName, description, severityKey, dueDate, ownerEmail, creatorEmail) {
     if (!approverEmail) return; /* shouldn't happen — required at Step 4 for every CAPA (Rev.265) — but never let a missing email break the save itself */
     fetch(SHEETS_URL, {
       method: 'POST',
@@ -5089,7 +5117,9 @@
         capaId: capaId,
         approverEmail: approverEmail,
         approverName: approverName,
+        ownerEmail: ownerEmail,
         ownerName: ownerName,
+        creatorEmail: creatorEmail,
         description: description,
         severity: severityKey ? displaySeverityLabel_(severityKey) : '',
         dueDate: dueDate,
