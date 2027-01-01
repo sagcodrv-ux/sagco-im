@@ -1134,10 +1134,22 @@
        confirmActionClosure() below. */
     var confirmBanner = '';
     if (state.pendingClosureConfirmation) {
+      /* Rev.287 (Issam, voice, 2027-01-01) — "entering by Issam as the
+         approver... mark it as not confirmed... cancel it... return
+         it": the approver previously had only one option here, Confirm
+         & Close — no way to send a Completed Action back to the Owner
+         if the work genuinely isn't done. Mirrors the CAPA lane's own
+         Owner-side "Revert to In Progress" (submitRevert()) in spirit
+         — a short required reason, logged — but this one is the
+         APPROVER rejecting someone else's work, not the Owner
+         self-correcting, so it's its own function: returnActionToOwner_(). */
       confirmBanner = isClosureApprover_(state.closureApproverEmail)
         ? '<div class="cw-sev-banner" style="background:#fff7ed;border-color:#fed7aa;color:#7a4a10">⚠ This Action has been logged as done and is waiting for your confirmation before it can close.</div>'
           + residualFieldHTML_('cw-act', state.residualLikelihood, state.residualConsequence, state.residualComment)
-          + '<button class="cw-btn primary" id="cw-act-confirm-close-btn">Confirm &amp; Close Action</button>'
+          + '<button class="cw-btn primary" id="cw-act-confirm-close-btn">Confirm &amp; Close Action</button> '
+          + '<div class="cw-field" style="margin-top:14px"><label>Not actually finished? Return to owner</label>'
+          + '<textarea id="cw-act-return-reason" placeholder="What still needs to be done — this is logged automatically and the Action goes back to In Progress"></textarea></div>'
+          + '<button class="cw-btn ghost" id="cw-act-return-btn">↩ Return to Owner</button>'
         : '<div class="cw-sev-banner" style="background:#fff7ed;border-color:#fed7aa;color:#7a4a10">⚠ Logged as done — waiting for '
           + (state.closureApprover ? '<strong>' + esc(state.closureApprover) + '</strong>' : 'the named closure approver') + ' or a Super Admin to confirm before this Action can close.</div>';
     }
@@ -1176,6 +1188,8 @@
     }
     var confirmCloseBtn = document.getElementById('cw-act-confirm-close-btn');
     if (confirmCloseBtn) confirmCloseBtn.addEventListener('click', confirmActionClosure);
+    var returnBtn = document.getElementById('cw-act-return-btn');
+    if (returnBtn) returnBtn.addEventListener('click', returnActionToOwner_);
   }
 
   /* Saving-lock mirrors submitProgress()'s own guard — prevents a
@@ -1455,6 +1469,57 @@
       .catch(function (err) {
         actProgressSaving = false;
         if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Close Action'; }
+        alert('Could not reach the live sheet: ' + err);
+      });
+  }
+
+  /* Rev.287 (Issam, voice, 2027-01-01) — "entering by Issam as the
+     approver... mark it as not confirmed... return it": the named
+     Closure Approver's second option alongside Confirm & Close Action
+     — the work genuinely isn't done, so it goes back to the Owner
+     instead of closing. Same gate as confirmActionClosure()
+     (isClosureApprover_(), never the Owner themselves), but instead of
+     recording residual risk and closing, it logs the approver's
+     reason, clears Pending Closure Confirmation, and drops Status
+     back to In Progress — exactly where it sits while the Owner is
+     still working, per Rev.286 above. */
+  function returnActionToOwner_() {
+    if (actProgressSaving) return;
+    if (!isClosureApprover_(state.closureApproverEmail)) { alert('Only ' + (state.closureApprover || 'the named closure approver') + ' or a Super Admin can return this Action.'); return; }
+    var reason = val('cw-act-return-reason');
+    if (!reason.trim()) { alert('Add a short reason before returning this to the Owner — this is written to the progress log automatically.'); return; }
+    actProgressSaving = true;
+    var btn = document.getElementById('cw-act-return-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Returning…'; }
+    var logRow = {
+      'Log ID': 'LOG-' + state.capaId + '-' + Date.now(),
+      'CAPA ID': state.capaId,
+      'Date': new Date().toISOString().split('T')[0],
+      'Note': 'Returned to owner by ' + currentUserName() + ' — not yet confirmed: ' + reason,
+      'Photo URL': '',
+      'Logged By': currentUserName(),
+      'Status Change': '→ In Progress',
+    };
+    fetch(SHEETS_URL + '?action=write&tab=' + LOG_TAB, { method: 'POST', body: JSON.stringify([logRow]) })
+      .then(function (r) { return r.json(); })
+      .then(function () {
+        return fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
+          method: 'POST', body: JSON.stringify({ 'Status': 'In Progress', 'Pending Closure Confirmation': '' }),
+        });
+      })
+      .then(function (r) { return r.json(); })
+      .then(function () {
+        actProgressSaving = false;
+        state.status = 'In Progress';
+        state.pendingClosureConfirmation = false;
+        alert(state.capaId + ' returned to ' + (state.caOwner || 'the Owner') + ' — back to In Progress.');
+        render();
+        if (state.capaId) loadLog(state.capaId, function (entries) { renderActionProgressArea(entries); });
+        if (global.reloadLive) reloadLive();
+      })
+      .catch(function (err) {
+        actProgressSaving = false;
+        if (btn) { btn.disabled = false; btn.textContent = '↩ Return to Owner'; }
         alert('Could not reach the live sheet: ' + err);
       });
   }
