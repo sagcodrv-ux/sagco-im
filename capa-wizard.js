@@ -1476,12 +1476,47 @@
         notifyForkliftInspectionActionCompleted();
         notifyLotoJobActionCompleted();
         notifyFireExtinguisherRoundActionCompleted();
+        notifyActionClosed_();
         alert(state.capaId + ' closure confirmed — marked Closed.'); closeWizard(); if (global.reloadLive) reloadLive();
       })
       .catch(function (err) {
         actProgressSaving = false;
         if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Close Action'; }
         alert('Could not reach the live sheet: ' + err);
+      });
+  }
+
+  /* Rev.290 (Issam, voice, 2027-01-01) — "is there any email for the
+     owner that the approver closed the action or not?" — there wasn't;
+     confirmActionClosure() notified every source register (incident,
+     drill, LOTO audit, etc.) but never told the Owner or whoever
+     raised the Action that the approver actually closed it out. "The
+     owner and whoever raised the action... with the CC of the safety
+     manager, which they have the HSEEM" — reuses getHseemEmail_() via
+     the server, same lookup already used for the Critical-Action
+     alert (Rev.121), not a new role guess. */
+  function notifyActionClosed_() {
+    if (!state.caOwnerEmail && !state.createdByEmail) return; /* nobody to tell */
+    fetch(SHEETS_URL, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'notifyActionClosed',
+        actionId: state.capaId,
+        ownerEmail: state.caOwnerEmail,
+        ownerName: state.caOwner,
+        creatorEmail: state.createdByEmail,
+        approverName: currentUserName(),
+        description: state.caAction || state.description,
+      }),
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (result) {
+        if (!(result && result.status === 'ok')) {
+          alert('Closure confirmed successfully, but the closure email did NOT send:\n\n' + ((result && result.message) || JSON.stringify(result)));
+        }
+      })
+      .catch(function (err) {
+        alert('Closure confirmed successfully, but could not reach the server to send the closure email:\n\n' + err);
       });
   }
 
