@@ -1009,7 +1009,20 @@
        form in that case anyway). The residual block that used to live
        here, keyed off the dropdown, moved into the progress-log area's
        own confirm-closure step — see renderActionProgressArea(). */
-    var statusOptions = state.status === 'Closed' ? ['Open', 'In Progress', 'Closed'] : ['Open', 'In Progress'];
+    /* Rev.280 (Issam, voice, 2027-01-01) — "the status open or in
+       progress... should not be changed [manually]... if there is any
+       log update, it will be considered as in progress." Mirrors the
+       full CAPA lane's own submitProgress() behavior (Rev.271 — "once
+       I add any progress text, status in progress will be automatic"),
+       which Actions never got: Status here is no longer a dropdown the
+       Owner picks at all — it's a plain read-only display, driven
+       entirely by whether a progress entry has been logged yet (see
+       submitActionProgress()/submitActionProgressAndClose() below,
+       which now PATCH Status to 'In Progress' server-side themselves,
+       the same way submitProgress() already does for the CAPA lane). */
+    var statusDisplay = '<div class="cw-field"><label>Status</label>'
+      + '<div style="font-size:12px;color:#1B2A4A;padding:4px 0"><strong>' + esc(state.status || 'Open') + '</strong></div>'
+      + '<div class="cw-hint">Set automatically — Open until the first progress update, In Progress once one is logged, Closed only once ' + esc(state.closureApprover || 'the named closure approver') + ' (or a Super Admin) confirms. Not a status you pick here.</div></div>';
     /* Rev.276 (Issam, voice, 2027-01-01) — "the owner can have the
        ability to change the basic data that is done by the initiator...
        could the manager or the owner do this one?" Step-1-equivalent
@@ -1045,26 +1058,16 @@
       + closureApproverFieldHTML(locked)
       + '<div class="cw-field"><label>Due date</label>'
       + '<input type="date" id="cw-act-due"' + actDis + ' value="' + esc(state.caDueDate) + '"></div>'
-      + '<div class="cw-field"><label>Status</label>'
-      + '<select id="cw-act-status">' + statusOptions.map(function (o) {
-        return '<option' + (o === state.status ? ' selected' : '') + (o === 'Closed' ? ' disabled' : '') + '>' + o + '</option>';
-      }).join('') + '</select>'
-      + '<div class="cw-hint">Closing is a separate step, confirmed below by the named closure approver — not a status you pick here.</div></div>'
+      + statusDisplay
       + residualRecap
       + progressHtml;
   }
-  /* Rev.275 (Issam, voice, 2027-01-01) — 'Closed' is no longer a
-     selectable option in the Status dropdown at all (see
-     actionFormHtml()'s statusOptions — it only ever appears, disabled,
-     once an Action already IS Closed), so there's no longer a live
-     residual block to insert/remove here. Kept only as a plain change
-     listener so state.status stays in sync if the dropdown value is
-     ever read elsewhere before a re-render. */
-  function wireActionStatus_() {
-    var statusSel = document.getElementById('cw-act-status');
-    if (!statusSel) return;
-    statusSel.addEventListener('change', function () { state.status = statusSel.value; });
-  }
+  /* Rev.280 (Issam, voice, 2027-01-01) — Status is no longer a
+     dropdown at all (see statusDisplay above — it's a plain read-only
+     div now), so there's nothing left to wire a change listener to.
+     Kept as a no-op so the one call site (render()) doesn't need its
+     own special-casing if this is ever reintroduced. */
+  function wireActionStatus_() {}
 
   /* Fills in #cw-act-progress-area once loadLog() resolves — same feed
      styling as the full CAPA Implementation panel's log, plus a
@@ -1076,11 +1079,20 @@
   function renderActionProgressArea(entries) {
     var area = document.getElementById('cw-act-progress-area');
     if (!area) return;
+    /* Rev.281 (Issam, voice, 2027-01-01) — "the progress text is not
+       showing once we confirm log update": this note div never had an
+       explicit text color, unlike its CAPA-lane twin in renderImplBody()
+       (fixed back at Rev.271/273) — on a dark-themed page it could
+       inherit a light color and become invisible against this card's
+       light (#f9fafb) background, which is exactly what "not showing"
+       looks like even though the entry really did save. Also added the
+       Status Change annotation renderImplBody() already shows, since
+       Rev.280 just below now actually produces one ("→ In Progress"). */
     var feed = entries.length
       ? entries.map(function (e) {
           return '<div style="border-left:3px solid #C9A84C;padding:8px 12px;margin-bottom:8px;background:#f9fafb;border-radius:0 6px 6px 0">'
-            + '<div style="font-size:10.5px;color:#7a869a">' + esc(e.date) + ' · ' + esc(e.by) + '</div>'
-            + '<div style="font-size:12px;margin-top:3px">' + esc(e.note) + '</div>'
+            + '<div style="font-size:10.5px;color:#7a869a">' + esc(e.date) + ' · ' + esc(e.by) + (e.change ? ' · <strong>' + esc(e.change) + '</strong>' : '') + '</div>'
+            + '<div style="font-size:12px;margin-top:3px;color:#1B2A4A">' + esc(e.note) + '</div>'
             + (e.photo ? '<a href="' + esc(e.photo) + '" target="_blank" style="font-size:11px;color:#1565C0">📎 View attached evidence</a>' : '')
             + '</div>';
         }).join('')
@@ -1119,6 +1131,12 @@
         + '<textarea id="cw-act-note" placeholder="What was done since the last update"></textarea></div>'
         + '<div class="cw-field"><label>Evidence file (optional)</label>'
         + '<input type="file" id="cw-act-evidence-file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation">'
+        /* Rev.282 (Issam, voice, 2027-01-01) — "on the evidence file...
+           the name of the file should show within that rectangle" —
+           same gap the CAPA Implementation panel already solved
+           (impl-photo-name, Rev.269): the browser gives no obvious
+           confirmation once a file is picked. Mirrors that fix here. */
+        + '<div class="cw-hint" id="cw-act-evidence-name" style="margin-top:4px"></div>'
         + '<div class="cw-hint">Photo, PDF, Word, Excel, or PowerPoint — whatever the actual evidence is.</div></div>'
         + '<button class="cw-btn ghost" id="cw-act-log-btn">Log Update</button> '
         + (state.pendingClosureConfirmation
@@ -1130,6 +1148,13 @@
     if (logBtn) logBtn.addEventListener('click', submitActionProgress);
     var logCloseBtn = document.getElementById('cw-act-log-close-btn');
     if (logCloseBtn) logCloseBtn.addEventListener('click', submitActionProgressAndClose);
+    /* Rev.282 — see cw-act-evidence-name above; mirrors impl-photo's own wiring exactly. */
+    var actEvidenceInput = document.getElementById('cw-act-evidence-file');
+    var actEvidenceNameEl = document.getElementById('cw-act-evidence-name');
+    if (actEvidenceInput && actEvidenceNameEl) actEvidenceInput.addEventListener('change', function () {
+      var f = actEvidenceInput.files && actEvidenceInput.files[0];
+      actEvidenceNameEl.textContent = f ? ('📎 ' + f.name + ' — ready to upload') : '';
+    });
     if (state.pendingClosureConfirmation && isClosureApprover_(state.closureApproverEmail)) {
       wireResidualCompare_('cw-act', state.score);
     }
@@ -1152,6 +1177,14 @@
     if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
 
     uploadEvidence(file, state.capaId, function (evidenceLink) {
+      /* Rev.280 (Issam, voice, 2027-01-01) — "if there is any log
+         update directly, it will be considered as in progress": mirrors
+         submitProgress()'s effectiveStatusChange (the CAPA lane's own
+         Rev.271 fix) — the FIRST log entry on a still-Open Action
+         flips it to In Progress by itself, server-side; every log
+         entry after that leaves Status alone (only confirmActionClosure()
+         ever sets Closed). */
+      var flipToInProgress = state.status === 'Open';
       var logRow = {
         'Log ID': 'LOG-' + state.capaId + '-' + Date.now(),
         'CAPA ID': state.capaId,
@@ -1159,18 +1192,33 @@
         'Note': note,
         'Photo URL': evidenceLink || '',
         'Logged By': currentUserName(),
-        'Status Change': '',
+        'Status Change': flipToInProgress ? '→ In Progress' : '',
       };
       fetch(SHEETS_URL + '?action=write&tab=' + LOG_TAB, { method: 'POST', body: JSON.stringify([logRow]) })
         .then(function (r) { return r.json(); })
         .then(function (result) {
-          actProgressSaving = false;
           if (!(result && result.status === 'ok')) {
+            actProgressSaving = false;
             if (btn) { btn.disabled = false; btn.textContent = 'Log Update'; }
             alert('Log entry did not confirm success: ' + JSON.stringify(result) + '\nConfirm the "' + LOG_TAB + '" tab exists on the live sheet with the right headers.');
             return;
           }
-          loadLog(state.capaId, function (entries) { renderActionProgressArea(entries); });
+          function finish() {
+            actProgressSaving = false;
+            if (btn) { btn.disabled = false; btn.textContent = 'Log Update'; }
+            render();
+            loadLog(state.capaId, function (entries) { renderActionProgressArea(entries); });
+          }
+          if (flipToInProgress) {
+            fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
+              method: 'POST', body: JSON.stringify({ 'Status': 'In Progress' }),
+            })
+              .then(function (r) { return r.json(); })
+              .then(function () { state.status = 'In Progress'; finish(); if (global.reloadLive) reloadLive(); })
+              .catch(function (err) { finish(); alert('Log saved, but the automatic status update failed to reach the live sheet: ' + err); });
+          } else {
+            finish();
+          }
         })
         .catch(function (err) {
           actProgressSaving = false;
@@ -1214,6 +1262,13 @@
        confirmActionClosure() below, where they also record the
        residual risk themselves — the Owner is never asked for it
        here. */
+    /* Rev.280 (Issam, voice, 2027-01-01) — "if there is any log update
+       directly, it will be considered as in progress": this counts as
+       a log update too, so an Action still sitting at Open when the
+       Owner jumps straight to "ready for closure" (no earlier plain
+       log entry) gets the same automatic Open→In Progress flip,
+       folded into the one Pending-Closure-Confirmation PATCH below. */
+    var flipToInProgress = state.status === 'Open';
     uploadEvidence(file, state.capaId, function (evidenceLink) {
       var logRow = {
         'Log ID': 'LOG-' + state.capaId + '-' + Date.now(),
@@ -1232,19 +1287,22 @@
             alert('Log entry did not confirm success: ' + JSON.stringify(result) + '\nConfirm the "' + LOG_TAB + '" tab exists on the live sheet with the right headers.');
             return;
           }
-          /* Status is left exactly as it was (still Open/In Progress,
-             never forced to Closed) — only the Pending Closure
-             Confirmation flag changes, so every other part of the
+          /* Status only ever moves Open -> In Progress here (never
+             forced to Closed) — the Pending Closure Confirmation flag
+             is what actually gates closure, so every other part of the
              system (overdue scans, the register's own open/closed
              filters) keeps treating this Action as not yet done, which
              is correct: it isn't, until the named approver confirms. */
+          var patchBody = { 'Pending Closure Confirmation': 'Yes' };
+          if (flipToInProgress) patchBody['Status'] = 'In Progress';
           fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
-            method: 'POST', body: JSON.stringify({ 'Pending Closure Confirmation': 'Yes' }),
+            method: 'POST', body: JSON.stringify(patchBody),
           })
             .then(function (r) { return r.json(); })
             .then(function () {
               actProgressSaving = false;
               state.pendingClosureConfirmation = true;
+              if (flipToInProgress) state.status = 'In Progress';
               notifyActionReadyForApproval_();
               alert(state.capaId + ' logged as done — waiting for ' + (state.closureApprover || 'the named closure approver') + ' to confirm closure.');
               render();
@@ -1388,7 +1446,11 @@
   function onSaveAction() {
     state.caAction = val('cw-act-desc');
     state.caDueDate = val('cw-act-due');
-    state.status = val('cw-act-status');
+    /* Rev.280 — Status is no longer a field on this form at all (see
+       actionFormHtml()'s statusDisplay) — whatever's already in
+       state.status (Open, or In Progress once a log entry exists)
+       passes through unchanged on save. Reading a 'cw-act-status'
+       element that no longer exists would silently blank it out. */
     if (document.getElementById('cw-owner')) { state.caOwner = val('cw-owner'); state.caOwnerEmail = val('cw-owner-email'); }
     /* Rev.275 (Issam, voice, 2027-01-01) — closure approver, named by
        whoever raises/edits this Action, same select-vs-manual-entry
