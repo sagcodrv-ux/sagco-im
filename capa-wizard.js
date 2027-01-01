@@ -1038,7 +1038,7 @@
        the same way submitProgress() already does for the CAPA lane). */
     var statusDisplay = '<div class="cw-field"><label>Status</label>'
       + '<div style="font-size:12px;color:#1B2A4A;padding:4px 0"><strong>' + esc(state.status || 'Open') + '</strong></div>'
-      + '<div class="cw-hint">Set automatically — Open until the first progress update, In Progress once one is logged, Closed only once ' + esc(state.closureApprover || 'the named closure approver') + ' (or a Super Admin) confirms. Not a status you pick here.</div></div>';
+      + '<div class="cw-hint">Set automatically — Open until the first progress update, In Progress while work continues, Completed once marked ready for closure, Closed only once ' + esc(state.closureApprover || 'the named closure approver') + ' (or a Super Admin) confirms. Not a status you pick here.</div></div>';
     /* Rev.276 (Issam, voice, 2027-01-01) — "the owner can have the
        ability to change the basic data that is done by the initiator...
        could the manager or the owner do this one?" Step-1-equivalent
@@ -1278,13 +1278,20 @@
        confirmActionClosure() below, where they also record the
        residual risk themselves — the Owner is never asked for it
        here. */
-    /* Rev.280 (Issam, voice, 2027-01-01) — "if there is any log update
-       directly, it will be considered as in progress": this counts as
-       a log update too, so an Action still sitting at Open when the
-       Owner jumps straight to "ready for closure" (no earlier plain
-       log entry) gets the same automatic Open→In Progress flip,
-       folded into the one Pending-Closure-Confirmation PATCH below. */
-    var flipToInProgress = state.status === 'Open';
+    /* Rev.286 (Issam, voice, 2027-01-01) — "it should be mentioned as
+       completed... it should reach the level of completed" — corrects
+       Rev.280/285: while the Owner is still working, a plain log
+       entry (submitActionProgress()) still just flips Open→In
+       Progress. But THIS button — "Log & Mark Ready for Closure" — is
+       the Owner saying the work itself is done, exactly like the full
+       CAPA lane's own Open→In Progress→Completed→Closed ladder
+       (renderImplBody()/submitProgress()'s 'nextAction' advancing to
+       Completed). So Status now always moves to 'Completed' here,
+       never just 'In Progress' — Completed is what "done, awaiting the
+       named approver" actually means on this register, matching the
+       CAPA lane's own convention; only confirmActionClosure() (the
+       approver's own confirm step) ever moves it on from there, to
+       Closed. */
     uploadEvidence(file, state.capaId, function (evidenceLink) {
       var logRow = {
         'Log ID': 'LOG-' + state.capaId + '-' + Date.now(),
@@ -1293,7 +1300,7 @@
         'Note': note,
         'Photo URL': evidenceLink || '',
         'Logged By': currentUserName(),
-        'Status Change': '→ Pending Closure Confirmation',
+        'Status Change': '→ Completed',
       };
       fetch(SHEETS_URL + '?action=write&tab=' + LOG_TAB, { method: 'POST', body: JSON.stringify([logRow]) })
         .then(function (r) { return r.json(); })
@@ -1303,24 +1310,24 @@
             alert('Log entry did not confirm success: ' + JSON.stringify(result) + '\nConfirm the "' + LOG_TAB + '" tab exists on the live sheet with the right headers.');
             return;
           }
-          /* Status only ever moves Open -> In Progress here (never
-             forced to Closed) — the Pending Closure Confirmation flag
-             is what actually gates closure, so every other part of the
+          /* Status moves to Completed here (never straight to Closed)
+             — the Pending Closure Confirmation flag alongside it is
+             what the register's own needsApprovalBadge() actually
+             keys off, and confirmActionClosure() is the only place
+             Status ever becomes Closed — so every other part of the
              system (overdue scans, the register's own open/closed
              filters) keeps treating this Action as not yet done, which
              is correct: it isn't, until the named approver confirms. */
-          var patchBody = { 'Pending Closure Confirmation': 'Yes' };
-          if (flipToInProgress) patchBody['Status'] = 'In Progress';
           fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
-            method: 'POST', body: JSON.stringify(patchBody),
+            method: 'POST', body: JSON.stringify({ 'Pending Closure Confirmation': 'Yes', 'Status': 'Completed' }),
           })
             .then(function (r) { return r.json(); })
             .then(function () {
               actProgressSaving = false;
               state.pendingClosureConfirmation = true;
-              if (flipToInProgress) state.status = 'In Progress';
+              state.status = 'Completed';
               notifyActionReadyForApproval_();
-              alert(state.capaId + ' logged as done — waiting for ' + (state.closureApprover || 'the named closure approver') + ' to confirm closure.');
+              alert(state.capaId + ' marked Completed — waiting for ' + (state.closureApprover || 'the named closure approver') + ' to confirm closure.');
               render();
               if (state.capaId) loadLog(state.capaId, function (entries) { renderActionProgressArea(entries); });
               if (global.reloadLive) reloadLive();
