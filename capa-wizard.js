@@ -738,6 +738,12 @@
   function currentUserName() {
     return (global.IMS_AUTH && IMS_AUTH.getUser()) ? IMS_AUTH.getUser().name : 'Unknown';
   }
+  /* Rev.291 (Issam, voice, 2027-01-01) — needed so notifyActionReturnedToOwner_()
+     can also email the approver their own confirmation copy, not just
+     the Owner — currentUserName() alone never carried an email. */
+  function currentUserEmail() {
+    return (global.IMS_AUTH && IMS_AUTH.getUser()) ? (IMS_AUTH.getUser().email || '') : '';
+  }
   /* Rev.233 (Issam, voice, 2026-12-29) — "at least once the user
      specify the person [who closes it]... because perhaps it can be
      the safety manager, perhaps it can be... the plant manager...
@@ -1581,6 +1587,12 @@
      failed. */
   function notifyActionReturnedToOwner_(reason) {
     if (!state.caOwnerEmail) return; /* shouldn't happen — Owner email is required at save time — but never let a missing email break the return itself */
+    /* Rev.292 (Issam, voice, 2027-01-01) — "it should be sent to the
+       owner, CC to the issuer, and the approver with the HSE
+       manager": refines Rev.291 — To: Owner only now; CC: whoever
+       raised the Action (Created By Email), the Approver's own
+       confirmation copy, and the HSEEM (server adds that CC the same
+       way notifyActionClosed() already does). */
     fetch(SHEETS_URL, {
       method: 'POST',
       body: JSON.stringify({
@@ -1588,6 +1600,8 @@
         actionId: state.capaId,
         ownerEmail: state.caOwnerEmail,
         ownerName: state.caOwner,
+        creatorEmail: state.createdByEmail,
+        approverEmail: currentUserEmail(),
         approverName: currentUserName(),
         description: state.caAction || state.description,
         reason: reason,
@@ -4844,6 +4858,7 @@
           .then(function () {
             actReopenSaving = false;
             state.status = 'In Progress';
+            notifyActionReopened_(reason);
             alert(capaId + ' reopened — back to In Progress.');
             render();
             if (global.reloadLive) reloadLive();
@@ -4851,6 +4866,39 @@
           .catch(function (err) { actReopenSaving = false; if (btn) { btn.disabled = false; btn.textContent = '↩ Reopen (back to In Progress)'; } alert('Log saved, but reopening failed to reach the live sheet: ' + err); });
       })
       .catch(function (err) { actReopenSaving = false; if (btn) { btn.disabled = false; btn.textContent = '↩ Reopen (back to In Progress)'; } alert('Could not reach the live sheet: ' + err); });
+  }
+
+  /* Rev.292 (Issam, voice, 2027-01-01) — "the email of reopen an
+     action once the action already closed... to show that the action
+     is reopened, CC to the issuer, and CC to the owner... and CC to
+     the HSE manager": submitReopenAction() above never emailed anyone
+     at all before this. To: the Owner (they're the one who has to act
+     on it again); CC: whoever raised the Action + the HSEEM — same
+     "To owner, CC the rest" shape as notifyActionReturnedToOwner_(). */
+  function notifyActionReopened_(reason) {
+    if (!state.caOwnerEmail) return;
+    fetch(SHEETS_URL, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'notifyActionReopened',
+        actionId: state.capaId,
+        ownerEmail: state.caOwnerEmail,
+        ownerName: state.caOwner,
+        creatorEmail: state.createdByEmail,
+        reopenedByName: currentUserName(),
+        description: state.caAction || state.description,
+        reason: reason,
+      }),
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (result) {
+        if (!(result && result.status === 'ok')) {
+          alert('Reopened successfully, but the reopen email did NOT send:\n\n' + ((result && result.message) || JSON.stringify(result)));
+        }
+      })
+      .catch(function (err) {
+        alert('Reopened successfully, but could not reach the server to send the reopen email:\n\n' + err);
+      });
   }
 
   function submitVerification(capaId, headers, row) {
