@@ -1818,13 +1818,20 @@
      named (the existing role-based bypass), but that's not the same
      as being able to formally NAME one as the closure approver at
      intake — the picker only ever listed Job-Title-"Manager" users.
-     Widened the filter so anyone whose directory Job Title contains
-     "Admin" (Super Admin, Admin, etc.) is selectable here too, same
-     owner-exclusion rule applied either way. */
+     Rev.278 (Issam, voice, 2027-01-01) — Rev.277 matched "admin"
+     against Job Title, which never worked: the User Register sheet
+     keeps Role (superadmin/admin/editor/contributor/viewer) and Job
+     Title (e.g. "IMS Coordinator") as two separate columns, and
+     loadUserDirectory() didn't even read Role before now. Fixed for
+     real: match on the user's actual Role (admin/superadmin) OR Job
+     Title containing "manager" — so Issam (Role=superadmin, Job
+     Title="IMS Coordinator") now shows up by Role even though his
+     title never said "admin" anywhere. Same owner-exclusion rule
+     either way. */
   function closureApproverFieldHTML(locked) {
     var dis = locked ? ' disabled' : '';
     var users = (liveUserDirectory || []).filter(function (u) {
-      if (/manager|admin/i.test(u.title || '')) {
+      if (/manager/i.test(u.title || '') || /^(admin|superadmin)$/i.test(u.role || '')) {
         return !(state.caOwnerEmail && u.email && u.email.toLowerCase() === state.caOwnerEmail.toLowerCase())
           && !(state.caOwner && u.name === state.caOwner);
       }
@@ -4873,6 +4880,21 @@
 
   var liveUserDirectory = null; /* cached for the wizard session once loaded */
 
+  /* Rev.278 (Issam, voice, 2027-01-01) — "I don't see the name of the
+     super admin... why I don't see it?" Root cause of Rev.277 not
+     actually working: the User Register sheet has Role and Job Title
+     as two SEPARATE columns (confirmed headers: User ID, Full Name,
+     Username, Role, Job Title, Department, Email, Account Status,
+     Can Add, Can Edit, Can Upload Files, Can Manage Users, Notes,
+     Password Hash — roles are superadmin/admin/editor/contributor/
+     viewer). Issam's own Job Title is "IMS Coordinator" — it was never
+     going to contain the word "admin" no matter how the regex was
+     worded, because Super Admin is his Role, not his Job Title, and
+     loadUserDirectory() below never even read the Role column into
+     liveUserDirectory in the first place. Fixed properly this time:
+     read Role here, and closureApproverFieldHTML() now matches on
+     actual Role (admin/superadmin) OR Job Title containing "manager",
+     instead of guessing "admin" out of a job-title string. */
   function loadUserDirectory(cb) {
     if (liveUserDirectory) { cb(); return; }
     fetch(SHEETS_URL + '?tab=users&action=read')
@@ -4881,10 +4903,16 @@
         var headers = data.headers || [];
         var nameIdx = headers.indexOf('Full Name'), titleIdx = headers.indexOf('Job Title');
         var emailIdx = headers.indexOf('Email'), statusIdx = headers.indexOf('Account Status');
+        var roleIdx = headers.indexOf('Role');
         liveUserDirectory = (data.rows || [])
           .filter(function (r) { return statusIdx < 0 || String(r[statusIdx]).toLowerCase() === 'active'; })
           .map(function (r) {
-            return { name: r[nameIdx] || '', title: titleIdx >= 0 ? (r[titleIdx] || '') : '', email: emailIdx >= 0 ? (r[emailIdx] || '') : '' };
+            return {
+              name: r[nameIdx] || '',
+              title: titleIdx >= 0 ? (r[titleIdx] || '') : '',
+              email: emailIdx >= 0 ? (r[emailIdx] || '') : '',
+              role: roleIdx >= 0 ? (r[roleIdx] || '') : '',
+            };
           })
           .filter(function (u) { return u.name && u.email; });
         /* Live sheet not populated yet — fall back to this browser's local
@@ -4893,13 +4921,13 @@
         if (!liveUserDirectory.length && global.IMS_AUTH && IMS_AUTH.getUsers) {
           liveUserDirectory = IMS_AUTH.getUsers()
             .filter(function (u) { return u.status === 'Active' && u.email; })
-            .map(function (u) { return { name: u.name, title: u.title, email: u.email }; });
+            .map(function (u) { return { name: u.name, title: u.title, email: u.email, role: u.role || '' }; });
         }
         cb();
       })
       .catch(function () {
         liveUserDirectory = (global.IMS_AUTH && IMS_AUTH.getUsers)
-          ? IMS_AUTH.getUsers().filter(function (u) { return u.status === 'Active' && u.email; }).map(function (u) { return { name: u.name, title: u.title, email: u.email }; })
+          ? IMS_AUTH.getUsers().filter(function (u) { return u.status === 'Active' && u.email; }).map(function (u) { return { name: u.name, title: u.title, email: u.email, role: u.role || '' }; })
           : [];
         cb();
       });
