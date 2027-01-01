@@ -1613,6 +1613,17 @@
       + '<div class="cw-hint">Critical ≥20 · Major 12–19 · Minor 6–11 (proc-c10.html §5)' + (state.lockedFromIncident ? ' — derived from the incident\'s RA Level, not typed in' : '') + '</div></div>'
       + sevBanner
       + ownerFieldHTML(locked)
+      /* Rev.274 (Issam, voice, 2026-12-31) — "what do you think better?
+         I'd have the initiator pick the approver, at Step 1... if the
+         owner picks who verifies their own work, they could choose
+         someone easy" — moved here from Step 4 (stepCAPlan()), where
+         the OWNER used to name their own Closure Approver. Step 1 is
+         editable only by the creator/initiator (canEditStep1(), same
+         lock as every other field above), so this now puts the
+         approver choice in the initiator's hands, alongside the Owner
+         choice, before the CAPA is ever handed off. Step 4 now only
+         shows who was already named, read-only — see stepCAPlan(). */
+      + closureApproverFieldHTML(locked)
       + (locked ? '' : '<div class="cw-sev-banner neutral">A CAPA can be raised with only this step completed — Containment, RCA and the Corrective Action Plan can be added later by whoever picks it up. Use <strong>Save &amp; Continue Later</strong> below.</div>');
   }
 
@@ -1721,23 +1732,27 @@
   // define who's the person that will close it... it's a
   // responsibility" — not approving anything yet.
   function stepCAPlan(locked) {
-    /* Rev.265 (Issam, voice, 2026-12-31) — "whatever CAPA, for all
-       process CAPA, it should be closed by the approver" — the named
-       Closure Approver is no longer Critical/Major-only; every CAPA,
-       Minor included, now names one here, and only that person (or a
-       Super Admin) can verify/close it — see renderImplBody()'s
-       isClosureApprover_() gate below, replacing the old plain-Admin
-       canClose() gate entirely. */
-    var needsApproval = true;
     var dis = locked ? ' disabled' : '';
     var ro = locked ? ' readonly' : '';
+    /* Rev.274 (Issam, voice, 2026-12-31) — the Closure Approver field
+       itself moved to Step 1 (stepIntake()), chosen by the initiator,
+       not the Owner — see that function's own comment. This step now
+       only shows who was already named, read-only: the Owner can see
+       it but never change it here, same principle as the rest of the
+       approval chain (the person doing the work doesn't pick who
+       checks it). */
+    var closureApproverSummary = state.closureApprover
+      ? '<div class="cw-field"><label>Closure approver</label><div style="font-size:12px;color:#1B2A4A;padding:4px 0">'
+        + esc(state.closureApprover) + (state.closureApproverEmail ? ' (' + esc(state.closureApproverEmail) + ')' : '')
+        + '</div><div class="cw-hint">Named by the initiator at Step 1 — not editable here.</div></div>'
+      : '<div class="cw-hint" style="color:#B71C1C">No closure approver was named at Step 1 — go back to Step 1 to fix this before finishing.</div>';
     return progressLockBanner_(locked)
       + '<div class="cw-field"><label>Corrective action</label>'
       + '<textarea id="cw-ca-action"' + ro + ' placeholder="Leave blank if not yet defined — the CAPA to date via Save & Continue Later">' + esc(state.caAction) + '</textarea></div>'
       + '<div class="cw-field"><label>Due date</label>'
       + '<input type="date" id="cw-ca-due"' + dis + ' value="' + esc(state.caDueDate) + '">'
       + (state.severity ? '<div class="cw-hint">Closure target for ' + displaySeverityLabel_(state.severity.key) + ': ' + state.severity.closureDays + ' days from raise date.</div>' : '') + '</div>'
-      + (needsApproval ? closureApproverFieldHTML(locked) : '');
+      + closureApproverSummary;
   }
 
   /* Rev.233 (Issam, voice, 2026-12-29) — "let's put the dropdown... it
@@ -1793,11 +1808,19 @@
      select, evidence file) — without this, typing something into
      Description/Source/Date and then touching any of those three
      would silently wipe it, since a full re-render always rebuilds
-     from state, and state was never updated except on Next/Save. */
+     from state, and state was never updated except on Next/Save.
+     Rev.274 (Issam, voice, 2026-12-31) — now also covers the Owner's
+     and Closure Approver's own manual-entry text fields (when either
+     is in manual mode rather than picked from the directory select),
+     since moving Closure Approver onto this same, busier Step 1 screen
+     made this exact wipe-on-unrelated-re-render risk more likely to
+     actually hit, not just theoretical. */
   function syncStep1UntouchedFields() {
     if (document.getElementById('cw-desc')) state.description = val('cw-desc');
     if (document.getElementById('cw-source')) state.source = val('cw-source');
     if (document.getElementById('cw-date')) state.dateRaised = val('cw-date');
+    if (document.getElementById('cw-owner')) { state.caOwner = val('cw-owner'); state.caOwnerEmail = val('cw-owner-email'); }
+    if (document.getElementById('cw-closure-approver')) { state.closureApprover = val('cw-closure-approver'); state.closureApproverEmail = val('cw-closure-approver-email'); }
   }
 
   function bindStepEvents() {
@@ -1868,16 +1891,9 @@
       state.dateRaised = val('cw-date'); state.score = val('cw-score');
       state.severity = classify(state.score);
       if (document.getElementById('cw-owner')) { state.caOwner = val('cw-owner'); state.caOwnerEmail = val('cw-owner-email'); }
-    } else if (currentStep === 2) {
-      state.containment = val('cw-containment'); state.containmentDate = val('cw-cont-date');
-    } else if (currentStep === 3) {
-      var lockedMethod = state.severity ? rcaOptionsFor(state.severity).locked : null;
-      state.rcaMethod = lockedMethod || val('cw-rca-method') || 'five_why';
-      state.rcaDetail = val('cw-rca-detail');
-      state.rcaImmediateCause = val('cw-rca-immediate');
-      state.rcaSystemContributor = val('cw-rca-system');
-    } else if (currentStep === 4) {
-      state.caAction = val('cw-ca-action'); state.caDueDate = val('cw-ca-due');
+      /* Rev.274 — Closure Approver fields moved here from Step 4, same
+         collection logic (select vs. manual-entry fallback), since the
+         initiator now names the approver alongside the Owner. */
       if (document.getElementById('cw-closure-approver-select')) {
         state.closureApprover = val('cw-closure-approver-select');
         var caOpt = document.getElementById('cw-closure-approver-select');
@@ -1887,6 +1903,18 @@
         state.closureApprover = val('cw-closure-approver');
         state.closureApproverEmail = val('cw-closure-approver-email');
       }
+    } else if (currentStep === 2) {
+      state.containment = val('cw-containment'); state.containmentDate = val('cw-cont-date');
+    } else if (currentStep === 3) {
+      var lockedMethod = state.severity ? rcaOptionsFor(state.severity).locked : null;
+      state.rcaMethod = lockedMethod || val('cw-rca-method') || 'five_why';
+      state.rcaDetail = val('cw-rca-detail');
+      state.rcaImmediateCause = val('cw-rca-immediate');
+      state.rcaSystemContributor = val('cw-rca-system');
+    } else if (currentStep === 4) {
+      /* Rev.274 — Closure Approver is read-only here now; nothing to
+         collect, it's already in state from Step 1. */
+      state.caAction = val('cw-ca-action'); state.caDueDate = val('cw-ca-due');
     }
   }
 
@@ -1901,6 +1929,15 @@
     }
     if (currentStep === 1 && !state.caOwnerEmail) {
       alert('Owner email is required — overdue reminders are sent there automatically.');
+      return;
+    }
+    /* Rev.274 (Issam, voice, 2026-12-31) — Closure Approver moved here
+       from Step 4: named by the initiator, at intake, alongside the
+       Owner — not by the Owner later (see stepIntake()'s own comment
+       for why). Required before Step 1 can even be left, same as
+       Owner email just above. */
+    if (currentStep === 1 && !state.closureApproverEmail) {
+      alert('A closure approver — a named manager, not the owner — is required before continuing. They\'ll confirm the work was really done before this CAPA can close.');
       return;
     }
     /* Rev. (Issam, voice, 2026-12-30) — "the person who escalates...
@@ -1927,15 +1964,10 @@
         alert('Only ' + (state.caOwner || 'the assigned Owner') + ' or a Super Admin can finish and save this CAPA.');
         return;
       }
-      /* Rev.265 (Issam, voice, 2026-12-31) — "whatever CAPA, for all
-         process CAPA, it should be closed by the approver": this was
-         Critical/Major-only; every CAPA now requires a named Closure
-         Approver before Step 4 can be finished, same as
-         stepCAPlan()'s own needsApproval. */
-      if (!state.closureApproverEmail) {
-        alert('A closure approver — a named manager, not the owner — is required before this can be marked finished. Use Save & Continue Later if that\'s still pending.');
-        return;
-      }
+      /* Rev.274 — the Closure Approver requirement now lives at Step 1
+         (see above), where the initiator names one before the CAPA is
+         ever handed to the Owner, so by the time anyone reaches Step 4
+         it's already guaranteed set. No separate check needed here. */
       persist(true);
       return;
     }
