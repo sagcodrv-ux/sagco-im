@@ -836,18 +836,22 @@
     if (state.lane === 'ACT') {
       /* Rev.170 (Issam, voice, 2026-12-24) — once a plain Action is
          Closed, the whole form (description, owner, due date, status,
-         rating, residual) and the Save button all lock read-only, the
-         same way a full CAPA already locks at implShell's status ===
-         'Closed' branch. Reopening is gated to canReopenAction_()
-         (Safety Manager/Super Admin), with a required written reason
-         logged automatically — see submitReopenAction(). */
+         rating) and the Save button all lock read-only, the same way a
+         full CAPA already locks at implShell's status === 'Closed'
+         branch. Reopening is gated to canReopenAction_() (Safety
+         Manager/Super Admin), with a required written reason logged
+         automatically — see submitReopenAction(). Rev.275 — the
+         residual risk now only ever appears as read-only recap text
+         (actionFormHtml()'s residualRecap) or as live input fields in
+         the progress-log area's own confirm-closure step
+         (renderActionProgressArea()), never here, so there's nothing
+         of that kind left to wire up at this level. */
       var closedLocked = !!state.capaId && state.status === 'Closed';
       mount.innerHTML = wrapShell(actionFormHtml() + actionFooterHTML() + (closedLocked ? actionReopenBlockHTML_() : ''));
       bindShellEvents();
-      bindStepEvents(); /* owner-select/manual-toggle bindings — score/evidence listeners no-op, those elements aren't in this form */
+      bindStepEvents(); /* owner-select/manual-toggle bindings, now including closure-approver-select/manual-toggle too — score/evidence listeners no-op, those elements aren't in this form */
       wireActionRating_(); /* Rev.121 — live Risk Score/Severity recompute as Likelihood/Consequence are picked */
-      if (state.status === 'Closed') wireResidualCompare_('cw-act', state.score); /* Point (2026-12-20) — live residual-vs-starting-score comparison; only present in the DOM at all once Status is Closed, see actionFormHtml() */
-      wireActionStatus_(); /* Point (2026-12-22) — shows/hides the residual block live as Status is switched to/from Closed */
+      wireActionStatus_();
       var saveBtn = document.getElementById('cw-act-save');
       if (saveBtn) saveBtn.addEventListener('click', onSaveAction);
       /* Issam, 2026-10-07 — Continuing a saved Action had no progress-
@@ -984,24 +988,28 @@
                                                                       : (state.sourcePpeStockItemCode
                                                                         ? '<div class="cw-sev-banner neutral" style="background:#EBF3FB;border-color:#B5D4F4;color:#1565C0">Raised from PPE Shoes Stock <strong>' + esc(state.sourcePpeStockItemCode) + '</strong> — a low-stock reorder request: a plain Action, no root cause analysis, no approval gate.</div>'
                                                                         : '')))))))))))))))))))))))))))))))));
-    /* Point (2026-12-20, revised 2026-12-22 per Issam voice) — RA
-       Residual Risk Rating, required before closing ANY Action (every
-       source, not only incident-linked ones). Originally shown
-       unconditionally from the moment the form opened, which Issam
-       flagged as confusing — "why show residual risk before any
-       progress has been made on the fix?" Now shown only once Status
-       is actually set to Closed. wireActionStatus_() below inserts/
-       removes this same markup live the moment the Status dropdown is
-       switched to/from Closed, with no full re-render (so nothing
-       mid-typed elsewhere on the form is lost) — mirrors
-       wireActionRating_()'s switch-banner insert/remove pattern.
-       Validated in onSaveAction()/submitActionProgressAndClose() via
-       readResidual_(), which already treats "fields not in the DOM" as
-       "nothing to validate" — exactly what we want when Status isn't
-       Closed. */
-    var residualHtml = state.status === 'Closed'
-      ? residualFieldHTML_('cw-act', state.residualLikelihood, state.residualConsequence, state.residualComment)
+    /* Read-only recap of the residual risk once this Action is actually
+       Closed — the approver entered it at confirmActionClosure() time
+       (see Rev.275 below), never the Owner, so this form itself never
+       collects it; this is display only. */
+    var residualRecap = (state.status === 'Closed' && state.residualLevel)
+      ? '<div class="cw-field"><label>Residual Risk Rating (recorded at closure)</label>'
+        + '<div style="font-size:12px;color:#1B2A4A;padding:4px 0">' + esc(state.residualLevel)
+        + (state.residualComment ? ' — ' + esc(state.residualComment) : '') + '</div></div>'
       : '';
+    /* Rev.275 (Issam, voice, 2027-01-01) — plain Actions now close the
+       same way a full CAPA does: the initiator names a Closure Approver
+       alongside the Owner (closureApproverFieldHTML() just below), the
+       Owner can no longer flip Status straight to Closed themselves,
+       and the residual risk is recorded by the approver at the moment
+       they confirm closure (see confirmActionClosure()), not by the
+       Owner beforehand. So 'Closed' is no longer a choice in this
+       dropdown — it only ever appears, disabled, on an Action that is
+       already Closed (render()'s closedLocked branch locks the whole
+       form in that case anyway). The residual block that used to live
+       here, keyed off the dropdown, moved into the progress-log area's
+       own confirm-closure step — see renderActionProgressArea(). */
+    var statusOptions = state.status === 'Closed' ? ['Open', 'In Progress', 'Closed'] : ['Open', 'In Progress'];
     /* Progress log + evidence — only once the Action has a real ID to
        log against (i.e. this is "Continue ACT-…", not a first-time
        "Raise Action"). Filled in asynchronously right after render();
@@ -1015,35 +1023,28 @@
       + '<div class="cw-field"><label>Action description</label>'
       + '<textarea id="cw-act-desc" placeholder="What needs to be done">' + esc(state.caAction || state.description) + '</textarea></div>'
       + ownerFieldHTML(false)
+      + closureApproverFieldHTML(false)
       + '<div class="cw-field"><label>Due date</label>'
       + '<input type="date" id="cw-act-due" value="' + esc(state.caDueDate) + '"></div>'
       + '<div class="cw-field"><label>Status</label>'
-      + '<select id="cw-act-status">' + ['Open', 'In Progress', 'Closed'].map(function (o) {
-        return '<option' + (o === state.status ? ' selected' : '') + '>' + o + '</option>';
-      }).join('') + '</select></div>'
-      + '<div id="cw-act-residual-wrap">' + residualHtml + '</div>'
+      + '<select id="cw-act-status">' + statusOptions.map(function (o) {
+        return '<option' + (o === state.status ? ' selected' : '') + (o === 'Closed' ? ' disabled' : '') + '>' + o + '</option>';
+      }).join('') + '</select>'
+      + '<div class="cw-hint">Closing is a separate step, confirmed below by the named closure approver — not a status you pick here.</div></div>'
+      + residualRecap
       + progressHtml;
   }
-  /* Point (Issam, voice, 2026-12-22) — inserts/removes the residual
-     block live the moment Status is switched to/from Closed, without a
-     full render() (same reasoning as every other live-patch in this
-     file: a full render() would wipe whatever's mid-typed in
-     Description/Due Date elsewhere on the form). Called once per
-     render() of the ACT lane, right after the form's innerHTML is set
-     — see render()'s state.lane === 'ACT' branch. */
+  /* Rev.275 (Issam, voice, 2027-01-01) — 'Closed' is no longer a
+     selectable option in the Status dropdown at all (see
+     actionFormHtml()'s statusOptions — it only ever appears, disabled,
+     once an Action already IS Closed), so there's no longer a live
+     residual block to insert/remove here. Kept only as a plain change
+     listener so state.status stays in sync if the dropdown value is
+     ever read elsewhere before a re-render. */
   function wireActionStatus_() {
     var statusSel = document.getElementById('cw-act-status');
-    var wrap = document.getElementById('cw-act-residual-wrap');
-    if (!statusSel || !wrap) return;
-    statusSel.addEventListener('change', function () {
-      state.status = statusSel.value;
-      if (state.status === 'Closed') {
-        wrap.innerHTML = residualFieldHTML_('cw-act', state.residualLikelihood, state.residualConsequence, state.residualComment);
-        wireResidualCompare_('cw-act', state.score);
-      } else {
-        wrap.innerHTML = '';
-      }
-    });
+    if (!statusSel) return;
+    statusSel.addEventListener('change', function () { state.status = statusSel.value; });
   }
 
   /* Fills in #cw-act-progress-area once loadLog() resolves — same feed
@@ -1071,25 +1072,27 @@
        the plain Status dropdown and hitting "Save Action" instead,
        which wasn't obvious next to the progress log. Mirrors the full
        CAPA Implementation panel's "Log & Mark Completed" button
-       (renderImplBody/submitProgress above): one click both logs the
-       closing note/evidence and flips Status to Closed. The RA
-       Residual Level gate (onSaveAction's own hard requirement for any
-       incident-linked Action) applies here too. */
-    /* Point (Issam, voice, 2026-12-22) — "the residual score should be
-       defined by the owner, but confirmed by the Safety Manager" —
-       applies only to a Critical Action (score classifies as Critical;
-       see classify()/SEVERITY_RULES). Everything Minor/Major still
-       closes directly on the owner's own Log & Close, exactly as
-       before. See submitActionProgressAndClose()/
-       confirmCriticalActionClosure() below. */
-    var sev = classify(state.score);
-    var isCriticalAction = !!(sev && sev.key === 'Critical');
+       (renderImplBody/submitProgress above).
+       Rev.275 (Issam, voice, 2027-01-01) — "the owner should log
+       progress... the closure approver should proceed the approval and
+       closure" — this used to skip straight to Closed for every
+       Minor/Major Action (only a Critical one detoured through a
+       confirmation step, gated by role — canEditActionRating_(), a
+       fixed Safety Manager/Super Admin check). Now every Action, any
+       severity, ALWAYS detours through confirmActionClosure() — gated
+       by isClosureApprover_(state.closureApproverEmail), the specific
+       named person from this Action's own Step 1, not a fixed role —
+       and the residual risk is recorded THERE, by that approver, never
+       by the Owner beforehand. See submitActionProgressAndClose() and
+       confirmActionClosure() below. */
     var confirmBanner = '';
     if (state.pendingClosureConfirmation) {
-      confirmBanner = canEditActionRating_()
-        ? '<div class="cw-sev-banner" style="background:#fff7ed;border-color:#fed7aa;color:#7a4a10">⚠ This Critical Action has been logged as fixed, with a residual score, and is waiting for your confirmation before it can close.</div>'
+      confirmBanner = isClosureApprover_(state.closureApproverEmail)
+        ? '<div class="cw-sev-banner" style="background:#fff7ed;border-color:#fed7aa;color:#7a4a10">⚠ This Action has been logged as done and is waiting for your confirmation before it can close.</div>'
+          + residualFieldHTML_('cw-act', state.residualLikelihood, state.residualConsequence, state.residualComment)
           + '<button class="cw-btn primary" id="cw-act-confirm-close-btn">Confirm &amp; Close Action</button>'
-        : '<div class="cw-sev-banner" style="background:#fff7ed;border-color:#fed7aa;color:#7a4a10">⚠ Logged as fixed — waiting for the Safety Manager or Super Admin to confirm before this Critical Action can close.</div>';
+        : '<div class="cw-sev-banner" style="background:#fff7ed;border-color:#fed7aa;color:#7a4a10">⚠ Logged as done — waiting for '
+          + (state.closureApprover ? '<strong>' + esc(state.closureApprover) + '</strong>' : 'the named closure approver') + ' or a Super Admin to confirm before this Action can close.</div>';
     }
     var addForm = state.status !== 'Closed'
       ? confirmBanner
@@ -1100,17 +1103,19 @@
         + '<div class="cw-hint">Photo, PDF, Word, Excel, or PowerPoint — whatever the actual evidence is.</div></div>'
         + '<button class="cw-btn ghost" id="cw-act-log-btn">Log Update</button> '
         + (state.pendingClosureConfirmation
-          ? '' /* already proposed a closure once — the button above re-logs it, Confirm & Close above is the only path to Closed now */
-          : '<button class="cw-btn primary" id="cw-act-log-close-btn">Log &amp; Close Action'
-            + (isCriticalAction && !canEditActionRating_() ? ' (needs Safety Manager confirmation)' : '') + '</button>')
+          ? '' /* already logged as ready once — the button above just adds another note, Confirm & Close above is the only path to Closed now */
+          : '<button class="cw-btn primary" id="cw-act-log-close-btn">Log &amp; Mark Ready for Closure</button>')
       : '<div class="cw-hint">Closed — no further progress updates.</div>';
     area.innerHTML = feed + addForm;
     var logBtn = document.getElementById('cw-act-log-btn');
     if (logBtn) logBtn.addEventListener('click', submitActionProgress);
     var logCloseBtn = document.getElementById('cw-act-log-close-btn');
     if (logCloseBtn) logCloseBtn.addEventListener('click', submitActionProgressAndClose);
+    if (state.pendingClosureConfirmation && isClosureApprover_(state.closureApproverEmail)) {
+      wireResidualCompare_('cw-act', state.score);
+    }
     var confirmCloseBtn = document.getElementById('cw-act-confirm-close-btn');
-    if (confirmCloseBtn) confirmCloseBtn.addEventListener('click', confirmCriticalActionClosure);
+    if (confirmCloseBtn) confirmCloseBtn.addEventListener('click', confirmActionClosure);
   }
 
   /* Saving-lock mirrors submitProgress()'s own guard — prevents a
@@ -1156,28 +1161,17 @@
     });
   }
 
-  /* "Log & Close Action" — one click logs the closing note/evidence
-     AND flips the sheet Status to Closed, same two-step-in-one pattern
-     as the full CAPA Implementation panel's submitProgress(statusChange)
-     above. Pulls Status/Residual fields from the outer form into state
-     first (mirrors onSaveAction()) since this button bypasses the
-     separate "Save Action" button entirely, and enforces the same RA
-     Residual Level gate for any incident-linked Action. */
+  /* "Log & Mark Ready for Closure" — logs the closing note/evidence and
+     sets Pending Closure Confirmation, never Status itself (Rev.275 —
+     see this function's own fuller comment further down, and
+     confirmActionClosure() below, which is the only place Status
+     actually becomes Closed). */
   function submitActionProgressAndClose() {
     if (actProgressSaving) return;
     var note = val('cw-act-note');
     var fileInput = document.getElementById('cw-act-evidence-file');
     var file = fileInput && fileInput.files ? fileInput.files[0] : null;
-    if (!note.trim()) { alert('Add a closing note before marking this Action Closed.'); return; }
-
-    var residual = readResidual_('cw-act', state.score);
-    if (residual === false) return;
-    if (residual) {
-      state.residualLikelihood = residual.likelihood;
-      state.residualConsequence = residual.consequence;
-      state.residualLevel = residual.level;
-      state.residualComment = residual.comment;
-    }
+    if (!note.trim()) { alert('Add a closing note before marking this Action ready for closure.'); return; }
 
     actProgressSaving = true;
     var btn = document.getElementById('cw-act-log-close-btn');
@@ -1187,19 +1181,20 @@
 
     function restoreButtons() {
       actProgressSaving = false;
-      if (btn) { btn.disabled = false; btn.textContent = 'Log & Close Action'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Log & Mark Ready for Closure'; }
       if (logOnlyBtn) logOnlyBtn.disabled = false;
     }
 
-    /* Point (Issam, voice, 2026-12-22) — "it should be defined by the
-       owner, but confirmed by the Safety Manager" — for a Critical
-       Action only, and only on the FIRST time it's logged as fixed; a
-       Safety Manager/Super Admin closing it directly (e.g. because
-       they ARE the owner) skips the detour, same as Minor/Major. */
-    var sev = classify(state.score);
-    var isCriticalAction = !!(sev && sev.key === 'Critical');
-    var needsConfirmation = isCriticalAction && !canEditActionRating_() && !state.pendingClosureConfirmation;
-
+    /* Rev.275 (Issam, voice, 2027-01-01) — "the owner logs progress...
+       the closure approver should proceed the approval and closure":
+       this button NEVER closes the Action directly anymore, whatever
+       the severity or who clicks it — it only proposes the closure.
+       The named Closure Approver (isClosureApprover_(), confirmed at
+       Step 1 — never a fixed role, and never the Owner) is the only
+       one who can actually flip Status to Closed, at
+       confirmActionClosure() below, where they also record the
+       residual risk themselves — the Owner is never asked for it
+       here. */
     uploadEvidence(file, state.capaId, function (evidenceLink) {
       var logRow = {
         'Log ID': 'LOG-' + state.capaId + '-' + Date.now(),
@@ -1208,7 +1203,7 @@
         'Note': note,
         'Photo URL': evidenceLink || '',
         'Logged By': currentUserName(),
-        'Status Change': needsConfirmation ? '→ Pending Safety Manager Confirmation' : '→ Closed',
+        'Status Change': '→ Pending Closure Confirmation',
       };
       fetch(SHEETS_URL + '?action=write&tab=' + LOG_TAB, { method: 'POST', body: JSON.stringify([logRow]) })
         .then(function (r) { return r.json(); })
@@ -1218,55 +1213,24 @@
             alert('Log entry did not confirm success: ' + JSON.stringify(result) + '\nConfirm the "' + LOG_TAB + '" tab exists on the live sheet with the right headers.');
             return;
           }
-          /* needsConfirmation: Status is left exactly as it was (still
-             Open/In Progress, never forced to Closed) — only the new
-             Pending Closure Confirmation flag changes, so every other
-             part of the system (overdue scans, the register's own
-             open/closed filters) keeps treating this Action as not yet
-             done, which is correct: it isn't, until confirmed. */
-          var updatePayload = needsConfirmation
-            ? { 'Pending Closure Confirmation': 'Yes' }
-            : { 'Status': 'Closed', 'Pending Closure Confirmation': '' };
-          if (state.residualLevel) {
-            updatePayload['RA Residual Level'] = state.residualLevel;
-            updatePayload['RA Residual Comment'] = state.residualComment || '';
-            updatePayload['RA Residual Likelihood'] = state.residualLikelihood || '';
-            updatePayload['RA Residual Consequence'] = state.residualConsequence || '';
-          }
+          /* Status is left exactly as it was (still Open/In Progress,
+             never forced to Closed) — only the Pending Closure
+             Confirmation flag changes, so every other part of the
+             system (overdue scans, the register's own open/closed
+             filters) keeps treating this Action as not yet done, which
+             is correct: it isn't, until the named approver confirms. */
           fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
-            method: 'POST', body: JSON.stringify(updatePayload),
+            method: 'POST', body: JSON.stringify({ 'Pending Closure Confirmation': 'Yes' }),
           })
             .then(function (r) { return r.json(); })
             .then(function () {
               actProgressSaving = false;
-              if (needsConfirmation) {
-                state.pendingClosureConfirmation = true;
-                alert(state.capaId + ' — residual risk logged. This is a Critical Action, so it stays open until a Safety Manager or Super Admin confirms the closure.');
-                render();
-                if (state.capaId) loadLog(state.capaId, function (entries) { renderActionProgressArea(entries); });
-                if (global.reloadLive) reloadLive();
-                return;
-              }
-              state.status = 'Closed';
-              state.pendingClosureConfirmation = false;
-              notifyIncidentActionCompleted();
-              notifyIncidentResidual();
-              notifyLotoAuditActionCompleted();
-              notifyDrillActionCompleted();
-              notifyConfinedSpaceEntryActionCompleted();
-              notifyHeatStressLogActionCompleted();
-              notifyScaffoldInspectionActionCompleted();
-              notifyFirePumpActionCompleted();
-              notifyCraneLiftingActionCompleted();
-              notifyCraneInspectionActionCompleted();
-              notifyFirstAidKitActionCompleted();
-              notifyContractorComplianceActionCompleted();
-              notifyOhSurveillanceActionCompleted();
-              notifyChemicalSdsActionCompleted();
-              notifyForkliftInspectionActionCompleted();
-              notifyLotoJobActionCompleted();
-              notifyFireExtinguisherRoundActionCompleted();
-              alert(state.capaId + ' marked Closed.'); closeWizard(); if (global.reloadLive) reloadLive();
+              state.pendingClosureConfirmation = true;
+              notifyActionReadyForApproval_();
+              alert(state.capaId + ' logged as done — waiting for ' + (state.closureApprover || 'the named closure approver') + ' to confirm closure.');
+              render();
+              if (state.capaId) loadLog(state.capaId, function (entries) { renderActionProgressArea(entries); });
+              if (global.reloadLive) reloadLive();
             })
             .catch(function (err) { restoreButtons(); alert('Log saved, but status update failed to reach the live sheet: ' + err); });
         })
@@ -1277,18 +1241,67 @@
     });
   }
 
-  /* Point (Issam, voice, 2026-12-22) — the Safety Manager/Super Admin's
-     confirmation step for a Critical Action already logged as fixed by
+  /* Rev.276 (Issam, voice, 2027-01-01) — "add this action ready for
+     closure email" — the ACT lane's equivalent of the full CAPA lane's
+     own notifyClosureReadyForApproval_() (below), which the Critical-
+     Action-only flow this replaced never had at all (that one only
+     ever showed an in-app banner, nobody was emailed). Reuses the SAME
+     server action, 'notifyCapaReadyForApproval' — already generic
+     (keyed only by capaId/approverEmail/etc., nothing CAPA-specific in
+     its payload or its handler), so no backend change was needed for
+     this half of the fix. Fires once per Action, right after
+     submitActionProgressAndClose() first sets Pending Closure
+     Confirmation — the "Log & Mark Ready for Closure" button itself
+     only ever renders before that happens (see
+     renderActionProgressArea()), so there's no separate "already
+     requested" flag to guard against a second send the way the CAPA
+     lane's 'Closure Approval Requested' column does. */
+  function notifyActionReadyForApproval_() {
+    if (!state.closureApproverEmail) return; /* shouldn't happen — required at save time (Rev.275) — but never let a missing email break the save itself */
+    fetch(SHEETS_URL, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'notifyCapaReadyForApproval',
+        capaId: state.capaId,
+        approverEmail: state.closureApproverEmail,
+        approverName: state.closureApprover,
+        ownerName: state.caOwner,
+        description: state.caAction || state.description,
+        severity: state.severity ? displaySeverityLabel_(state.severity.key) : '',
+        dueDate: state.caDueDate,
+      }),
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (result) {
+        if (!(result && result.status === 'ok')) {
+          alert('Logged as ready for closure successfully, but the notification to the closure approver did NOT send:\n\n' + ((result && result.message) || JSON.stringify(result)));
+        }
+      })
+      .catch(function (err) {
+        alert('Logged as ready for closure successfully, but could not reach the server to notify the closure approver:\n\n' + err);
+      });
+  }
+
+  /* Rev.275 (Issam, voice, 2027-01-01) — the named Closure Approver's
+     own confirmation step for an Action already logged as done by
      submitActionProgressAndClose() above (state.pendingClosureConfirmation
-     true). Only a role gate — canEditActionRating_() is the same
-     superadmin-or-Safety-Manager check used everywhere else in this
-     file for "the safety side only." No new note/evidence/residual
-     pick here; those were already captured when the owner logged the
-     closure — this step only confirms them and actually flips Status
-     to Closed. */
-  function confirmCriticalActionClosure() {
+     true). Gated by isClosureApprover_(state.closureApproverEmail) —
+     that specific person (named at this Action's own Step 1) or a
+     Super Admin, never a fixed role — mirrors the full CAPA lane's own
+     confirmCapaClosure_(). Unlike the old Critical-Action-only
+     confirmation this replaces, the residual risk is read and
+     validated HERE, from the fields renderActionProgressArea() renders
+     alongside the Confirm button — the Owner is never asked for it. */
+  function confirmActionClosure() {
     if (actProgressSaving) return;
-    if (!canEditActionRating_()) { alert('Only a Safety Manager or Super Admin can confirm this closure.'); return; }
+    if (!isClosureApprover_(state.closureApproverEmail)) { alert('Only ' + (state.closureApprover || 'the named closure approver') + ' or a Super Admin can confirm this closure.'); return; }
+    var residual = readResidual_('cw-act', state.score);
+    if (residual === false) return;
+    if (!residual) { alert('Record the residual risk before confirming closure.'); return; }
+    state.residualLikelihood = residual.likelihood;
+    state.residualConsequence = residual.consequence;
+    state.residualLevel = residual.level;
+    state.residualComment = residual.comment;
     actProgressSaving = true;
     var btn = document.getElementById('cw-act-confirm-close-btn');
     if (btn) { btn.disabled = true; btn.textContent = 'Confirming…'; }
@@ -1296,7 +1309,7 @@
       'Log ID': 'LOG-' + state.capaId + '-' + Date.now(),
       'CAPA ID': state.capaId,
       'Date': new Date().toISOString().split('T')[0],
-      'Note': 'Closure confirmed by Safety Manager/Super Admin.',
+      'Note': 'Closure confirmed by ' + currentUserName() + '.',
       'Photo URL': '',
       'Logged By': currentUserName(),
       'Status Change': '→ Closed',
@@ -1305,7 +1318,14 @@
       .then(function (r) { return r.json(); })
       .then(function () {
         return fetch(SHEETS_URL + '?action=update&tab=capa&idCol=' + encodeURIComponent('CAPA ID') + '&id=' + encodeURIComponent(state.capaId), {
-          method: 'POST', body: JSON.stringify({ 'Status': 'Closed', 'Pending Closure Confirmation': '' }),
+          method: 'POST', body: JSON.stringify({
+            'Status': 'Closed',
+            'Pending Closure Confirmation': '',
+            'RA Residual Level': state.residualLevel || '',
+            'RA Residual Comment': state.residualComment || '',
+            'RA Residual Likelihood': state.residualLikelihood || '',
+            'RA Residual Consequence': state.residualConsequence || '',
+          }),
         });
       })
       .then(function (r) { return r.json(); })
@@ -1351,8 +1371,29 @@
     state.caDueDate = val('cw-act-due');
     state.status = val('cw-act-status');
     if (document.getElementById('cw-owner')) { state.caOwner = val('cw-owner'); state.caOwnerEmail = val('cw-owner-email'); }
+    /* Rev.275 (Issam, voice, 2027-01-01) — closure approver, named by
+       whoever raises/edits this Action, same select-vs-manual-entry
+       fallback as the full CAPA lane's collectStep() (currentStep===1
+       branch) — see closureApproverFieldHTML(). */
+    if (document.getElementById('cw-closure-approver-select')) {
+      var caSelEl = document.getElementById('cw-closure-approver-select');
+      state.closureApprover = caSelEl.value;
+      var caOpt = caSelEl.options[caSelEl.selectedIndex];
+      state.closureApproverEmail = state.closureApprover ? (caOpt.getAttribute('data-email') || '') : '';
+    } else if (document.getElementById('cw-closure-approver')) {
+      state.closureApprover = val('cw-closure-approver');
+      state.closureApproverEmail = val('cw-closure-approver-email');
+    }
     if (!state.caAction.trim()) { alert('Enter a short action description.'); return; }
     if (!state.caOwnerEmail) { alert('Owner email is required — overdue reminders are sent there automatically.'); return; }
+    /* Rev.275 — required for every Action now, same reasoning as the
+       full CAPA lane: whoever names the Owner also names a separate
+       Closure Approver, so the Owner can never sign off their own
+       work. See closureApproverFieldHTML()'s own comment. */
+    if (!state.closureApproverEmail) {
+      alert('A closure approver — a named manager, not the owner — is required before this Action can be saved. They\'ll confirm the work was really done before it can close.');
+      return;
+    }
     /* Rev.121 (Issam, voice+text, 2026-12-04/05) — "It should be
        mandatory": Risk Rating is required on every save of an Action,
        not only the first — defended again here rather than trusted to
@@ -1365,21 +1406,11 @@
       return;
     }
     state.score = Number(state.likelihood) * Number(state.consequence);
-    /* Point (2026-12-20) — closure is gated on a residual Risk Rating
-       for EVERY Action now, not only incident-linked ones. This is a
-       hard requirement, not a reminder: closing without recording what
-       the risk looks like after the fix defeats the point of tracking
-       it at all. */
-    if (state.status === 'Closed') {
-      var residual = readResidual_('cw-act', state.score);
-      if (residual === false) return;
-      if (residual) {
-        state.residualLikelihood = residual.likelihood;
-        state.residualConsequence = residual.consequence;
-        state.residualLevel = residual.level;
-        state.residualComment = residual.comment;
-      }
-    }
+    /* Rev.275 — Status can no longer be set to Closed from this form at
+       all (see actionFormHtml()'s statusOptions) — closing only ever
+       happens through confirmActionClosure(), where the named Closure
+       Approver records the residual risk themselves. Nothing left to
+       validate here for Closed. */
     persistAction();
   }
 
@@ -2194,6 +2225,13 @@
       'Date Raised': state.dateRaised,
       'Owner': state.caOwner,
       'Owner Email': state.caOwnerEmail,
+      /* Rev.275 (Issam, voice, 2027-01-01) — plain Actions now name a
+         Closure Approver too, same column the full CAPA lane already
+         writes (ensureAutoCapaColumns() already added it to the live
+         sheet for CAPAs — it's the same 'capa' tab/row shape, so no
+         further sheet change is needed here). */
+      'Closure Approver': state.closureApprover || '',
+      'Closure Approver Email': state.closureApproverEmail || '',
       'Corrective Action': state.caAction,
       'Due Date': state.caDueDate,
       'Status': state.status || 'Open',
@@ -2529,6 +2567,19 @@
       .map(function (e) { return e.photo; }).filter(Boolean);
     if (latestEvidenceLink) progressEvidenceUrls.push(latestEvidenceLink);
 
+    /* Rev.276 (Issam, voice, 2027-01-01) — this used to be a true
+       fire-and-forget silent catch, same as notifySourceIncident's
+       reasoning (a merely-informational cross-reference where nobody
+       needs to know if it fails). That reasoning doesn't hold here —
+       this is the one email that tells whoever raised the CAPA that
+       the owner actually finished the work, and auditing every CAPA-
+       lifecycle email end to end found that the server had NO handler
+       at all for this action (every call silently failed as "Unknown
+       POST action"). Now fixed server-side (notifyCapaCompleted() in
+       google-apps-script.js) — and surfaced here too, same alert-on-
+       failure pattern as notifyNewCapaOwner()/
+       notifyClosureReadyForApproval_(), so a future regression like
+       that one doesn't go unnoticed again. */
     fetch(SHEETS_URL, {
       method: 'POST',
       body: JSON.stringify({
@@ -2541,7 +2592,16 @@
         initialEvidenceUrls: initialEvidenceUrls,
         progressEvidenceUrls: progressEvidenceUrls,
       }),
-    }).catch(function () { /* silent, same reasoning as notifySourceIncident */ });
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (result) {
+        if (!(result && result.status === 'ok')) {
+          alert('The CAPA was marked Completed successfully, but the notification to whoever raised it did NOT send:\n\n' + ((result && result.message) || JSON.stringify(result)));
+        }
+      })
+      .catch(function (err) {
+        alert('The CAPA was marked Completed successfully, but could not reach the server to notify whoever raised it:\n\n' + err);
+      });
   }
 
   /* Closes the loop back to the Observation Register, same fire-and-
@@ -3626,12 +3686,13 @@
     state.residualLikelihood = col('RA Residual Likelihood');
     state.residualConsequence = col('RA Residual Consequence');
     state.autoEscalatedFromAction = col('Auto-Escalated From Action') === 'Yes'; /* Rev.122 */
-    /* Point (Issam, voice, 2026-12-22) — "the residual score should be
-       defined by the owner, but confirmed by the Safety Manager" — for
-       a Critical Action only. See submitActionProgressAndClose() and
-       confirmCriticalActionClosure() below. REQUIRES a new column on
-       the live CAPA/Action register sheet: 'Pending Closure Confirmation'
-       (Yes / blank) — see SAGCO_Critical_Action_Confirmation_Column.xlsx. */
+    /* Rev.275 (Issam, voice, 2027-01-01) — every Action now works this
+       way, not just Critical ones: the Owner logs it as done, the named
+       Closure Approver (state.closureApprover/closureApproverEmail,
+       restored just above) confirms and records the residual risk. See
+       submitActionProgressAndClose() and confirmActionClosure() below.
+       Column requirement unchanged: 'Pending Closure Confirmation'
+       (Yes / blank) on the live CAPA/Action register sheet. */
     state.pendingClosureConfirmation = col('Pending Closure Confirmation') === 'Yes';
     state.downgradeOpen = false;
     state.downgradeReasonDraft = '';
@@ -4608,8 +4669,10 @@
      person, matched by email — or superadmin), not a fixed role. No
      new evidence/residual pick here; those were already captured at
      verification — this only confirms them and flips Status to
-     Closed, mirroring confirmCriticalActionClosure() above exactly,
-     just for the CAPA F-04 lane instead of the ACT lane. */
+     Closed. Rev.275 brought the ACT lane's own confirmActionClosure()
+     in line with this same pattern, the one difference being that the
+     ACT lane's residual risk is picked AT this confirm step, not
+     earlier — see that function's own comment for why. */
   function confirmCapaClosure_(capaId, headers, row) {
     if (implSaving) return;
     function col(name) { var i = headers.indexOf(name); return i >= 0 ? String(row[i] || '') : ''; }

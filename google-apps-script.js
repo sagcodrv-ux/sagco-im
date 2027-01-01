@@ -753,7 +753,17 @@ var TABS = {
   'forklift_log':      '60 – Forklift Log',
   'visitor_register':  '61 – Visitor Register',
   'speak_up':          '62 – Speak-Up Register',
-  'obs_escalations':   '63 – Observation Escalations', /* NEW — must be created as a real tab on the live sheet; row 3 headers: Case ID, Outcome, Incident Reference, Action Reference, Close Reason, Decided By, Decided Date. Durable record of what happened to each Observation Register case (Forwarded to Incident Register / Forwarded to Action Tracker / Closed - No Escalation) — on the MAIN IMS sheet (read/write via the standard readSheet/writeRows/updateRowById), NOT the separate read-only AppSheet Observations spreadsheet. Observation Register, Incident Register, and the CAPA wizard all read/write this tab by Case ID. */
+  'obs_escalations':   '63 – Observation Escalations', /* row 3 headers: Case ID, Outcome, Incident Reference, Action Reference, Close Reason, Decided By, Decided Date, Forwarded To HRO, Forwarded By, Forwarded Date. Durable record of what happened to each Observation Register case (Forwarded to Incident Register / Forwarded to Action Tracker / Closed - No Escalation) — on the MAIN IMS sheet (read/write via the standard readSheet/writeRows/updateRowById), NOT the separate read-only AppSheet Observations spreadsheet. Observation Register, Incident Register, and the CAPA wizard all read/write this tab by Case ID.
+     Rev.255 (Issam, voice, 2026-12-31) adds the last 3 columns — this
+     tab already exists on the live sheet, so these 3 need adding to
+     its existing row-3 header (not a new tab). 'Forwarded To HRO'
+     ('Yes'/blank) is written once by observations-register.html's
+     forwardToHighRisk() and never touched again by anything
+     downstream (unlike 'Outcome', which DOES get overwritten later
+     when a CAPA is raised) — it's the one durable, never-overwritten
+     gate high-risk-observations.html's own isHighRisk_() needs so a
+     High/Critical Observation only ever appears on that page after an
+     explicit Forward click, never automatically by risk score alone. */
   /* Point (Issam, voice, 2026-12-22) — "could not save: unknown tab
      obs_review." observations-register.html has been reading/writing
      a tab called obs_review since 2026-10-09 (its own Accept/Reject +
@@ -1337,6 +1347,21 @@ function doPost(e) {
       // capa-wizard.js (not on every later save) — see
       // notifyCapaReadyForApproval_() there.
       result = notifyCapaReadyForApproval(params);
+    } else if (action === 'notifyCapaCompleted') {
+      // Rev.276 (Issam, voice, 2027-01-01) — found missing entirely
+      // while auditing, on request, whether every CAPA-lifecycle email
+      // actually has a server-side handler: capa-wizard.js's
+      // notifyCapaCompleted() (fired from submitProgress() the moment
+      // the Owner's progress log first takes a CAPA to Status =
+      // 'Completed') has been POSTing this action since that function
+      // was written, but nothing here ever recognized it — every call
+      // silently fell through to the generic "Unknown POST action"
+      // else-branch below, so the person who raised the CAPA was never
+      // actually told the owner finished the work, and the fire-and-
+      // forget client call never surfaced that failure either. Added
+      // now; see notifyCapaCompleted() (the function, just below) for
+      // what it actually sends.
+      result = notifyCapaCompleted(params);
     } else if (action === 'notifyNewAction') {
       // Rev.122 (Issam, voice, 2026-12-17) — plain Actions never
       // emailed their owner at all, unlike a full CAPA
@@ -1999,6 +2024,18 @@ function ensureViolationCategoryOtherColumn() {
    - 'Auto-Escalated From Action', 'Downgraded From CAPA', 'Downgrade
      Reason', 'Downgraded By', 'Downgrade Date' — Rev.122's own new
      auto-switch-to-CAPA / downgrade-to-Action feature (capa-wizard.js).
+   - 'Owner Email' — Rev.267 (Issam, voice, 2026-12-31): capa-wizard.js
+     has sent this on every CAPA save for a long time (see the comment
+     on IMS_MANAGER_EMAILS above), but this column itself was never
+     actually added to the live ' CAPA Register' tab, so writeRows()
+     silently had nothing to write it into — the Owner's email was
+     dropped on every CAPA, not just one. This is what broke the
+     Owner-only Step 2-4 lock and progress-log gating (isOwnerOrAdmin_()
+     has nothing to compare the logged-in email against). Run this
+     once to add the column going forward; it does NOT backfill the
+     Owner Email on CAPAs already raised before this ran — those rows
+     need that cell filled in by hand (or just re-raise a fresh CAPA
+     to confirm the fix).
    Safe to run more than once — only adds what's missing.
    ------------------------------------------------------------------- */
 function ensureAutoCapaColumns() {
@@ -2009,7 +2046,8 @@ function ensureAutoCapaColumns() {
   var wantCols = [
     'Likelihood', 'Consequence',
     'Auto-Escalated From Action',
-    'Downgraded From CAPA', 'Downgrade Reason', 'Downgraded By', 'Downgrade Date'
+    'Downgraded From CAPA', 'Downgrade Reason', 'Downgraded By', 'Downgrade Date',
+    'Owner Email'
   ];
   var lastCol = sheet.getLastColumn();
   var headerRow = lastCol > 0 ? sheet.getRange(3, 1, 1, lastCol).getValues()[0] : [];
@@ -2551,7 +2589,17 @@ function notifyCapaReadyForApproval(p) {
   var ccList = getSafetyControllerEmails_(usersData).map(function (c) { return c.email; }).filter(function (e) { return toList.indexOf(e) === -1; });
 
   var capaLink = 'https://sagcodrv-ux.github.io/sagco-im/action-register.html?capa=' + encodeURIComponent(capaId);
-  var message = 'CAPA ' + capaId + ' (' + (p.severity || 'severity not set') + ') has been verified effective by its owner, ' + ownerName + ', and is waiting for your confirmation to close it.'
+  /* Rev.276 (Issam, voice, 2027-01-01) — this action is now also fired
+     by the lightweight ACT lane (capa-wizard.js's own
+     notifyActionReadyForApproval_()), which has no effectiveness-
+     verification step at all — "verified effective" would be wrong to
+     say about a plain Action, which only ever gets logged as done.
+     Branch purely on the ID's own prefix (ACT- vs CAPA-/the rest) —
+     nothing else about this function needs to differ between the two. */
+  var isAction = /^ACT-/.test(String(capaId));
+  var kind = isAction ? 'Action' : 'CAPA';
+  var message = kind + ' ' + capaId + ' (' + (p.severity || 'severity not set') + ') has been '
+    + (isAction ? 'logged as done' : 'verified effective') + ' by its owner, ' + ownerName + ', and is waiting for your confirmation to close it.'
     + (dueDate ? ' Closure target: ' + dueDate + '.' : '')
     + ' "' + description + '"';
 
@@ -2569,7 +2617,7 @@ function notifyCapaReadyForApproval(p) {
   try {
     var mailOpts = {
       to: toList.join(','),
-      subject: 'CAPA Ready for Closure Approval: ' + capaId,
+      subject: kind + ' Ready for Closure Approval: ' + capaId,
       body: plainBody,
       htmlBody: htmlBody,
     };
@@ -2577,6 +2625,69 @@ function notifyCapaReadyForApproval(p) {
     MailApp.sendEmail(mailOpts);
   } catch (err) {
     Logger.log('Failed to email closure-ready-for-approval notification for ' + capaId + ': ' + err);
+    return { status: 'error', message: 'Notification written but email failed: ' + err };
+  }
+
+  return { status: 'ok' };
+}
+
+// Rev.276 (Issam, voice, 2027-01-01) — "verify on the CAPA whether we
+// have this email that it should be sent after the complete of the
+// task from the owner." This is that email: fires from
+// capa-wizard.js's notifyCapaCompleted() (nested in submitProgress())
+// the moment the Owner's progress log first takes a CAPA's Status to
+// 'Completed' — tells whoever RAISED the CAPA (Created By Email, not
+// the Closure Approver — that's a separate, later email, sent only
+// once Verification passes, by notifyCapaReadyForApproval() just
+// above) that the owner has finished the work, with every evidence
+// link gathered so far (initial + every progress-log photo). Until
+// this function existed, the action this fires ('notifyCapaCompleted')
+// had no matching case at all in doPost()'s dispatch, so every call
+// silently fell through to the generic 'Unknown POST action' response
+// — nothing was ever sent, and nothing told anyone it had failed,
+// since capa-wizard.js's own call is deliberately fire-and-forget.
+function notifyCapaCompleted(p) {
+  var capaId = p.capaId, ownerName = p.ownerName || '', description = p.description || '';
+  var creatorEmail = p.creatorEmail;
+  if (!creatorEmail) return { status: 'error', message: 'No creator (Created By Email) was supplied — nobody notified.' };
+  var initialEvidenceUrls = p.initialEvidenceUrls || [];
+  var progressEvidenceUrls = p.progressEvidenceUrls || [];
+  var allEvidenceUrls = initialEvidenceUrls.concat(progressEvidenceUrls);
+
+  var capaLink = 'https://sagcodrv-ux.github.io/sagco-im/action-register.html?capa=' + encodeURIComponent(capaId);
+  var message = 'CAPA ' + capaId + ' (' + (p.severity || 'severity not set') + ') has been marked Completed by its owner, ' + (ownerName || 'the assigned owner') + '. "' + description + '"';
+
+  writeNotification_(creatorEmail, capaId, message);
+
+  var evidenceLinesPlain = allEvidenceUrls.length
+    ? '\n\nEvidence (initial + every progress update):\n' + allEvidenceUrls.map(function (u, i) { return (i + 1) + '. ' + u; }).join('\n')
+    : '';
+  var plainBody = 'Hi,\n\n' + message + evidenceLinesPlain + '\n\nOpen it directly here: ' + capaLink + '\n\n— SAGCO IMS Portal';
+
+  var evidenceHtml = allEvidenceUrls.length
+    ? '<p style="margin:16px 0 6px;font-size:13px;color:#1B2A4A"><strong>Evidence (initial + every progress update):</strong></p><p style="margin:0 0 16px">'
+      + allEvidenceUrls.map(function (u, i) {
+          return '<a href="' + u + '" title="Evidence ' + (i + 1) + '" style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;background:#EBF3FB;color:#1565C0;border:1px solid #B5D4F4;border-radius:5px;text-decoration:none;font-size:16px;margin:0 6px 6px 0">📎</a>';
+        }).join('')
+      + '</p>'
+    : '';
+  var htmlBody = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1B2A4A;max-width:520px">'
+    + '<p>Hi,</p>'
+    + '<p style="background:#f9fafb;border-left:3px solid #C9A84C;padding:10px 14px;margin:16px 0">' + message + '</p>'
+    + evidenceHtml
+    + '<p><a href="' + capaLink + '" style="display:inline-block;background:#1B2A4A;color:#fff;text-decoration:none;font-weight:700;padding:10px 20px;border-radius:6px;font-size:13px">📂 Open CAPA in Portal</a></p>'
+    + '<p style="font-size:11px;color:#7a869a;margin-top:24px">— SAGCO IMS Portal</p>'
+    + '</div>';
+
+  try {
+    MailApp.sendEmail({
+      to: creatorEmail,
+      subject: 'CAPA Marked Completed — Awaiting Verification: ' + capaId,
+      body: plainBody,
+      htmlBody: htmlBody,
+    });
+  } catch (err) {
+    Logger.log('Failed to email CAPA-completed notification for ' + capaId + ': ' + err);
     return { status: 'error', message: 'Notification written but email failed: ' + err };
   }
 
