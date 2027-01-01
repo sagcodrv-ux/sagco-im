@@ -826,8 +826,24 @@
     var mount = document.getElementById('capa-wizard-mount');
     if (!mount) return;
 
-    if (!canRaise()) {
-      mount.innerHTML = wrapShell('<div class="cw-blocked">Your current role does not have permission to raise or edit a CAPA.<br>Sign in as a contributor, editor or admin to continue.</div>'
+    /* Rev.283 (Issam, voice, 2027-01-01) — "I enter to Romao Matias
+       account... I cannot raise the kappa" — canRaise() (IMS_AUTH.can
+       ('add')) was gating EVERY render(), not just a brand-new record,
+       so the named Closure Approver — whose account may carry no
+       blanket "add" permission at all, only the specific
+       isClosureApprover_() match on this one record — got hard-blocked
+       from even OPENING an existing Action/CAPA to confirm its closure.
+       That directly contradicts the design action-register.html's own
+       Rev.266 already settled on ("Continue now opens... the wizard's
+       own per-step checks... are the real, per-record gate once
+       inside; a true viewer sees everything read-only there"). Scoped
+       now to only block genuinely raising something brand new —
+       continuing/resuming an existing record (state.capaId already
+       set by resumeById() before render() is ever called) always
+       opens; canEditStep1()/isOwnerOrAdmin_()/isClosureApprover_()
+       still lock down the parts that specific person shouldn't touch. */
+    if (!state.capaId && !canRaise()) {
+      mount.innerHTML = wrapShell('<div class="cw-blocked">Your current role does not have permission to raise a new CAPA or Action.<br>Sign in as a contributor, editor or admin to continue.</div>'
         + '<div class="cw-footer"><span></span><button class="cw-btn ghost" id="cw-close">Close</button></div>');
       bindShellEvents();
       return;
@@ -3707,7 +3723,30 @@
       });
   }
 
+  /* Rev.285 (Issam, voice, 2027-01-01) — found the real cause of the
+     garbled "Continue ACT-2027-001" screenshot: injectStyles() is
+     called from openNew()/openPicker() and (buried inside it, at its
+     own top) openImplementationPanel() — but action-register.html's
+     "Continue Selected" button calls CAPA_WIZARD.resume (= this
+     function) DIRECTLY, and resumeById() itself never called
+     injectStyles() anywhere in its own body. The whole '#capa-wiz-
+     styles' sheet — every .cw-field/.cw-hdr/.cw-body/modal-overlay
+     rule — was simply never added to <head> on a fresh page load
+     where Continue is the very first wizard interaction (exactly what
+     raising ACT-2027-001 and immediately continuing it does). What
+     DID still look "boxed" in the screenshot (the risk-rating selects,
+     the textarea, the date input) was only the browser's own native
+     default control styling plus a couple of inline style="..."
+     banners — never the wizard's actual stylesheet, which wasn't
+     there at all. The CAPA-Implementation-panel resume path happened
+     to work by accident, since openImplementationPanel() calls
+     injectStyles() near its own top; the plain ACT-lane path (straight
+     through render()) had no such call anywhere in its chain. Fixed by
+     calling it here too — injectStyles() already guards against
+     double-injection, so this is harmless even when something earlier
+     on the page already added the sheet. */
   function resumeById(id, data) {
+    injectStyles();
     var headers = data.headers || [];
     var idIdx = headers.indexOf('CAPA ID');
     var row = (data.rows || []).find(function (r) { return String(r[idIdx]) === String(id); });
