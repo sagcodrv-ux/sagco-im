@@ -1010,6 +1010,24 @@
        here, keyed off the dropdown, moved into the progress-log area's
        own confirm-closure step — see renderActionProgressArea(). */
     var statusOptions = state.status === 'Closed' ? ['Open', 'In Progress', 'Closed'] : ['Open', 'In Progress'];
+    /* Rev.276 (Issam, voice, 2027-01-01) — "the owner can have the
+       ability to change the basic data that is done by the initiator...
+       could the manager or the owner do this one?" Step-1-equivalent
+       fields (description, Owner, Closure Approver, Due date) on a
+       plain Action were never locked down after first save — unlike
+       the full CAPA lane, which has always gated these same fields
+       behind canEditStep1() (stepIntake(), ~line 1586). Mirrored here:
+       once an Action has a real ID, only its creator (or Super Admin)
+       can still change who owns it, who approves its closure, what it
+       actually asks for, or when it's due — exactly the same gate, same
+       reasoning, as the CAPA lane. Everyone else (the Owner included)
+       still sees these fields, just disabled/read-only. */
+    var locked = !!state.capaId && !canEditStep1();
+    var lockBanner = locked
+      ? '<div class="cw-sev-banner neutral" style="background:#fff7ed;border-color:#fed7aa;color:#7a4a10">🔒 Locked — the action description, owner, closure approver and due date can\'t be changed once this Action has been raised. Only ' + esc(state.createdByName || 'whoever raised it') + ' or the Super Admin can edit them.</div>'
+      : '';
+    var actDis = locked ? ' disabled' : '';
+    var actRo = locked ? ' readonly' : '';
     /* Progress log + evidence — only once the Action has a real ID to
        log against (i.e. this is "Continue ACT-…", not a first-time
        "Raise Action"). Filled in asynchronously right after render();
@@ -1019,13 +1037,14 @@
         + '<div id="cw-act-progress-area"><div class="cw-hint">Loading progress log…</div></div>'
       : '';
     return fromHint
+      + lockBanner
       + ratingFieldHTML()
       + '<div class="cw-field"><label>Action description</label>'
-      + '<textarea id="cw-act-desc" placeholder="What needs to be done">' + esc(state.caAction || state.description) + '</textarea></div>'
-      + ownerFieldHTML(false)
-      + closureApproverFieldHTML(false)
+      + '<textarea id="cw-act-desc"' + actRo + ' placeholder="What needs to be done">' + esc(state.caAction || state.description) + '</textarea></div>'
+      + ownerFieldHTML(locked)
+      + closureApproverFieldHTML(locked)
       + '<div class="cw-field"><label>Due date</label>'
-      + '<input type="date" id="cw-act-due" value="' + esc(state.caDueDate) + '"></div>'
+      + '<input type="date" id="cw-act-due"' + actDis + ' value="' + esc(state.caDueDate) + '"></div>'
       + '<div class="cw-field"><label>Status</label>'
       + '<select id="cw-act-status">' + statusOptions.map(function (o) {
         return '<option' + (o === state.status ? ' selected' : '') + (o === 'Closed' ? ' disabled' : '') + '>' + o + '</option>';
