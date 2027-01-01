@@ -2889,6 +2889,7 @@
         ownerEmail: col('Owner Email'),
         ownerName: col('Owner'),
         approverEmail: col('Closure Approver Email'),
+        approverName: col('Closure Approver'),
         severity: col('Severity'),
         description: col('Description'),
         creatorEmail: col('Created By Email'),
@@ -5079,6 +5080,7 @@
               body: JSON.stringify({ 'RA Residual Level': residualLevel, 'RA Residual Comment': residualComment, 'Status': 'CLOSED' }),
             }).catch(function () { /* fire-and-forget, same reasoning as notifyIncidentResidual() */ });
           }
+          notifyCapaClosed_(capaId, headers, row);
           alert(capaId + ' closure confirmed — Closed.');
           closeWizard();
           if (global.reloadLive) reloadLive();
@@ -5091,6 +5093,42 @@
         implSaving = false;
         if (btn) { btn.disabled = false; btn.textContent = 'Confirm Closure'; }
         alert('Could not reach the live sheet: ' + err);
+      });
+  }
+
+  /* Rev.297 (Issam, voice, 2027-01-01) — "the CAPA closure email...
+     is not received... perhaps you did the query for action, not for
+     CAPA": confirmed — confirmActionClosure() (the lightweight Action
+     lane) and confirmCapaClosure_() just above (the full-CAPA lane)
+     are two entirely separate functions, and only the Action one ever
+     had a closure email wired up (Rev.290). This is that same email,
+     built for the CAPA lane. Same fire-and-forget, alert-on-failure
+     pattern as notifyActionClosed_(). */
+  function notifyCapaClosed_(capaId, headers, row) {
+    function col(name) { var i = headers.indexOf(name); return i >= 0 ? String(row[i] || '') : ''; }
+    var ownerEmail = col('Owner Email'), createdByEmail = col('Created By Email');
+    if (!ownerEmail && !createdByEmail) return; /* nobody to tell */
+    fetch(SHEETS_URL, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'notifyCapaClosed',
+        capaId: capaId,
+        ownerEmail: ownerEmail,
+        ownerName: col('Owner'),
+        creatorEmail: createdByEmail,
+        approverEmail: currentUserEmail(),
+        approverName: currentUserName(),
+        description: col('Description'),
+      }),
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (result) {
+        if (!(result && result.status === 'ok')) {
+          alert('Closure confirmed successfully, but the closure email did NOT send:\n\n' + ((result && result.message) || JSON.stringify(result)));
+        }
+      })
+      .catch(function (err) {
+        alert('Closure confirmed successfully, but could not reach the server to send the closure email:\n\n' + err);
       });
   }
 
