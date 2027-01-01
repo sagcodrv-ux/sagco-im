@@ -1502,6 +1502,24 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     if (decIdx>=0 && String(row[decIdx]||'').trim()){
       return alert('This incident already has a decision recorded: ' + row[decIdx]);
     }
+    // Rev. (Issam, voice, 2027-01-01) — "all incidents should be raised,
+    // should be treated with CAPA... you should have the three options":
+    // every incident now offers all three paths regardless of RA Level
+    // — Raise CAPA, Raise Action, or Close (written justification
+    // required, unchanged). This replaces the previous RA-Level-gated
+    // logic (Critical -> CAPA only, High -> CAPA/Action, Medium/Low ->
+    // Action/Close only), confirmed 2026-12-22, now superseded.
+    // Follow-up, same call: for Low/Medium, Action is marked as the
+    // suggested path (most of these really are minor) but CAPA stays
+    // available so a repeat event or an unclear cause can still be
+    // escalated. For High/Critical, picking Action instead of CAPA now
+    // requires a short written reason first — same pattern as Close —
+    // so it can't be picked by accident on a serious incident, and
+    // there's an audit record of why CAPA wasn't the call.
+    var levelKey = raLevelKey_(row, data.headers);
+    var isHighOrCritical = (levelKey === 'high' || levelKey === 'critical');
+    var actionSuggested = !isHighOrCritical;
+
     var root = document.getElementById('inc-modal-root');
     var idEsc = String(idVal).replace(/</g,'&lt;');
     var idJs = String(idVal).replace(/'/g,"\\'");
@@ -1510,10 +1528,29 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         '<strong>⚠ Raise CAPA</strong>' +
         '<span>Full 7-step process — root cause, corrective action plan, IMS Manager approval, SLA tracking. For the incidents that genuinely warrant it.</span>' +
       '</div>';
-    var actionOptHtml = '<div class="inc-decide-opt" onclick="INC.decideRaise(\''+tKeyName+'\',\''+idJs+'\',\'ACT\')">' +
-        '<strong>➕ Raise Action</strong>' +
-        '<span>Owner, due date, status — no RCA, no approval gate. Closes quickly, same register, ACT- ID.</span>' +
-      '</div>';
+
+    var actionLabel = '➕ Raise Action' + (actionSuggested ? ' <span style="font-weight:400;opacity:.7;font-size:10px">(Suggested)</span>' : '');
+    var actionOptHtml;
+    if (isHighOrCritical){
+      // Gated, same UX pattern as Close below: picking Action on a
+      // High/Critical incident opens a required reason field instead
+      // of firing immediately.
+      actionOptHtml = '<div class="inc-decide-opt" onclick="INC.toggleActionReason()">' +
+          '<strong>' + actionLabel + '</strong>' +
+          '<span>Owner, due date, status — no RCA, no approval gate. RA Level here is ' + (levelKey === 'critical' ? 'Critical' : 'High') + ', so a short reason is required for choosing Action over CAPA.</span>' +
+        '</div>' +
+        '<textarea class="inc-decide-comment" id="inc-decide-action-reason" placeholder="Required — why Action instead of a full CAPA for a ' + (levelKey === 'critical' ? 'Critical' : 'High') + ' incident? (e.g. cause already clear and isolated, simple one-off fix, no systemic risk)"></textarea>' +
+        '<div class="inc-modal-actions" id="inc-decide-action-actions" style="display:none">' +
+          '<button class="inc-btn inc-btn-cancel" onclick="INC.toggleActionReason()">Back</button>' +
+          '<button class="inc-btn inc-btn-add" onclick="INC.confirmActionWithReason(\''+tKeyName+'\',\''+idJs+'\')">Confirm Raise Action</button>' +
+        '</div>';
+    } else {
+      actionOptHtml = '<div class="inc-decide-opt" onclick="INC.decideRaise(\''+tKeyName+'\',\''+idJs+'\',\'ACT\')">' +
+          '<strong>' + actionLabel + '</strong>' +
+          '<span>Owner, due date, status — no RCA, no approval gate. Closes quickly, same register, ACT- ID.</span>' +
+        '</div>';
+    }
+
     var closeOptHtml = '<div class="inc-decide-opt inc-decide-close" onclick="INC.toggleCloseComment()">' +
         '<strong>✕ Close — No Escalation</strong>' +
         '<span>Review complete, nothing further needed. Requires a short justification — this becomes the audit record for why no CAPA/Action was raised.</span>' +
@@ -1524,14 +1561,6 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
         '<button class="inc-btn inc-btn-add" onclick="INC.decideCloseNoEscalation(\''+tKeyName+'\',\''+idJs+'\')">Confirm Close</button>' +
       '</div>';
 
-    // Rev. (Issam, voice, 2027-01-01) — "all incidents should be raised,
-    // should be treated with CAPA... you should have the three options":
-    // every incident now offers all three paths regardless of RA Level
-    // — Raise CAPA, Raise Action, or Close (with a required written
-    // justification, confirmed unchanged). This replaces the previous
-    // RA-Level-gated logic (Critical -> CAPA only, High -> CAPA/Action,
-    // Medium/Low -> Action/Close only), confirmed 2026-12-22, which is
-    // now superseded by this instruction.
     var levelNote = 'Choose whichever fits: a full CAPA, a quicker Action, or Close with no escalation (a written reason is required below). This is always your call to make; nothing here fires automatically.';
     var optsHtml = capaOptHtml + actionOptHtml + closeOptHtml;
 
@@ -1553,6 +1582,39 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     ta.style.display = showing ? 'none' : 'block';
     actions.style.display = showing ? 'none' : 'flex';
     if (!showing) ta.focus();
+  }
+
+  // Same toggle pattern as toggleCloseComment(), for the required-
+  // reason gate on Raise Action for High/Critical incidents.
+  function toggleActionReason(){
+    var ta = document.getElementById('inc-decide-action-reason');
+    var actions = document.getElementById('inc-decide-action-actions');
+    if (!ta || !actions) return;
+    var showing = ta.style.display === 'block';
+    ta.style.display = showing ? 'none' : 'block';
+    actions.style.display = showing ? 'none' : 'flex';
+    if (!showing) ta.focus();
+  }
+
+  // Confirms Raise Action on a High/Critical incident: requires the
+  // reason textarea to be filled, records it onto the incident's own
+  // 'Decision Comment' column (best-effort, fire-and-forget — same
+  // reasoning as every other cross-reference write in this file: the
+  // real decision/record is what decideRaise() hands off next, this is
+  // just the audit note for why Action was chosen over CAPA here),
+  // then proceeds exactly as a normal Raise Action click would.
+  function confirmActionWithReason(tKeyName, idVal){
+    var ta = document.getElementById('inc-decide-action-reason');
+    var reason = ta ? ta.value.trim() : '';
+    if (!reason){
+      alert('A reason is required before choosing Action over CAPA on a High/Critical incident.');
+      if (ta) ta.focus();
+      return;
+    }
+    postJSON('update', {tab: TABLES[tKeyName].tabKey, idCol: TABLES[tKeyName].idCol, id: idVal}, {
+      'Decision Comment': reason
+    }).catch(function(){ /* best-effort — decideRaise()'s own hand-off still proceeds either way */ });
+    decideRaise(tKeyName, idVal, 'ACT');
   }
 
   /* Raise CAPA or Raise Action — always a deliberate click, never fired
@@ -3098,6 +3160,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       openDecisionModal(tKeyName, idVal);
     },
     toggleCloseComment: toggleCloseComment,
+    toggleActionReason: toggleActionReason,
+    confirmActionWithReason: confirmActionWithReason,
     decideRaise: decideRaise,
     decideCloseNoEscalation: decideCloseNoEscalation,
     openWorkflowAdvance: openWorkflowAdvance,
