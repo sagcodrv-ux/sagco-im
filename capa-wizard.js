@@ -1496,11 +1496,13 @@
      owner that the approver closed the action or not?" — there wasn't;
      confirmActionClosure() notified every source register (incident,
      drill, LOTO audit, etc.) but never told the Owner or whoever
-     raised the Action that the approver actually closed it out. "The
-     owner and whoever raised the action... with the CC of the safety
-     manager, which they have the HSEEM" — reuses getHseemEmail_() via
-     the server, same lookup already used for the Critical-Action
-     alert (Rev.121), not a new role guess. */
+     raised the Action that the approver actually closed it out.
+     Rev.293 (Issam, voice, 2027-01-01) — "to the owner, CC to the
+     initiator or the raiser, CC to the approver and to the HSE
+     manager": refines Rev.290's To:[owner,creator] into To: Owner
+     only; CC: creator + the Approver's own confirmation copy + HSEEM
+     (getHseemEmail_() via the server, same lookup already used for
+     the Critical-Action alert, Rev.121). */
   function notifyActionClosed_() {
     if (!state.caOwnerEmail && !state.createdByEmail) return; /* nobody to tell */
     fetch(SHEETS_URL, {
@@ -1511,6 +1513,7 @@
         ownerEmail: state.caOwnerEmail,
         ownerName: state.caOwner,
         creatorEmail: state.createdByEmail,
+        approverEmail: currentUserEmail(),
         approverName: currentUserName(),
         description: state.caAction || state.description,
       }),
@@ -4874,7 +4877,14 @@
      the HSE manager": submitReopenAction() above never emailed anyone
      at all before this. To: the Owner (they're the one who has to act
      on it again); CC: whoever raised the Action + the HSEEM — same
-     "To owner, CC the rest" shape as notifyActionReturnedToOwner_(). */
+     "To owner, CC the rest" shape as notifyActionReturnedToOwner_().
+     Rev.293 (Issam, voice, 2027-01-01) — "to the owner, CC to the
+     issuer, and the approver with the HSE manager" — same formula
+     just applied to notifyActionClosed_(), now here too: also CC the
+     named Closure Approver (state.closureApproverEmail — the person
+     named on the record, not necessarily whoever reopens it, since
+     reopening is its own separate Safety-Manager/Super-Admin gate,
+     canReopenAction_()). */
   function notifyActionReopened_(reason) {
     if (!state.caOwnerEmail) return;
     fetch(SHEETS_URL, {
@@ -4885,6 +4895,7 @@
         ownerEmail: state.caOwnerEmail,
         ownerName: state.caOwner,
         creatorEmail: state.createdByEmail,
+        approverEmail: state.closureApproverEmail,
         reopenedByName: currentUserName(),
         description: state.caAction || state.description,
         reason: reason,
