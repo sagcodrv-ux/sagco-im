@@ -1524,10 +1524,29 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     var idEsc = String(idVal).replace(/</g,'&lt;');
     var idJs = String(idVal).replace(/'/g,"\\'");
 
-    var capaOptHtml = '<div class="inc-decide-opt" onclick="INC.decideRaise(\''+tKeyName+'\',\''+idJs+'\',\'CAPA\')">' +
-        '<strong>⚠ Raise CAPA</strong>' +
-        '<span>Full 7-step process — root cause, corrective action plan, IMS Manager approval, SLA tracking. For the incidents that genuinely warrant it.</span>' +
-      '</div>';
+    var capaLabel = '⚠ Raise CAPA' + (isHighOrCritical ? ' <span style="font-weight:400;opacity:.7;font-size:10px">(Suggested)</span>' : '');
+    var capaOptHtml;
+    if (isHighOrCritical){
+      capaOptHtml = '<div class="inc-decide-opt" onclick="INC.decideRaise(\''+tKeyName+'\',\''+idJs+'\',\'CAPA\')">' +
+          '<strong>' + capaLabel + '</strong>' +
+          '<span>Full 7-step process — root cause, corrective action plan, IMS Manager approval, SLA tracking. For the incidents that genuinely warrant it.</span>' +
+        '</div>';
+    } else {
+      // Mirrors the Action reason-gate below, the other way round:
+      // on Low/Medium, Action is the suggested path, so choosing the
+      // heavier CAPA route instead requires a short written reason
+      // and a confirm step — same UX pattern as toggleCloseComment()
+      // and toggleActionReason().
+      capaOptHtml = '<div class="inc-decide-opt" onclick="INC.toggleCapaReason()">' +
+          '<strong>' + capaLabel + '</strong>' +
+          '<span>Full 7-step process — root cause, corrective action plan, IMS Manager approval, SLA tracking. RA Level here is ' + (levelKey === 'low' ? 'Low' : (levelKey === 'medium' ? 'Medium' : 'not Low/Medium')) + ', so a short reason is required for choosing CAPA over Action.</span>' +
+        '</div>' +
+        '<textarea class="inc-decide-comment" id="inc-decide-capa-reason" placeholder="Required — why a full CAPA instead of a quicker Action for a ' + (levelKey === 'low' ? 'Low' : 'Medium') + ' incident? (e.g. repeat occurrence, unclear root cause, wider systemic risk)"></textarea>' +
+        '<div class="inc-modal-actions" id="inc-decide-capa-actions" style="display:none">' +
+          '<button class="inc-btn inc-btn-cancel" onclick="INC.toggleCapaReason()">Back</button>' +
+          '<button class="inc-btn inc-btn-add" onclick="INC.confirmCapaWithReason(\''+tKeyName+'\',\''+idJs+'\')">Confirm Raise CAPA</button>' +
+        '</div>';
+    }
 
     var actionLabel = '➕ Raise Action' + (actionSuggested ? ' <span style="font-weight:400;opacity:.7;font-size:10px">(Suggested)</span>' : '');
     var actionOptHtml;
@@ -1615,6 +1634,36 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
       'Decision Comment': reason
     }).catch(function(){ /* best-effort — decideRaise()'s own hand-off still proceeds either way */ });
     decideRaise(tKeyName, idVal, 'ACT');
+  }
+
+  // Same toggle pattern as toggleActionReason(), for the required-
+  // reason gate on Raise CAPA for Low/Medium incidents.
+  function toggleCapaReason(){
+    var ta = document.getElementById('inc-decide-capa-reason');
+    var actions = document.getElementById('inc-decide-capa-actions');
+    if (!ta || !actions) return;
+    var showing = ta.style.display === 'block';
+    ta.style.display = showing ? 'none' : 'block';
+    actions.style.display = showing ? 'none' : 'flex';
+    if (!showing) ta.focus();
+  }
+
+  // Confirms Raise CAPA on a Low/Medium incident: requires the reason
+  // textarea to be filled, records it onto the incident's own
+  // 'Decision Comment' column (best-effort, same as confirmActionWithReason),
+  // then proceeds exactly as a normal Raise CAPA click would.
+  function confirmCapaWithReason(tKeyName, idVal){
+    var ta = document.getElementById('inc-decide-capa-reason');
+    var reason = ta ? ta.value.trim() : '';
+    if (!reason){
+      alert('A reason is required before choosing CAPA over Action on a Low/Medium incident.');
+      if (ta) ta.focus();
+      return;
+    }
+    postJSON('update', {tab: TABLES[tKeyName].tabKey, idCol: TABLES[tKeyName].idCol, id: idVal}, {
+      'Decision Comment': reason
+    }).catch(function(){ /* best-effort — decideRaise()'s own hand-off still proceeds either way */ });
+    decideRaise(tKeyName, idVal, 'CAPA');
   }
 
   /* Raise CAPA or Raise Action — always a deliberate click, never fired
@@ -3162,6 +3211,8 @@ body{overflow-x:hidden;overflow-y:auto;display:block;height:auto}
     toggleCloseComment: toggleCloseComment,
     toggleActionReason: toggleActionReason,
     confirmActionWithReason: confirmActionWithReason,
+    toggleCapaReason: toggleCapaReason,
+    confirmCapaWithReason: confirmCapaWithReason,
     decideRaise: decideRaise,
     decideCloseNoEscalation: decideCloseNoEscalation,
     openWorkflowAdvance: openWorkflowAdvance,
