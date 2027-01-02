@@ -119,7 +119,7 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
 </head><body><div class="fec-dark-wrap">
 <div class="back-row"><a href="oc02-environment.html" class="back-link">← OC-02 Environment &amp; Energy</a></div>
 
-<div class="req-text">Furnace Energy Consumption — fuel-to-output tracking per furnace, separate from the Furnace Monitoring Logs (temperatures and process readings). <strong>One record per furnace per month</strong>, filled in <strong>day by day</strong>: add a line each day with liters consumed and tons of glass melted, and the month's totals build up as days are added — this gives real visibility into how each furnace behaves day to day, not just a single monthly figure. A day can only be added within that record's own month. The month can only be closed once the number of daily lines matches the actual number of days in that month (28–31, including leap years). All figures use <strong>heavy fuel oil only</strong> and <strong>melted glass</strong> (not packed). The page calculates liters per tonne, kilocalories per kilogram melted, and the greenhouse gas rate per tonne melted.</div>
+<div class="req-text">Furnace Energy Consumption — fuel-to-output tracking per furnace, separate from the Furnace Monitoring Logs (temperatures and process readings). <strong>One record per furnace per month</strong>, filled in <strong>day by day</strong>: add a line each day with tonnes of fuel consumed and tonnes of glass melted, and the month's totals build up as days are added — this gives real visibility into how each furnace behaves day to day, not just a single monthly figure. A day can only be added within that record's own month. The month can only be closed once the number of daily lines matches the actual number of days in that month (28–31, including leap years). All figures use <strong>heavy fuel oil only</strong> and <strong>melted glass</strong> (not packed). The page calculates fuel consumed per tonne melted, kilocalories per kilogram melted, and the greenhouse gas rate per tonne melted.</div>
 
 <div class="sec-banner">FURNACE ENERGY — QUICK STATUS</div>
 <div class="kpi-grid" style="margin-bottom:14px">
@@ -160,8 +160,8 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
 <div class="fec-table-wrap">
   <table>
     <thead><tr>
-      <th>Furnace</th><th>Month</th><th>Status</th><th>Total Liters</th><th>Melted (t)</th>
-      <th>L / t</th><th>kcal/kg Melted</th><th>CO₂e (t)</th><th>CO₂e / t Melted</th>
+      <th>Furnace</th><th>Month</th><th>Status</th><th>Fuel Consumed (t)</th><th>Melted (t)</th>
+      <th>kg Fuel / t Melted</th><th>kcal/kg Melted</th><th>CO₂e (t)</th><th>CO₂e / t Melted</th>
     </tr></thead>
     <tbody id="fec-tbody"><tr><td colspan="9" class="empty-state"><strong>Loading…</strong></td></tr></tbody>
   </table>
@@ -245,6 +245,26 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
      the real verified factor is provided. */
   var HFO_KCAL_PER_LITER = 10361;      // kcal per liter of HFO — confirmed, project-standard
   var CO2E_KG_PER_LITER  = 3.08;       // kg CO2e per liter of HFO — ⚠ ASSUMED default, confirm with Issam's ESG/GHG team
+
+  /* Rev (Issam, voice, 2027-01-02) — "arrange the calculation as metric
+     ton, not liter", then refined: "the input, it should be by liter,
+     and then everything [else] can be transformed." So the +Add Day
+     entry field stays in LITERS, exactly as before — nothing about how
+     a day is logged changes, and 'Total Liters' in the sheet (and
+     everything the GHG Inventory page reads from it) is untouched.
+     Every OTHER figure on this page — the daily-lines table, the
+     modal's summary table, and the main register table — now displays
+     in tonnes of fuel instead, via this one density constant. The
+     confirmed project-standard factors above (HFO_KCAL_PER_LITER,
+     CO2E_KG_PER_LITER) are per LITER and are left exactly as they are —
+     re-deriving them per kg/tonne from scratch would risk introducing a
+     new, unconfirmed number; this density constant only converts the
+     already-correct liters figure for DISPLAY. ⚠ Confirm this is the
+     right density for your HFO before relying on the converted
+     figures — it has not been verified against this page's own data,
+     only carried over from an earlier mention. */
+  var HFO_DENSITY_KG_PER_L = 0.9786;   // kg per liter of HFO — ⚠ confirm
+  function litersToTons(L){ return ((parseFloat(L)||0) * HFO_DENSITY_KG_PER_L) / 1000; }
 
   var _cache = null, _selected = null, _lastEditedId = null;
   var _filters = { furnace:'', status:'' };
@@ -401,9 +421,9 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
         + '<td>' + mEsc(r['Furnace']) + '</td>'
         + '<td>' + mEsc(r['Month']) + '</td>'
         + '<td><span class="badge ' + statusCls + '">' + mEsc(r['Status']) + '</span></td>'
-        + '<td>' + fmt(r['Total Liters']) + '</td>'
+        + '<td>' + fmt(litersToTons(r['Total Liters']),2) + '</td>'
         + '<td>' + fmt(r['Total Melted Tons'],1) + '</td>'
-        + '<td>' + (d.litersPerTon!=null ? fmt(d.litersPerTon,1) : '—') + '</td>'
+        + '<td>' + (d.litersPerTon!=null ? fmt(d.litersPerTon*HFO_DENSITY_KG_PER_L,1) : '—') + '</td>'
         + '<td>' + (d.kcalPerKgMelted!=null ? fmt(d.kcalPerKgMelted,0) : '—') + '</td>'
         + '<td>' + fmt(d.co2eTotalTons,2) + '</td>'
         + '<td>' + (d.co2ePerTonMelted!=null ? fmt(d.co2ePerTonMelted,1) : '—') + '</td>'
@@ -537,27 +557,28 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
     var sorted = _formDaily.slice().sort(function(a,b){ return String(a.date).localeCompare(String(b.date)); });
     var rows = sorted.map(function(line){
       var realIdx = _formDaily.indexOf(line);
-      return '<tr><td>' + mEsc(line.date) + '</td><td>' + fmt(line.liters) + '</td><td>' + fmt(line.tons,1) + '</td>'
+      return '<tr><td>' + mEsc(line.date) + '</td><td>' + fmt(litersToTons(line.liters),2) + '</td><td>' + fmt(line.tons,1) + '</td>'
         + '<td>' + (isClosed ? '' : '<button class="fec-mini-btn" onclick="FEC.removeDailyLine(' + realIdx + ')">✕</button>') + '</td></tr>';
     }).join('');
     var monthBounds = monthDateBounds(r['Month']);
     var entryHtml = ''
-      + '<table class="fec-daily-tbl"><thead><tr><th>Date</th><th>Liters</th><th>Melted (t)</th><th></th></tr></thead>'
+      + '<table class="fec-daily-tbl"><thead><tr><th>Date</th><th>Fuel (t)</th><th>Melted (t)</th><th></th></tr></thead>'
       + '<tbody>' + (rows || '<tr><td colspan="4" style="text-align:center;color:var(--fec-text-dim)">No daily lines yet</td></tr>') + '</tbody></table>'
       + (isClosed ? '' : ''
         + '<div class="fec-row2" style="margin-top:8px">'
         + '<div class="fec-field"><label>Date</label><input type="date" id="fec-day-date" min="'+monthBounds.min+'" max="'+monthBounds.max+'"></div>'
         + '<div></div>'
-        + '<div class="fec-field"><label>Liters Consumed</label><input type="number" step="any" id="fec-day-liters"></div>'
+        + '<div class="fec-field"><label>Fuel Consumed (L)</label><input type="number" step="any" id="fec-day-liters" oninput="FEC.updateLitersHint()">'
+        + '<div class="hint" id="fec-day-liters-hint">= — t</div></div>'
         + '<div class="fec-field"><label>Melted (t)</label><input type="number" step="any" id="fec-day-tons"></div>'
         + '</div>'
         + '<button class="aiw-btn aiw-btn-add" onclick="FEC.addDailyLine()">+ Add Day</button>');
 
     var resultsHtml = ''
       + '<table class="fec-sum-tbl">'
-      + '<tr><th>Total Liters</th><td>' + fmt(totalLiters) + ' L</td></tr>'
+      + '<tr><th>Total Fuel Consumed</th><td>' + fmt(litersToTons(totalLiters),2) + ' t</td></tr>'
       + '<tr><th>Total Melted</th><td>' + fmt(totalTons,1) + ' t</td></tr>'
-      + '<tr><th>Liters / Tonne</th><td>' + (d.litersPerTon!=null?fmt(d.litersPerTon,1):'—') + '</td></tr>'
+      + '<tr><th>kg Fuel / Tonne Melted</th><td>' + (d.litersPerTon!=null?fmt(d.litersPerTon*HFO_DENSITY_KG_PER_L,1):'—') + '</td></tr>'
       + '<tr><th>kcal / kg Melted</th><td>' + (d.kcalPerKgMelted!=null?fmt(d.kcalPerKgMelted,0):'—') + '</td></tr>'
       + '<tr><th>CO₂e Total</th><td>' + fmt(d.co2eTotalTons,2) + ' t</td></tr>'
       + '<tr><th>CO₂e / Tonne Melted</th><td>' + (d.co2ePerTonMelted!=null?fmt(d.co2ePerTonMelted,1)+' kg':'—') + '</td></tr>'
@@ -576,11 +597,28 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
     footer.innerHTML = footerBtns;
   }
 
+  // Rev (Issam, voice, 2027-01-02) — "provide one field with liter, and
+  // what is the reflection on that one by metric ton" — a live hint
+  // under the Fuel Consumed (L) field, updated as you type, so the
+  // tonnes figure is visible before you even click "+ Add Day".
+  function updateLitersHint(){
+    var el = document.getElementById('fec-day-liters');
+    var hint = document.getElementById('fec-day-liters-hint');
+    if (!el || !hint) return;
+    var v = el.value;
+    hint.textContent = (v === '') ? '= — t' : ('= ' + fmt(litersToTons(v),2) + ' t');
+  }
+
   function addDailyLine(){
     var date = document.getElementById('fec-day-date').value;
+    // Rev (Issam, voice, 2027-01-02) — "the input, it should be by liter,
+    // and then everything [else] can be transformed" — the entry field
+    // itself stays in liters (no conversion needed here); every OTHER
+    // figure downstream (daily-lines table, totals, register, summary)
+    // still converts to tonnes for display via litersToTons() below.
     var liters = document.getElementById('fec-day-liters').value;
-    var tons = document.getElementById('fec-day-tons').value;
-    if (!date || liters==='' || tons===''){ alert('Date, liters and melted tons are all required for a daily line.'); return; }
+    var meltedTons = document.getElementById('fec-day-tons').value;
+    if (!date || liters==='' || meltedTons===''){ alert('Date, liters consumed and melted tons are all required for a daily line.'); return; }
     // Backup to the date picker's own min/max — belt-and-braces in
     // case a date ever reaches here some other way (pasted, or a
     // browser that ignores the input's min/max).
@@ -591,7 +629,7 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
       return;
     }
     if (_formDaily.some(function(l){ return l.date === date; })){ alert('A line for ' + date + ' already exists. Remove it first if you need to correct it.'); return; }
-    _formDaily.push({ date:date, liters:parseFloat(liters), tons:parseFloat(tons) });
+    _formDaily.push({ date:date, liters:parseFloat(liters), tons:parseFloat(meltedTons) });
     renderEditBody(false);
   }
   function removeDailyLine(idx){
@@ -651,6 +689,7 @@ tbody td{padding:7px 10px;border-bottom:1px solid var(--fec-border);color:var(--
     openEditSelected: openEditSelected,
     addDailyLine: addDailyLine,
     removeDailyLine: removeDailyLine,
+    updateLitersHint: updateLitersHint,
     saveProgress: saveProgress,
     closeMonth: closeMonth,
     reopenMonth: reopenMonth,
